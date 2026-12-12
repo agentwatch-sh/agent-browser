@@ -1159,8 +1159,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // C12, the use: an agent's connection or message of the profile's model, a tool call of its scopes, a job that runs
       // in the profile jobs; an MCP's own ticket connection is none.
       use: (key) => {
-        const u = relayNow()?.profileTraffic(key), m = mcp?.activity({ profile: key }), job = key === JOBS && jobsBusy();
-        return { inUse: job || (!!u && (u.agents > 0 || u.busy > 0)) || (m?.calls ?? 0) > 0, quietFor: Math.min(u?.quietFor ?? Infinity, m?.quietFor ?? Infinity) };
+        const relay = relayNow(), u = relay?.profileTraffic(key), m = mcp?.activity({ profile: key }), job = key === JOBS && jobsBusy();
+        const at = Math.max(relay?.profileUseAt(key) ?? -Infinity, mcp?.profileUseAt(key) ?? -Infinity);
+        return { inUse: job || (!!u && (u.agents > 0 || u.busy > 0)) || (m?.calls ?? 0) > 0, quietFor: Math.min(u?.quietFor ?? Infinity, m?.quietFor ?? Infinity), at: at === -Infinity ? null : at };
       },
       idle: { ms: () => unitPart.idleStopMs, ...(o.profiles?.idleEveryMs ? { everyMs: o.profiles.idleEveryMs } : {}) },
       ...(o.profiles?.scopesRetryMs !== undefined ? { scopesRetryMs: o.profiles.scopesRetryMs } : {}), ...(o.profiles?.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.profiles.firstUseWaitMs } : {}),

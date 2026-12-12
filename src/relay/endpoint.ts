@@ -202,6 +202,8 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
   profileModel: (key: string) => Model | null;
   /** A profile model's own traffic, as `traffic`. */
   profileTraffic: (key: string) => RelayTraffic;
+  /** The time (ms since 1970-01-01T00:00:00Z on the box's clock) of the use that profileTraffic's quietFor counts from, or null before one. */
+  profileUseAt: (key: string) => number | null;
   /** A travel's end (C12): its model stops and goes, with its line. */
   forgetProfile: (key: string) => void;
   closeForLease: (holder: string, untilMs: number) => number;
@@ -391,9 +393,9 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   // The carrier rule, at each accept, before the relay reads the request: a rule that throws admits no carrier.
   if (carrier) http.on("connection", (socket: Socket) => { verdicts.set(socket, carrier.rule(socket).catch((e) => ({ ok: false as const, reason: `the carrier rule failed (${(e as Error).message})` }))); });
   // Each model's agents' traffic, apart from every other model's: see Relay.traffic.
-  type Count = { agents: number; busy: number; last: number | null };
+  type Count = { agents: number; busy: number; last: number | null; at: number | null };
   const counts = new Map<Model, Count>();
-  const countOf = (m: Model): Count => { let c = counts.get(m); if (!c) counts.set(m, c = { agents: 0, busy: 0, last: null }); return c; };
+  const countOf = (m: Model): Count => { let c = counts.get(m); if (!c) counts.set(m, c = { agents: 0, busy: 0, last: null, at: null }); return c; };
   const now = () => performance.now();
   const trafficOf = (m: Model | null | undefined): RelayTraffic => {
     const c = m ? counts.get(m) : undefined;
@@ -469,8 +471,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
           touch();
           if (!count) { void model.onMessage(conn, msg).finally(touch); return; }
           count.busy++;
-          count.last = now();
-          void model.onMessage(conn, msg).finally(() => { count.busy--; count.last = now(); touch(); });
+          count.last = now(); count.at = Date.now();
+          void model.onMessage(conn, msg).finally(() => { count.busy--; count.last = now(); count.at = Date.now(); touch(); });
         });
         // A message above MAX_REQUEST: ws closes the connection with 1009 and reports it here.
         ws.on("error", (e) => o.log(`relay: connection ${conn.id}: ${e.message}`));
@@ -503,6 +505,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   };
   const blanketTraffic = (): RelayTraffic => trafficOf(blanketModel);
   const profileTraffic = (key: string): RelayTraffic => trafficOf(profileModels.get(key));
+  const profileUseAt = (key: string): number | null => { const m = profileModels.get(key); return (m && counts.get(m)?.at) ?? null; };
   const closeForControlOff = (): number => models().reduce((n, m) => n + m.closeEvery(CLOSE.controlOff), 0);
   let stopping: Promise<void> | undefined;
   const stop = () => stopping ??= (async () => {
@@ -527,7 +530,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"}; the bridge in this process)`);
     let ended!: () => void;
     const closed = new Promise<void>((resolve) => { ended = resolve; });
-    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
+    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, profileUseAt, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
   }
   const lines = createInterface({ input: o.input, crlfDelay: Infinity });
   lines.on("line", (line) => {
@@ -539,5 +542,5 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   });
   const closed = new Promise<void>((resolve) => { lines.once("close", () => { void stop().then(resolve); }); });
   o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"})`);
-  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
+  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, profileUseAt, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
 }

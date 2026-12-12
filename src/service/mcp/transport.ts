@@ -179,6 +179,8 @@ type Cancel = "client" | "closed";
  * answer, null while its initialize runs.
  */
 type Session = { readonly id: string; readonly n: number; readonly scope: string; readonly remote: boolean; readonly worker: ScopeWorker; open: boolean; readonly waiting: Map<string, (why: Cancel, mcpTakes?: boolean) => void>; last: number | null };
+/** A Chrome's tool calls that run, and the time of the last one's start or end: `last` by performance.now, `at` by the box's clock. */
+type ChromeUse = { calls: number; last: number | null; at: number | null };
 /** A call of one of the service's own tools: its tool and arguments, the parts that serve it, and its MCP session (the press and hold's hover). */
 type Own = { tool: string; args: Record<string, unknown>; act: SignInHost | null; fetch: PageFetchHost | null; pay: PayHost | null; hold: HoldHost | null; type: TypeHost | null; session: Session; as: Admission };
 
@@ -474,8 +476,8 @@ export class McpTransport implements McpHandler {
    * The tool calls that run now, and the time (performance.now) of the last one's start or end (board ab-v16.94.11), for
    * each Chrome (board ab-4wh.24): the blanket scope's calls (`blanket` at the call's start) and every other scope's.
    */
-  private readonly use = { main: { calls: 0, last: null as number | null }, blanket: { calls: 0, last: null as number | null } };
-  private readonly profileUse = new Map<string, { calls: number; last: number | null }>();
+  private readonly use: Record<"main" | "blanket", ChromeUse> = { main: { calls: 0, last: null, at: null }, blanket: { calls: 0, last: null, at: null } };
+  private readonly profileUse = new Map<string, ChromeUse>();
 
   private readonly byScope = new Map<string, { calls: number; last: number | null }>();
   /** MCP_GRACE_OFF_LINE went to the log (once). */
@@ -499,12 +501,15 @@ export class McpTransport implements McpHandler {
     return !u ? { calls: 0, quietFor: Infinity } : { calls: u.calls, quietFor: u.last === null ? Infinity : performance.now() - u.last };
   }
 
-  private chromeUse(scope: string): { calls: number; last: number | null } {
+  /** The time (ms since 1970-01-01T00:00:00Z on the box's clock) of the use that activity({ profile: key })'s quietFor counts from, or null before one. */
+  profileUseAt(key: string): number | null { return this.profileUse.get(key)?.at ?? null; }
+
+  private chromeUse(scope: string): ChromeUse {
     if (this.o.blanket?.(scope)) return this.use.blanket;
     const key = this.o.profile?.(scope) ?? null;
     if (key === null) return this.use.main;
     let u = this.profileUse.get(key);
-    if (!u) this.profileUse.set(key, u = { calls: 0, last: null });
+    if (!u) this.profileUse.set(key, u = { calls: 0, last: null, at: null });
     return u;
   }
 
@@ -692,10 +697,10 @@ export class McpTransport implements McpHandler {
     // A tool call counts as a use from the moment that it goes to the MCP (or to the act) until its end; `unuse` ends
     // that count once. It counts for the Chrome of its scope at that moment: the blanket scope's for the blanket Chrome,
     // every other scope's for the main Chrome (board ab-4wh.24).
-    let using: { calls: number; last: number | null } | null = null;
+    let using: ChromeUse | null = null;
     let scoped: { calls: number; last: number | null } | null = null;
     const unuse = () => {
-      if (using) { using.calls--; using.last = performance.now(); using = null; }
+      if (using) { using.calls--; using.last = performance.now(); using.at = Date.now(); using = null; }
       if (scoped) { scoped.calls--; scoped.last = Date.now(); scoped = null; }
     };
     // A client that goes away before the answer cancels its call: the MCP's own notifications/cancelled, once the MCP
@@ -743,7 +748,7 @@ export class McpTransport implements McpHandler {
       let got: Message | null;
       const call = forward.method === "tools/call";
       if (call) {
-        using = this.chromeUse(scope); using.calls++; using.last = performance.now();
+        using = this.chromeUse(scope); using.calls++; using.last = performance.now(); using.at = Date.now();
         if (this.o.liveScope?.(scope) ?? true) { scoped = this.byScope.get(scope) ?? { calls: 0, last: null }; this.byScope.set(scope, scoped); scoped.calls++; scoped.last = Date.now(); }
       }
       at.sent = true;

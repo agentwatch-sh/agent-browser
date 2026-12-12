@@ -218,6 +218,28 @@ test("with max_profiles, two repos' scopes reach two profile Chromes and never e
   } finally { for (const c of conns) await c.close().catch(() => {}); }
 });
 
+test("a repo profile's row: an agent's later use through the agent door on the ready Chrome (no start) moves last_use to that use's time; a status read alone does not", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const rowA = () => (x.state.status() as any).profiles.find((r: any) => r.key === A);
+  const first = await CDPConnection.connect(x.url("a1"), 60_000);
+  await first.close();
+  const started = rowA().last_use as string, pid = rowA().pid as number;
+  assert.equal(typeof started, "string", "the start at a use");
+  // The row's time has whole seconds: the second use comes in a later second.
+  const next = Math.floor(Date.now() / 1000) * 1000 + 1000;
+  while (Date.now() < next) await new Promise((r) => setTimeout(r, 20));
+  const before = new Date(Date.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const again = await CDPConnection.connect(x.url("a1"), 60_000);
+  try { await again.send("Target.createTarget", { url: "https://news.example.org/" }); } finally { await again.close(); }
+  const after = new Date(Date.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
+  assert.deepEqual([rowA().state, rowA().pid, x.events.filter((e) => e.ev === "ready").length], ["ready", pid, 1], "the same Chrome: no start");
+  const used = rowA().last_use as string;
+  assert.ok(used > started && used >= before && used <= after, `${started} ${before} ${used} ${after}`);
+  assert.equal(rowA().last_use, used, "a status read moves nothing");
+});
+
 // C11, the start at a use: the upgrade waits at most the use's bound in all (here a seam of 400 ms in place of 60 s).
 test("an upgrade whose repo profile's start is no first start and whose receiver never says hello gets the 503 of that moment at the bound of the use's wait; the start goes on", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
   const x = await svc(t, { noShim: new Set([A]), useWaitMs: 400, before: (w) => {

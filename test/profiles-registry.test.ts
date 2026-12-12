@@ -86,6 +86,8 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; hel
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
+  /** The clock time of a key's last use as the relay and the MCP count it (an agent's message, a tool call): no wake. */
+  const traffic = new Map<string, number>();
   const hooks = new Map<string, () => Promise<void>>(), modelFail = new Set<string>(), modelNull = new Set<string>(), modelBad = new Set<string>();
   const extras = new Map<string, Partial<ProfileKit>>();
   const events: ProfileEvent[] = [], logs: string[] = [];
@@ -97,7 +99,10 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; hel
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
     sleep: async () => { now += 50; await settle(); }, helloWaitMs: o.helloWaitMs ?? 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
-    use: (key) => ({ inUse: uses.get(key) ?? false, quietFor: quiet.get(key) ?? Infinity }),
+    use: (key) => {
+      const t = traffic.get(key);
+      return t === undefined ? { inUse: uses.get(key) ?? false, quietFor: quiet.get(key) ?? Infinity } : { inUse: uses.get(key) ?? false, quietFor: now - t, at: T0 + t };
+    },
     repo: (key) => (key === A ? "acme/web" : null),
     make: (key) => {
       const port = new FakePort(), chrome = new FakeChrome(port, ++pid);
@@ -116,7 +121,7 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; hel
   const failedClosed: ("on" | "off")[] = [];
   reg.onFailedClosed((s) => failedClosed.push(s));
   const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
-  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, failedClosed, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+  return { reg, kit, uses, quiet, message: (key: string) => { traffic.set(key, now); }, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, failedClosed, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
 }
 
 test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
@@ -189,6 +194,37 @@ test("the stop by use stops one profile after idle_stop_minutes with no use, wit
     r.reg.used(B);
     await r.reg.idleCheck();
     assert.equal(r.kit(B).chrome.runs, true);
+  } finally { await r.done(); }
+});
+
+test("a use of a ready profile's Chrome that starts nothing (an agent's message through the agent door, an MCP tool call: no wake) moves the row's last_use to that use's time; a status read alone moves nothing; the stop by use counts from that use", async () => {
+  const r = rig();
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    r.advance(18_000);
+    assert.equal(await r.reg.wake(A, { agent: true }), null);
+    const t1 = r.now();
+    assert.equal(r.reg.rows()[0].last_use, iso(t1), "the start at a use");
+    r.advance(74_000);
+    r.message(A);
+    const t2 = r.now();
+    assert.equal(r.reg.rows()[0].last_use, iso(t2), "the second use, on the ready Chrome");
+    r.advance(130_000);
+    r.message(A);
+    const t3 = r.now();
+    r.advance(5_000);
+    assert.equal(r.reg.rows()[0].last_use, iso(t3), "the third use");
+    r.advance(60_000);
+    await r.reg.idleCheck();
+    assert.deepEqual([r.reg.rows()[0].last_use, r.reg.rows()[0].last_use], [iso(t3), iso(t3)], "status reads and an idle check with no use move nothing");
+    r.advance(t3 + 600_000 - 1 - r.now());
+    await r.reg.idleCheck();
+    assert.equal(r.kit(A).chrome.runs, true, "the stop by use counts from the last use, not from the start");
+    r.advance(1);
+    await r.reg.idleCheck();
+    assert.equal(r.kit(A).chrome.runs, false);
+    const row = r.reg.rows()[0];
+    assert.deepEqual([row.last_use, row.last_stop], [iso(t3), { reason: "idle", at: iso(t3 + 600_000), by: null }]);
   } finally { await r.done(); }
 });
 
@@ -368,6 +404,28 @@ test("a cause of the whole box while the service takes no uses (the shared way, 
     r.box.cause = () => null;
     await r.reg.idleCheck();
     assert.deepEqual(r.failedClosed, ["on", "off"]);
+  } finally { await r.done(); }
+});
+
+test("the cap's oldest last use counts a use of a ready Chrome that starts nothing (an agent's message, an MCP tool call: no wake): a wake at the cap and a lower cap stop the profile that started later but has no use since", async () => {
+  const r = rig({ max: 2 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(B), null);
+    r.advance(4_000);
+    r.message(A);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(C), null);
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs, r.kit(C).chrome.runs], [true, false, true]);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: B, reason: "cap", by: null }]);
+    // A's use is the newest now: a lower cap stops C first.
+    r.advance(1_000);
+    r.message(A);
+    r.advance(1_000);
+    r.reg.setMax(1);
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(C).chrome.runs], [true, false]);
   } finally { await r.done(); }
 });
 

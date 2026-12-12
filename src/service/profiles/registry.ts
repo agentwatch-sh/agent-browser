@@ -10,7 +10,7 @@ import type { TravelChrome } from "../travel/bundle.ts";
 import type { TravelChromes } from "../travel/serving.ts";
 import { SERVING_TEXT } from "../travel/texts.ts";
 import { isProfileKey } from "./key.ts";
-import { FIRST_USE_TEXT, ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, PROFILE_USE_WAIT_MS, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type WakeOptions } from "./part.ts";
+import { FIRST_USE_TEXT, ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, PROFILE_USE_WAIT_MS, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type ProfileUse, type WakeOptions } from "./part.ts";
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
 
@@ -30,7 +30,7 @@ export type ProfilesOptions = {
   max?: number;
   log: (line: string) => void;
   /** A profile's use now (C12, the use): an agent's connection or message of its model, an MCP tool call, a job. */
-  use?: (key: string) => { inUse: boolean; quietFor: number };
+  use?: (key: string) => ProfileUse;
   /** idle_stop_minutes in ms, and the period of the check. */
   idle?: { ms: () => number; everyMs?: number };
   /** The lowercase `owner/repo` of a key, or null. */
@@ -64,6 +64,13 @@ export type ProfilesOptions = {
   /** Awaited at each wake before boxCause is read: the Mac's check of its folder of the profiles (mac-kit.ts, MacProfilesFolder.ensure). */
   boxCheck?: () => Promise<unknown>;
 };
+
+/**
+ * The oldest last use first, by ProfilePart.quietFor: the part clock and the use's quietFor, the pair of the stop by use. A
+ * use of a ready Chrome moves no part clock's own last use, and the row's wall time is on another clock.
+ */
+const oldestUseFirst = (parts: ProfilePart[]): ProfilePart[] =>
+  parts.map((p) => ({ p, quiet: p.quietFor() })).sort((a, b) => b.quiet - a.quiet).map((x) => x.p);
 
 export class Profiles {
   private readonly o: ProfilesOptions;
@@ -194,7 +201,7 @@ export class Profiles {
         this.capNotes.delete(key);
         return part.wake(o);
       }
-      const idle = live.filter((p) => !p.inUse()).sort((a, b) => a.lastUseAt() - b.lastUseAt());
+      const idle = oldestUseFirst(live.filter((p) => !p.inUse()));
       if (idle.length === 0) {
         this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live.length, this.max));
         this.o.log(`profiles: the start of the profile ${key} is refused: ${live.length} profiles run, each in use (max_profiles ${this.max})`);
@@ -277,7 +284,7 @@ export class Profiles {
     for (;;) {
       const live = [...this.parts.values()].filter((p) => p.counts());
       if (this.closed || live.length <= this.max) return;
-      const idle = live.filter((p) => !p.inUse()).sort((a, b) => a.lastUseAt() - b.lastUseAt());
+      const idle = oldestUseFirst(live.filter((p) => !p.inUse()));
       if (idle.length === 0) return;
       await idle[0].stopFor("cap");
     }

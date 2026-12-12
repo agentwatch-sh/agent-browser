@@ -178,12 +178,17 @@ export type ProfileKit = {
   newerVersion?: () => string | null;
 };
 
+/**
+ * The profile's use now (C12, the use): `inUse`, the ms since the last use, and that use's time on the box's clock (ms
+ * since 1970), or null before one. A use on a ready Chrome reaches the part only here: it needs no wake.
+ */
+export type ProfileUse = { inUse: boolean; quietFor: number; at?: number | null };
+
 export type ProfilePartOptions = ProfileKit & {
   key: string;
   log: (line: string) => void;
   event: (ev: ProfileEvent) => void;
-  /** The profile's use now (C12, the use): `inUse`, and the ms since the last use. */
-  use: () => { inUse: boolean; quietFor: number };
+  use: () => ProfileUse;
   /** idle_stop_minutes in ms. */
   idleMs: () => number;
   repo?: () => string | null;
@@ -295,7 +300,6 @@ export class ProfilePart {
   }
 
   counts(): boolean { return !this.quietStart && !this.quietRun && (this.starting !== null || this.o.chrome.running()); }
-  lastUseAt(): number { return this.lastUse; }
 
   used(): void { this.useCount++; this.lastUse = this.clock(); this.lastUseWall = this.wall(); }
 
@@ -809,13 +813,22 @@ export class ProfilePart {
   /** The operator's sentence of a failed last start, until the next start. */
   note(): string | null { return this.stateNow === "failed" && this.failure ? PROFILE_TEXT.operatorFailed(this.key, this.failure) : null; }
 
+  /** C12, a row's `last_use`. */
+  private lastUseOf(): string | null {
+    let at: number | null = null;
+    try { at = this.o.use().at ?? null; } catch {}
+    const own = this.lastUseWall;
+    const last = own === null ? at : at === null ? own : Math.max(own, at);
+    return last === null ? null : isoOf(last);
+  }
+
   status(): ProfileRow {
     const state = this.state(), id = this.o.chrome.chromeId();
     let repo: string | null = null;
     try { repo = this.o.repo?.() ?? null; } catch {}
     return {
       key: this.key, repo, state, agent_text: PROFILE_AGENT_TEXT[state], pid: id?.pid ?? null, display: this.o.chrome.display(), scopes: this.scopes.map((s) => s.scope),
-      last_use: this.lastUseWall === null ? null : isoOf(this.lastUseWall), last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
+      last_use: this.lastUseOf(), last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
       hold_off_until: this.holdOffUntil(), seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: [],
     };
   }
