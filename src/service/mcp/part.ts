@@ -107,6 +107,9 @@ export class McpPart implements ServicePart {
    */
   activity(chrome: "main" | "blanket" | { profile: string } = "main"): { calls: number; quietFor: number } { return this.transport?.activity(chrome) ?? { calls: 0, quietFor: Infinity }; }
 
+  /** The time (ms since 1970, the box's clock) of the use that activity({ profile: key })'s quietFor counts from, or null. */
+  profileUseAt(key: string): number | null { return this.transport?.profileUseAt(key) ?? null; }
+
   scopeUses(): Map<string, { cdp: number; calls: number; last: number | null }> { return this.transport?.scopeUses() ?? new Map(); }
   forgetScope(scope: string): void { this.transport?.forgetScope(scope); }
 

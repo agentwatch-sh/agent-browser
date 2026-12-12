@@ -168,19 +168,25 @@ test("each profile's model has its own input lock (its own display, pointer and 
   } finally { await r.close(); }
 });
 
-test("each profile's traffic is its own: its agent's open connection and its messages count in profileTraffic of its key only, never in traffic() or another profile's", { timeout: 30_000 }, async () => {
+test("each profile's traffic is its own: its agent's open connection and its messages count in profileTraffic of its key only, never in traffic() or another profile's; profileUseAt gives the time of the last such message on the box's clock", { timeout: 30_000 }, async () => {
   const r = await rig();
   try {
     await r.h.ready({ t: "allowlist", lists: { a: ["a.example"] }, scopes: { s1: "a" }, default: null });
     await r.up(A, repoLine(["a1"]));
     await r.up(B, repoLine(["b1"]));
     assert.deepEqual(r.h.relay.profileTraffic(A), { agents: 0, busy: 0, quietFor: Infinity });
+    assert.equal(r.h.relay.profileUseAt(A), null, "no message yet");
     const a1 = await r.connect("a1");
     assert.deepEqual([r.h.relay.profileTraffic(A).agents, r.h.relay.profileTraffic(B).agents, r.h.relay.traffic().agents], [1, 0, 0]);
     r.fakes[A].op = ({ op }) => (op === "windows.create" || op === "tabs.create" ? new Promise(() => {}) : undefined);
+    const before = Date.now();
     void a1.send("Target.createTarget", { url: "https://news.example.org/" }).catch(() => {});
     await until(() => r.h.relay.profileTraffic(A).busy === 1, "a1's message that runs");
     assert.ok(r.h.relay.profileTraffic(A).quietFor < 5_000);
+    // The time of the use that quietFor counts, on the box's clock (C12, a row's last_use).
+    const at = r.h.relay.profileUseAt(A);
+    assert.ok(at !== null && at >= before && at <= Date.now(), String(at));
+    assert.deepEqual([r.h.relay.profileUseAt(B), r.h.relay.profileUseAt("no.such")], [null, null]);
     assert.deepEqual(r.h.relay.traffic(), { agents: 0, busy: 0, quietFor: Infinity });
     assert.deepEqual(r.h.relay.profileTraffic(B), { agents: 0, busy: 0, quietFor: Infinity });
     assert.deepEqual(r.h.relay.profileTraffic("no.such"), { agents: 0, busy: 0, quietFor: Infinity });
@@ -244,7 +250,7 @@ test("the gate admits a scope of a profile only by the roots of its own profile'
   } finally { await r.close(); }
 });
 
-test("the MCP's use per profile: a tool call counts for its scope's profile at its start (activity({ profile })), never for the main Chrome or another profile", { timeout: 60_000 }, async () => {
+test("the MCP's use per profile: a tool call counts for its scope's profile at its start (activity({ profile })), never for the main Chrome or another profile; profileUseAt gives the time of the call's start and end on the box's clock", { timeout: 60_000 }, async () => {
   const dir = tempDir("mcp-profiles-");
   const of: Record<string, string> = { a1: A, b1: B };
   const t = new McpTransport({ list: readAllowList(), stateFolder: join(dir, "state"), ticketUrl: () => null, log: () => {}, profile: (scope) => of[scope] ?? null, worker: { heapMb: 64, entry: new URL("./fixtures/mcp-answer-worker.ts", import.meta.url) } });
@@ -270,8 +276,14 @@ test("the MCP's use per profile: a tool call counts for its scope's profile at i
       return res.sid!;
     };
     const a1 = await open("a1"), s1 = await open("s1");
+    assert.equal(t.profileUseAt(A), null, "an MCP session is no use");
+    const before = Date.now();
     const call = post(base + "a1", { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "browser_wait_for", arguments: { time: 30 } } }, a1);
     await wait(() => t.activity({ profile: A }).calls === 1, "a1's call runs");
+    // The time of the call's start on the box's clock, as activity's quietFor counts it (C12, a row's last_use).
+    const started = t.profileUseAt(A);
+    assert.ok(started !== null && started >= before && started <= Date.now(), String(started));
+    assert.equal(t.profileUseAt(B), null);
     assert.deepEqual(t.activity(), { calls: 0, quietFor: Infinity }, "no use of the main Chrome");
     assert.deepEqual(t.activity({ profile: B }), { calls: 0, quietFor: Infinity });
     const other = post(base + "s1", { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "browser_wait_for", arguments: { time: 30 } } }, s1);
@@ -280,6 +292,8 @@ test("the MCP's use per profile: a tool call counts for its scope's profile at i
     await post(base + "a1", { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 5 } }, a1);
     await wait(() => t.activity({ profile: A }).calls === 0, "a1's call ends");
     assert.ok(t.activity({ profile: A }).quietFor < 5_000);
+    const ended = t.profileUseAt(A);
+    assert.ok(ended !== null && ended >= started! && ended <= Date.now(), "the call's end");
     await post(base + "s1", { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 6 } }, s1);
     await wait(() => t.activity().calls === 0, "s1's call ends");
     await Promise.all([call, other]);
