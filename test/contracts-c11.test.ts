@@ -1752,7 +1752,9 @@ test("the MCP path's admission: the vectors hold each case of the daemon lead's 
   has("another uid by the full tuple, beside the service's accepted socket of the service's uid", (x) => x.r.answer === "peerUnread" && lineOf(x)?.uid !== MCP_UID && (x.c.connection.tcp ?? []).some((l) => l.remote === x.c.connection.client && l.uid === MCP_UID));
   has("an unreadable table", (x) => x.r.answer === "peerUnread" && x.c.connection.tcp === null);
   has("no line of the client's tuple", (x) => x.r.answer === "peerUnread" && Array.isArray(x.c.connection.tcp) && !x.c.connection.tcp.some((l) => l.local === x.c.connection.client));
-  has("two lines of the client's tuple", (x) => x.r.answer === "peerUnread" && (x.c.connection.tcp ?? []).filter((l) => l.local === x.c.connection.client).length === 2);
+  const mine = (x: Case) => (x.c.connection.tcp ?? []).filter((l) => l.local === x.c.connection.client);
+  has("two lines of the client's tuple with two inodes (two sockets): the peer's 403", (x) => x.r.answer === "peerUnread" && mine(x).length === 2 && mine(x)[0].uid === MCP_UID && mine(x)[0].uid === mine(x)[1].uid && mine(x)[0].inode !== mine(x)[1].inode);
+  has("the client's line twice with one uid and inode (one socket): admitted", (x) => x.r.answer === "pass" && mine(x).length === 2 && mine(x)[0].uid === MCP_UID && mine(x)[0].uid === mine(x)[1].uid && mine(x)[0].inode === mine(x)[1].inode);
   has("a line that changed at the second read", (x) => x.r.answer === "session" && Object.hasOwn(x.c.connection, "tcpAgain"));
   has("no holder: the peer's 403 (OP3)", (x) => x.r.answer === "peerUnread" && x.c.connection.holders.length === 0 && !Object.hasOwn(x.r, "pid"));
   has("a forked client: two holders of one session", (x) => x.r.answer === "pass" && x.c.connection.holders.length === 2);

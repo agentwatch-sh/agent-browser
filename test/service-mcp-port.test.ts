@@ -344,6 +344,14 @@ test("steps 1 and 2: a read that shows the client's line twice (one socket: the 
   assert.deepEqual(admitWith([table(MINE), table(MINE, { ...MINE, inode: 81009 })]), { got: SESSION_2, reads: 2 }, "a second socket with the tuple at the second check: the session's 403");
 });
 
+test("steps 1 and 2: a line of inode 0 (a socket that no process holds: TIME_WAIT, or one that its process closed) is never admitted: twice with the service's uid it counts as one socket and gets the peer's 403 at step 2, as no process holds inode 0; the real reader gives no holder of inode 0", () => {
+  const ORPHAN: TcpLine = { ...MINE, inode: 0 };
+  const PEER_2 = { step: 2, status: 403, body: PEER_UNREAD };
+  assert.deepEqual(admitWith([table(ORPHAN, ORPHAN)]), { got: PEER_2, reads: 1 }, "the line of inode 0 twice");
+  assert.deepEqual(admitWith([table(ORPHAN)]), { got: PEER_2, reads: 1 }, "the line of inode 0 once");
+  if (linux) assert.deepEqual(procReader().holders(0), [], "no /proc/<pid>/fd link is socket:[0]");
+});
+
 test("the reader of /proc/net/tcp: the addresses in the host's byte order, the uid and the inode; a line that does not parse is left out", () => {
   const text = [
     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
