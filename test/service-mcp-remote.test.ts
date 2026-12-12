@@ -291,7 +291,9 @@ test("T3 through the stand-in: the port's remote scope (the test switch of --tes
   const dir = tempDir("ab-mcp-remote-part-");
   const token = "abt1_" + Buffer.from("test, not a token: the remote stand-in", "latin1").toString("base64url");
   const fp = createHash("sha256").update(token, "latin1").digest("hex");
-  const p = new McpPart({ listen: { port: 0 }, stateFolder: dir, log: () => {}, port: { remote: new Set(["t-rem"]) }, transport: { worker: { heapMb: 64, entry: FIXTURE }, ...({ answerMax: 2048 } as object) } });
+  const log: string[] = [];
+  const lines = () => `\n${log.join("\n")}`;
+  const p = new McpPart({ listen: { port: 0 }, stateFolder: dir, log: (l) => log.push(l), port: { remote: new Set(["t-rem"]) }, transport: { worker: { heapMb: 64, entry: FIXTURE }, ...({ answerMax: 2048 } as object) } });
   try {
     const self = parseStat(readFileSync(`/proc/${process.pid}/stat`, "latin1"))!;
     const roots = [{ pid: process.pid, start: self.start }];
@@ -304,12 +306,12 @@ test("T3 through the stand-in: the port's remote scope (the test switch of --tes
     };
     const rem = auth("t-rem");
     const ri = await rem(INIT);
-    assert.equal(ri.status, 200, JSON.stringify(ri));
+    assert.equal(ri.status, 200, `${JSON.stringify(ri)}${lines()}`);
     const rs = ri.sid!;
     const named = await rem(call(2, "browser_take_screenshot", { filename: "shot.png" }), rs);
-    assert.deepEqual(named.body?.error, remotePath("filename"), `the stand-in's filename is refused: ${JSON.stringify(named)}`);
-    assert.deepEqual((await rem(call(3, "browser_take_screenshot"), rs)).body?.result, { content: [{ type: "text", text: TOO_LARGE }], isError: true }, "the stand-in's large answer is refused");
-    assert.match((await rem(call(4, "browser_snapshot"), rs)).body?.result?.content?.[0]?.text ?? "", /^folder /, "an inline answer under the limit passes");
+    assert.deepEqual(named.body?.error, remotePath("filename"), `the stand-in's filename is refused: ${JSON.stringify(named)}${lines()}`);
+    assert.deepEqual((await rem(call(3, "browser_take_screenshot"), rs)).body?.result, { content: [{ type: "text", text: TOO_LARGE }], isError: true }, `the stand-in's large answer is refused${lines()}`);
+    assert.match((await rem(call(4, "browser_snapshot"), rs)).body?.result?.content?.[0]?.text ?? "", /^folder /, `an inline answer under the limit passes${lines()}`);
   } finally { await p.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

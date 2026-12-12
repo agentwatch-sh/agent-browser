@@ -919,7 +919,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 try {
   const fd = await takeMcpSocket(process.env);
   const flags = parseInt(/^flags:\\s*([0-7]+)$/m.exec(readFileSync("/proc/self/fdinfo/" + fd, "utf8"))[1], 8);
-  const port = await McpPort.open({ listen: { fd }, readiness: () => ({ controlOff: false, notReady: null, sites: 1 }), log: () => {}, reader: procReader(),
+  const port = await McpPort.open({ listen: { fd }, readiness: () => ({ controlOff: false, notReady: null, sites: 1 }), log: (l) => process.stderr.write(l + "\\n"), reader: procReader(),
     handler: { request: (req, res, scope) => res.writeHead(200, { "Content-Length": 9 + scope.length }).end("admitted " + scope), endSessions: () => {} } });
   const parent = Number(process.argv[2]);
   const start = Number(readFileSync("/proc/" + parent + "/stat", "latin1").slice(readFileSync("/proc/" + parent + "/stat", "latin1").lastIndexOf(")") + 2).split(" ")[19]);
@@ -938,17 +938,17 @@ test("the service takes the socket unit's fd by the sd_listen_fds protocol: a li
     child.stdout!.on("data", (d) => (out += d));
     child.stderr!.on("data", (d) => (err += d));
     for (let i = 0; i < 300 && !out.includes("\n"); i++) await sleep(20);
-    return { child, got: JSON.parse(out.split("\n")[0] || JSON.stringify({ error: `no line: ${err}` })) };
+    return { child, got: JSON.parse(out.split("\n")[0] || JSON.stringify({ error: `no line: ${err}` })), lines: () => `\n${err}` };
   };
   // A listening TCP socket on 127.0.0.1 that this test makes; its handle closes here once the child holds it.
   const tcp = createServer();
   await new Promise<void>((r) => tcp.listen(0, "127.0.0.1", r));
   const portNo = (tcp.address() as { port: number }).port;
   const tcpFd = (tcp as unknown as { _handle: { fd: number } })._handle.fd;
-  const { child, got } = await runChild([tcpFd], MCP_SOCKET_UNIT);
+  const { child, got, lines } = await runChild([tcpFd], MCP_SOCKET_UNIT);
   await new Promise<void>((r) => tcp.close(() => r()));
   try {
-    assert.deepEqual(got, { fd: 3, port: portNo, cloexec: true, env: [] }, JSON.stringify(got));
+    assert.deepEqual(got, { fd: 3, port: portNo, cloexec: true, env: [] }, `${JSON.stringify(got)}${lines()}`);
     // This test process is the client: its walk reaches its own root (the child's set_sessions names it).
     const res = await new Promise<{ status: number; body: string }>((resolve, reject) => {
       const req = httpRequest({ host: "127.0.0.1", port: portNo, path: "/mcp/t-taken", headers: { Authorization: `Bearer ${token}` }, agent: false }, (r) => {
@@ -957,7 +957,7 @@ test("the service takes the socket unit's fd by the sd_listen_fds protocol: a li
       req.on("error", reject);
       req.end();
     });
-    assert.deepEqual(res, { status: 200, body: "admitted t-taken" });
+    assert.deepEqual(res, { status: 200, body: "admitted t-taken" }, lines());
   } finally { child.kill("SIGKILL"); }
   // A Unix socket as the unit's fd: the port refuses to listen on it (127.0.0.1 only).
   const dir = tempDir("ab-mcp-fd-");

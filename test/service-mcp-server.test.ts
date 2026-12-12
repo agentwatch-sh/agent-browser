@@ -998,7 +998,9 @@ test("the MCP part end to end from this process: the real reader admits this pro
   const { parseStat } = await import("../src/relay/peer.ts");
   const dir = tempDir("ab-mcp-e2e-");
   const token = "abt1_" + Buffer.from("test, not a token: the part end to end", "latin1").toString("base64url");
-  const p = new McpPart({ listen: { port: 0 }, stateFolder: dir, log: () => {} });
+  const log: string[] = [];
+  const lines = () => `\n${log.join("\n")}`;
+  const p = new McpPart({ listen: { port: 0 }, stateFolder: dir, log: (l) => log.push(l) });
   try {
     const self = parseStat(readFileSync(`/proc/${process.pid}/stat`, "latin1"))!;
     // A set_sessions before the open: the part gives it to the port at the open.
@@ -1006,32 +1008,34 @@ test("the MCP part end to end from this process: the real reader admits this pro
     await p.open({ url: (s) => s, readiness: () => ({ controlOff: false, notReady: null, sites: 1 }) });
     const url = `http://127.0.0.1:${p.mcpPort!.port}/mcp/t-e2e`;
     const r = await post(url, INIT, undefined, { Authorization: `Bearer ${token}` });
-    assert.equal(r.status, 200, r.text);
+    assert.equal(r.status, 200, `${r.text}${lines()}`);
     const sid = r.sid!;
     await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, sid, { Authorization: `Bearer ${token}` });
     const l = await post(url, { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid, { Authorization: `Bearer ${token}` });
-    assert.equal(l.body.result.tools.length, 24);
-    assert.deepEqual((p.status() as any).mcp.sessions, { "t-e2e": 1 }, "status.mcp counts the open MCP session of its scope (board ab-v16.94.24)");
+    assert.equal(l.body.result.tools.length, 24, lines());
+    assert.deepEqual((p.status() as any).mcp.sessions, { "t-e2e": 1 }, `status.mcp counts the open MCP session of its scope (board ab-v16.94.24)${lines()}`);
     const noToken = await post(url, { jsonrpc: "2.0", id: 3, method: "tools/list" }, sid);
-    assert.equal(noToken.status, 401, "every request needs the token");
+    assert.equal(noToken.status, 401, `every request needs the token${lines()}`);
     // session_ended: the connection closes and the MCP sessions end.
     p.sessionEnded("t-e2e");
-    assert.equal(p.mcpTransport!.size(), 0);
-    assert.deepEqual((p.status() as any).mcp.sessions, {}, "no open MCP session: {}");
+    assert.equal(p.mcpTransport!.size(), 0, lines());
+    assert.deepEqual((p.status() as any).mcp.sessions, {}, `no open MCP session: {}${lines()}`);
   } finally { await p.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("the service with the MCP option (stage 1d part 2b): the port opens after the agent door, status gives ready and its address, the hello lists mcp_token, step 8 reads the model and config's control; without it, none", { skip: process.platform !== "linux", timeout: 60_000 }, async () => {
   const { startService } = await import("../src/service/service.ts");
   const dir = tempDir("ab-mcp-svc-");
+  const log: string[] = [];
+  const lines = () => `\n${log.filter((l) => l.startsWith("mcp: ")).join("\n")}`;
   try {
-    const s = await startService({ agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null, lists: { listsFolder: join(dir, "lists"), stateFolder: join(dir, "state") }, mcp: { listen: { port: 0 } } });
+    const s = await startService({ agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => log.push(l), mainPid: async () => null, lists: { listsFolder: join(dir, "lists"), stateFolder: join(dir, "state") }, mcp: { listen: { port: 0 } } });
     try {
       const st = s.state.status() as any;
-      assert.equal(st.mcp.state, "ready");
-      assert.match(st.mcp.address, /^127\.0\.0\.1:\d+$/);
+      assert.equal(st.mcp.state, "ready", lines());
+      assert.match(st.mcp.address, /^127\.0\.0\.1:\d+$/, lines());
       // Board ab-4wh.12: every real service's hello also lists context_roots, after the parts' features.
-      assert.deepEqual((s.state.hello as any).features, ["mcp_token", "recording_lease", "scope_uses", "tab_view", "travel", "context_roots"]);
+      assert.deepEqual((s.state.hello as any).features, ["mcp_token", "recording_lease", "scope_uses", "tab_view", "travel", "context_roots"], lines());
       // Step 8 reads the model (no link here: its 503) and config's control (off: its 503), for this process under its own root.
       const { createHash } = await import("node:crypto");
       const { parseStat } = await import("../src/relay/peer.ts");
@@ -1040,13 +1044,13 @@ test("the service with the MCP option (stage 1d part 2b): the port opens after t
       await s.state.handle({ t: "req", id: "q1", op: "set_sessions", by: "daemon", sessions: [{ scope: "web-1", repo: null, roots: [{ pid: process.pid, start: self.start }], cgroup: null, lifetime_id: null, mcp_token: createHash("sha256").update(token, "latin1").digest("hex") }], remote: [], box: { hosts: [], cookie_names: [] } } as any);
       const url = `http://${st.mcp.address}/mcp/web-1`;
       const r1 = await post(url, INIT, undefined, { Authorization: `Bearer ${token}` });
-      assert.deepEqual([r1.status, r1.text], [503, NOT_READY.link], "the model's not-ready text");
+      assert.deepEqual([r1.status, r1.text], [503, NOT_READY.link], `the model's not-ready text${lines()}`);
       await s.state.handle({ t: "req", id: "q2", op: "config", by: "daemon", enabled: true, control: false } as any);
       const r2 = await post(url, INIT, undefined, { Authorization: `Bearer ${token}` });
-      assert.deepEqual([r2.status, r2.text], [503, "The agent browser is off: the operator turned agent control off."], "control off");
+      assert.deepEqual([r2.status, r2.text], [503, "The agent browser is off: the operator turned agent control off."], `control off${lines()}`);
       // The agent door: the service's own pid gets the control-off 503 first (C11, step 4), as any client.
       const r = await raw(s.agent.url("web-1"));
-      assert.deepEqual([r.status, r.body], [503, "The agent browser is off: the operator turned agent control off."]);
+      assert.deepEqual([r.status, r.body], [503, "The agent browser is off: the operator turned agent control off."], lines());
     } finally { await s.stop(); }
     const s2 = await startService({ agentDoor: join(dir, "cdp2.sock"), controlDoor: join(dir, "control2.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null, lists: { listsFolder: join(dir, "lists"), stateFolder: join(dir, "state") } });
     try {
@@ -1733,9 +1737,11 @@ test("review-115b's note: a request at the MCP port before the service's agent d
   const token = "abt1_" + Buffer.from("test, not a token: before the agent door", "latin1").toString("base64url");
   const self = parseStat(readFileSync(`/proc/${process.pid}/stat`, "latin1"))!;
   let during: { status: number; text: string; agentDoor: boolean; controlDoor: boolean } | null = null;
+  const log: string[] = [];
+  const lines = () => `\n${log.filter((l) => l.startsWith("mcp: ")).join("\n")}`;
   try {
     const s = await startService({
-      agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null,
+      agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => log.push(l), mainPid: async () => null,
       lists: { listsFolder: join(dir, "lists"), stateFolder: join(dir, "state") },
       mcp: {
         listen: { port: 0 },
@@ -1747,8 +1753,8 @@ test("review-115b's note: a request at the MCP port before the service's agent d
       },
     });
     try {
-      assert.deepEqual(during, { status: 503, text: NOT_READY.link, agentDoor: false, controlDoor: false }, "the 503 of a link that is down, before the doors open");
-      assert.ok(existsSync(join(dir, "cdp.sock")), "then the agent door opens");
+      assert.deepEqual(during, { status: 503, text: NOT_READY.link, agentDoor: false, controlDoor: false }, `the 503 of a link that is down, before the doors open${lines()}`);
+      assert.ok(existsSync(join(dir, "cdp.sock")), `then the agent door opens${lines()}`);
     } finally { await s.stop(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
