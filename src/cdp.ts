@@ -9,7 +9,8 @@ import WebSocket from "ws";
 
 /**
  * C11, the start at a use: the agent door holds an upgrade at most 60 s while the service starts the browser (the
- * service's USE_WAIT_MS, and FIRST_USE_WAIT_MS for a repo profile's first start), then answers it.
+ * service's USE_WAIT_MS; for a repo profile PROFILE_USE_WAIT_MS, which covers its folder's check, the cap's stop and the
+ * start, first or not), then answers it.
  */
 export const DOOR_START_WAIT_MS = 60_000;
 /** The door's checks around that hold; on the Mac the carrier rule reads launchctl twice, 2 s each at most. */

@@ -918,6 +918,83 @@ test("a request that waits for a first start gets C11's 503 of the first use aft
   } finally { await r.done(); }
 });
 
+// C11, the start at a use: an agent's use of a repo profile waits at most 60 s in all from its request (the folder's check,
+// the cap's stop and the start, first or not); then the caller's checks run again, or a first start's request gets C11's
+// 503 of the first use; the start goes on.
+
+test("an agent's use of a start that is no first start, whose hello never comes, gets its answer at 60 s from the request (the caller's checks run again); the start goes on", async () => {
+  const r = rig({ helloWaitMs: 120_000 });
+  try {
+    r.kit(A).chrome.hello = null;
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    const t0 = r.now();
+    assert.equal(await r.reg.wake(A, { agent: true }), null);
+    const took = r.now() - t0;
+    assert.ok(took >= 60_000 && took < 60_500, `answered at ${took} ms`);
+    assert.equal(r.reg.rows()[0].state, "starting", "the start goes on");
+    await until(() => r.reg.rows()[0].state === "failed");
+    assert.ok(r.now() - t0 >= 120_000, "the start had its own hello wait");
+  } finally { await r.done(); }
+});
+
+test("an agent's first use behind a folder check of 40 s and a slow start gets C11's 503 of the first use at 60 s from the request; the start goes on", async () => {
+  const at = { t0: 0 };
+  const r = rig({ boxCheck: async () => { while (r.now() - at.t0 < 40_000) { r.advance(50); await settle(); } } });
+  let go: () => void = () => {};
+  try {
+    let first = true;
+    r.extras.set(A, {
+      firstStart: () => first,
+      beforeStart: () => (first ? new Promise<void>((resolve) => { go = () => { first = false; resolve(); }; }) : Promise.resolve()),
+    });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    at.t0 = r.now();
+    assert.equal(await r.reg.wake(A, { agent: true }), FIRST_USE_TEXT);
+    const took = r.now() - at.t0;
+    assert.ok(took >= 60_000 && took < 60_500, `answered at ${took} ms`);
+    assert.equal(r.reg.rows()[0].state, "starting", "the start goes on");
+    go();
+    await until(() => r.reg.rows()[0].state === "ready");
+  } finally { go(); await r.done(); }
+});
+
+test("an agent's use that waits for the cap's stop of an idle profile, whose stop is slow, gets its answer at 60 s from the request; the start goes on after the stop", async () => {
+  const r = rig({ max: 1 });
+  let stopped: () => void = () => {};
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    r.reg.of(B).push([{ scope: "b1", roots: [] }]);
+    assert.equal(await r.reg.wake(A, { agent: true }), null);
+    r.kit(A).chrome.stopGate = new Promise<void>((resolve) => { stopped = resolve; });
+    const t0 = r.now();
+    const got = await Promise.race([r.reg.wake(B, { agent: true }), new Promise((resolve) => { setTimeout(() => resolve("no answer"), 5_000).unref(); })]);
+    assert.equal(got, null);
+    const took = r.now() - t0;
+    assert.ok(took >= 60_000 && took < 60_500, `answered at ${took} ms`);
+    assert.deepEqual(r.kit(B).chrome.calls, [], "B waits for A's stop");
+    stopped();
+    await until(() => r.kit(B).chrome.running());
+  } finally { stopped(); await r.done(); }
+});
+
+test("an agent's use of a cold start of 2 s gets the connection at its end, as before", async () => {
+  const r = rig();
+  let go: () => void = () => {};
+  try {
+    r.kit(A).chrome.gate = new Promise<void>((resolve) => { go = resolve; });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    const t0 = r.now();
+    const use = r.reg.wake(A, { agent: true });
+    await settle();
+    r.advance(2_000);
+    go();
+    assert.equal(await use, null);
+    assert.ok(r.now() - t0 < 3_000, `answered at ${r.now() - t0} ms`);
+    assert.equal(r.reg.rows()[0].state, "ready");
+    assert.ok(r.kit(A).port.isUp());
+  } finally { go(); await r.done(); }
+});
+
 // ------------------------------------------------------------------ the Mac's calls (the Mac profiles design, 5.1 and 5.2)
 
 /** The Mac's calls on a fake Chrome: each call's name and the clock at it. */

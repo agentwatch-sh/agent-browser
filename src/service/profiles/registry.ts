@@ -9,7 +9,7 @@ import type { HeldAnswer } from "../starts-held.ts";
 import type { TravelChrome } from "../travel/bundle.ts";
 import type { TravelChromes } from "../travel/serving.ts";
 import { isProfileKey } from "./key.ts";
-import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type WakeOptions } from "./part.ts";
+import { FIRST_USE_TEXT, ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, PROFILE_USE_WAIT_MS, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type WakeOptions } from "./part.ts";
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
 
@@ -44,6 +44,8 @@ export type ProfilesOptions = {
   helloWaitMs?: number;
   readyWaitMs?: number;
   firstUseWaitMs?: number;
+  /** Tests only: in place of PROFILE_USE_WAIT_MS. */
+  useWaitMs?: number;
   scopesRetryMs?: number;
   /** C12, a cause of the whole box, or null: while one holds no profile starts, and a use gets a failed start's 503 with it. */
   boxCause?: () => string | null;
@@ -129,18 +131,36 @@ export class Profiles {
    * caller's checks run again); else the 503's text. At the cap the running profile with no use now and the oldest last
    * use stops first; with each running profile in use, CAP_TEXT. `use: false`: a start with no use (ProfilePart.wake).
    * `agent`: an agent's use (the agent door's upgrade, an MCP tool call), which C12's starts_held holds; never a send or
-   * a triggered job. A held use gets the gate's answer: no use, no failed start and no stop for the cap.
+   * a triggered job. A held use gets the gate's answer: no use, no failed start and no stop for the cap. An agent's use
+   * waits at most PROFILE_USE_WAIT_MS from this call; then it gets null, or FIRST_USE_TEXT while a first start runs.
    */
   wake(key: string, o: WakeOptions & { agent: true }): Promise<string | HeldAnswer | null>;
   wake(key: string, o?: WakeOptions & { agent?: false }): Promise<string | null>;
   wake(key: string, o: WakeOptions): Promise<string | HeldAnswer | null>;
   async wake(key: string, o: WakeOptions = {}): Promise<string | HeldAnswer | null> {
     if (this.closed) return null;
+    if (o.agent !== true) return this.wakeSteps(key, o);
+    const end = this.clock() + (this.o.useWaitMs ?? PROFILE_USE_WAIT_MS);
+    const run = this.wakeSteps(key, o);
+    let over = false;
+    const settled = run.then(() => { over = true; }, () => { over = true; });
+    while (!over && this.clock() < end) await Promise.race([settled, this.sleep(50)]);
+    if (over) return run;
+    return this.parts.get(key)?.startsFirst() ? FIRST_USE_TEXT : null;
+  }
+
+  private async wakeSteps(key: string, o: WakeOptions): Promise<string | HeldAnswer | null> {
     if (this.o.boxCheck) await this.o.boxCheck().catch(() => this.o.log("profiles: the check of the cause of the whole box failed"));
     const r = await this.wakeOnce(key, o);
     // A start that found a cause of the whole box (ProfileBoxCause) gave the box's 503: its failed_closed goes out now.
     if (typeof r === "string") this.boxCause();
     return r;
+  }
+
+  private clock(): number { return (this.o.clock ?? (() => performance.now()))(); }
+
+  private sleep(ms: number): Promise<void> {
+    return this.o.sleep ? this.o.sleep(ms) : new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); });
   }
 
   /**

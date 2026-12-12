@@ -639,7 +639,7 @@ export type ServiceOptions = {
    * resend, of a first use and of a job's scope.
    */
   profiles?: { repoScopes?: boolean; chrome?: Partial<Omit<ProfileChromeDeps, "key" | "paths">>; proxy?: Partial<Omit<AddressProxyOptions, "log">>; peerReader?: PeerReader;
-    addressCheck?: (host: string) => Promise<string | null>; idleEveryMs?: number; scopesRetryMs?: number; firstUseWaitMs?: number; jobReadyMs?: number };
+    addressCheck?: (host: string) => Promise<string | null>; idleEveryMs?: number; scopesRetryMs?: number; firstUseWaitMs?: number; useWaitMs?: number; jobReadyMs?: number };
   leaseClock?: Clock;
 };
 /** The Chrome unit of stage 1b part 1 (src/service/unit/): its folders, the reader of the service's own unit state, and the test seams. */
@@ -1164,6 +1164,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
       idle: { ms: () => unitPart.idleStopMs, ...(o.profiles?.idleEveryMs ? { everyMs: o.profiles.idleEveryMs } : {}) },
       ...(o.profiles?.scopesRetryMs !== undefined ? { scopesRetryMs: o.profiles.scopesRetryMs } : {}), ...(o.profiles?.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.profiles.firstUseWaitMs } : {}),
+      ...(o.profiles?.useWaitMs !== undefined ? { useWaitMs: o.profiles.useWaitMs } : {}),
       repo: (key) => {
         if (isTravelKey(key)) return null;
         try { if (lists.files.exists(key)) { const r = lists.files.read(key).repo; if (r) return r; } } catch {}

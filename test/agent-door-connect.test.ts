@@ -12,7 +12,7 @@ import { AgentBrowser } from "../src/browser.ts";
 import { AGENT_DOOR_CONNECT_MS, DOOR_START_WAIT_MS } from "../src/cdp.ts";
 import { ChromeUnreachableError } from "../src/errors.ts";
 import { resolveOptions } from "../src/options.ts";
-import { FIRST_USE_WAIT_MS } from "../src/service/profiles/part.ts";
+import { FIRST_USE_WAIT_MS, PROFILE_USE_WAIT_MS } from "../src/service/profiles/part.ts";
 import { USE_WAIT_MS } from "../src/service/unit/part.ts";
 import { signIns } from "../src/sign-in-cli.ts";
 import { consumer, type Consumer } from "./helpers.ts";
@@ -56,6 +56,7 @@ const until = async (f: () => boolean, what: string) => {
 test("the door's hold covers the service's longest wait for a start at a use: the shared Chrome's and a repo profile's first start", () => {
   assert.ok(DOOR_START_WAIT_MS >= USE_WAIT_MS, "the shared Chrome's start at a use");
   assert.ok(DOOR_START_WAIT_MS >= FIRST_USE_WAIT_MS, "a repo profile's first start");
+  assert.ok(DOOR_START_WAIT_MS >= PROFILE_USE_WAIT_MS, "an agent's use of a repo profile: the folder's check, the cap's stop and any start");
   assert.ok(AGENT_DOOR_CONNECT_MS > DOOR_START_WAIT_MS, "the door's checks come on top of its hold");
 });
 
