@@ -348,6 +348,22 @@ test("a live travel's use whose start (no first start) runs past the use's bound
   assert.equal(r.registry.has(TRAVEL)?.chromeRunning(), true, "the start goes on");
 });
 
+test("a live travel's use whose bound passes in the cap's stop of an idle repo profile, before its own start, gets the getting-ready 503, not an admit", async (t) => {
+  const r = await rig(t, { useWaitMs: 5_000, max: 1 });
+  await r.config({ enabled: true, control: true, max_profiles: 1 });
+  await r.sessions([{ scope: S1, travel: TRAVEL }], [{ scope: "a1", key: A }]);
+  await r.keep(TRAVEL, [S1]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  const chrome = r.kits.get(A)!.chrome, stop = chrome.stop.bind(chrome);
+  let stopped: () => void = () => {};
+  const slow = new Promise<void>((resolve) => { stopped = resolve; });
+  chrome.stop = async (why) => { await slow; return stop(why); };
+  try {
+    assert.deepEqual(await r.serving.ask(S1, BOX), { text: SERVING_TEXT.gettingReady, retryAfter: 60 });
+    assert.equal(r.registry.has(TRAVEL)?.chromeRunning(), false, "the travel's start has not begun");
+  } finally { stopped(); }
+});
+
 test("a live travel's use whose start ends within the use's bound is admitted", async (t) => {
   const r = await rig(t, { useWaitMs: 20_000 });
   await r.config({ enabled: true, control: true, max_profiles: 3 });

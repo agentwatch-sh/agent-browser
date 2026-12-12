@@ -344,8 +344,9 @@ export class Profiles {
         const part = this.parts.get(travel), quiet = !w.quiet && part?.quietRunning() === true;
         const r = w.quiet ? await this.wake(travel, { quiet: true }) : await this.wake(travel, { agent: true });
         if (quiet && r !== null) await part!.stopFor("travel");
-        // Serving.use admits at null with no check of its own: past the use's bound a start still runs (C11, the first call).
-        if (r === null && !w.quiet && this.parts.get(travel)?.startRuns() === true) return SERVING_TEXT.gettingReady;
+        // Serving.use admits at null with no check of its own: past the use's bound (in the folder's check, the cap's stop or
+        // the start) the Chrome is not ready yet (C11, the first call).
+        if (r === null && !w.quiet && this.parts.get(travel)?.ready() !== true) return SERVING_TEXT.gettingReady;
         return r === null || typeof r === "string" ? r : r.text;
       },
       stop: (travel) => this.parts.get(travel)?.stopFor("travel") ?? Promise.resolve(),
