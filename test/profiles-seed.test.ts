@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { c2Cookie, cookieFor, ownTabCommand, ProfileSeeds, readSeedFile, readShared, SEED_FILE, seedCookies, seedImports, type CdpCookie, type SeedTarget, type SharedChrome } from "../src/service/profiles/seed.ts";
 import { checkPayload } from "../src/service/signin/payload.ts";
@@ -15,6 +15,8 @@ import { Profiles } from "../src/service/profiles/registry.ts";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { tempDir } from "./temp-dirs.ts";
+import { BridgeError } from "../src/relay/bridge.ts";
+import { WAIT_MAX_MS, waitOf } from "../src/service/link/carrier.ts";
 
 const settle = () => new Promise((r) => setImmediate(r));
 const cookie = (name: string, domain: string, o: Partial<CdpCookie> = {}): CdpCookie => ({ name, value: `made-up-${name}`, domain, path: "/", secure: true, httpOnly: true, session: true, sameSite: "Lax", ...o });
@@ -184,17 +186,24 @@ test("the step's abort: past the part's bound (the reason late) the copy is fail
   assert.equal(y.s.copying(), false);
 });
 
-/** The copy's Chrome: a fake model's bridge and the main link. */
-function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean } = {}): SharedChrome & { calls: string[] } {
-  const calls: string[] = [];
-  let now = 0, runs = o.running ?? false;
+/**
+ * The copy's Chrome: a fake model's bridge and the main link. Its clock has the real clock's form (performance.now(): a
+ * fraction). A wait that is not an integer from 1 to WAIT_MAX_MS gets the receiver's `bad wait` (C10: the carrier sends
+ * such a wait as it is).
+ */
+function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean; now?: number; callMs?: number } = {}): SharedChrome & { calls: string[]; waits: unknown[] } {
+  const calls: string[] = [], waits: unknown[] = [];
+  let now = o.now ?? 0.375, runs = o.running ?? false;
   return {
-    calls,
+    calls, waits,
     running: () => runs,
     start: async () => { calls.push("start"); if (o.startFails) return o.startFails; runs = true; return null; },
     stop: async () => { calls.push("stop"); runs = false; },
     ready: () => runs && o.up !== false,
-    call: async (op: string, args: unknown[]): Promise<any> => {
+    call: async (op: string, args: unknown[], co: { wait: number }): Promise<any> => {
+      waits.push(co.wait);
+      if (waitOf({ op, wait: co.wait })[1]) throw new BridgeError("bad wait", co.wait);
+      now += o.callMs ?? 0;
       calls.push(op === "debugger.sendCommand" ? `${op} ${(args as any[])[1]}` : op);
       if (op === "windows.create") { assert.deepEqual(args, [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"]); return { id: 9, incognito: true, tabs: [{ id: 91 }] }; }
       if (op === "debugger.sendCommand") return { cookies: SHARED };
@@ -222,6 +231,54 @@ test("the copy's read: the shared profile's Chrome starts for the copy only, Sto
   const g = sharedChrome({ running: true });
   assert.deepEqual(await ownTabCommand(g, "Storage.clearCookies", {}, () => 5000), { cookies: SHARED });
   assert.deepEqual(g.calls, ["windows.create", "hide 91", "debugger.attach", "debugger.sendCommand Storage.clearCookies", "fetch_end"]);
+});
+
+test("a copy whose deadline is a fraction (the real clock's form) copies its cookies: each receiver call's wait is an integer from 1 to WAIT_MAX_MS", async () => {
+  const c = sharedChrome({ now: 81_234.5678, callMs: 12.34 });
+  const f = sides();
+  const dir = tempDir("profiles-seed-fraction-");
+  const s = new ProfileSeeds({ dir: (k) => join(dir, k), source: { exists: () => true, read: (sig, deadline) => readShared(c, sig, deadline) }, log: () => {}, clock: () => c.clock() });
+  assert.deepEqual(await s.seed("owner.repo", ["example.com", "login.example.org"], f.target), { state: "done", hosts: ["example.com", "login.example.org"] });
+  assert.deepEqual(f.calls, ["import example.com", "import example.org"]);
+  assert.equal(c.waits.length, 3);
+  for (const w of c.waits) assert.ok(Number.isInteger(w) && (w as number) >= 1 && (w as number) <= WAIT_MAX_MS, `wait ${String(w)}`);
+});
+
+test("the own tab's waits: the time left rounded up, at least 1 and at most WAIT_MAX_MS; with no time left no call goes, and the command fails with its own text", async () => {
+  // The clear of a failed copy: its time left is a fraction.
+  const g = sharedChrome({ running: true });
+  assert.deepEqual(await ownTabCommand(g, "Storage.clearCookies", {}, () => 4999.37), { cookies: SHARED });
+  assert.deepEqual(g.calls, ["windows.create", "hide 91", "debugger.attach", "debugger.sendCommand Storage.clearCookies", "fetch_end"]);
+  assert.deepEqual(g.waits, [5000, 5000, 5000]);
+  const tiny = sharedChrome({ running: true });
+  await ownTabCommand(tiny, "Storage.clearCookies", {}, () => 0.2);
+  assert.deepEqual(tiny.waits, [1, 1, 1]);
+  const long = sharedChrome({ running: true });
+  await ownTabCommand(long, "Storage.clearCookies", {}, () => WAIT_MAX_MS + 0.5);
+  assert.deepEqual(long.waits, [WAIT_MAX_MS, WAIT_MAX_MS, WAIT_MAX_MS]);
+  const none = sharedChrome({ running: true });
+  await assert.rejects(ownTabCommand(none, "Storage.clearCookies", {}, () => 0), /^Error: no time is left for windows\.create$/);
+  assert.deepEqual(none.calls, [], "no call, and no fetch_end for a window that never opened");
+  // The time runs out after the window opened: no later call goes, and fetch_end still closes the window.
+  const out = sharedChrome({ running: true });
+  const lefts = [3000.5];
+  await assert.rejects(ownTabCommand(out, "Storage.clearCookies", {}, () => lefts.shift() ?? 0), /^Error: no time is left for debugger\.attach$/);
+  assert.deepEqual(out.calls, ["windows.create", "hide 91", "fetch_end"]);
+  assert.deepEqual(out.waits, [3001]);
+});
+
+test("the log of a failed copy: 'its cookies are cleared' only after a clear that succeeded; a failed clear says that the copy and the clear failed, with the reasons", async () => {
+  for (const clearFails of [null, "the profile has no model"]) {
+    const seen: string[] = [];
+    const dir = tempDir("profiles-seed-log-");
+    const s = new ProfileSeeds({ dir: (k) => join(dir, k), source: { exists: () => true, read: async () => { throw new Error("bad wait"); } }, log: (l) => seen.push(l) });
+    const target: SeedTarget = { import: async () => { seen.push("import"); return { cookies_set: 1 }; }, clear: async () => { seen.push("clear"); if (clearFails) throw new Error(clearFails); } };
+    assert.deepEqual(await s.seed("no-repo", ["example.com"], target), { state: "failed", hosts: ["example.com"] });
+    const tail = clearFails
+      ? ["clear", "profile no-repo: the copy of its first cookies failed (the read failed), and the clear of its cookies failed (the profile has no model)"]
+      : ["clear", "profile no-repo: the copy of its first cookies failed (the read failed); its cookies are cleared, so it starts empty"];
+    assert.deepEqual(seen, ["profile no-repo: the copy of its first cookies could not read the shared profile (bad wait)", ...tail, "profile no-repo: the copy of its first cookies: failed (example.com)"]);
+  }
 });
 
 /** A profile's receiver port for the registry: set_scopes answers ok; imports are kept. */
@@ -292,5 +349,62 @@ test("through a profile's start: the read before its Chrome starts, the write th
     const fresh = new Profiles({ log: () => {}, make: () => { throw new Error("no kit"); }, folders: () => ["owner.repo"], seed: (k) => s.result(k) });
     assert.deepEqual(fresh.rows()[0].seed, { state: "done", hosts: ["example.com"] }, "the result outlives a restart of the service");
     await fresh.shutdown();
+  } finally { await reg.shutdown(); }
+});
+
+test("the operator's reset of a failed first copy: with the profile's Chrome stopped, the removal of its seed.json alone makes its next start a first start, and the copy imports the cookies of its hosts", async () => {
+  const dir = tempDir("profiles-seed-reset-");
+  let now = 0, readFails: string | null = "bad wait";
+  const order: string[] = [];
+  let reg!: Profiles;
+  const source = { exists: () => true, read: async () => { order.push("read"); if (readFails) throw new Error(readFails); return SHARED.map((c) => ({ ...c })); } };
+  const s = new ProfileSeeds({ dir: (k) => join(dir, k), source, log: () => {}, result: (k, r) => reg.has(k)?.setSeed(r) });
+  reg = new Profiles({
+    max: 2, log: () => {}, clock: () => now, sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000,
+    seed: (k) => s.result(k),
+    make: (key) => {
+      const port = new Port();
+      let runs = false;
+      const chrome = {
+        running: () => runs, chromeId: () => (runs ? { pid: 7, start: 1 } : null), display: () => null,
+        start: async () => { order.push("chrome start"); runs = true; setImmediate(() => { port.up = true; port.events.up(); }); },
+        stop: async () => { const r = runs; runs = false; if (port.up) { port.up = false; port.events.down(); } return r; },
+      };
+      const target: SeedTarget = {
+        import: async (payload) => { order.push(`import ${payload.domain}`); const c = await port.request("import", { state: payload }); return { cookies_set: c.cookies_set as number }; },
+        clear: async () => { order.push("clear"); },
+      };
+      return {
+        chrome, port, model: () => ({ notReady: () => (port.lines.length ? null : "no"), named: () => true }),
+        firstStart: () => s.first(key),
+        beforeStart: (sig) => s.read(key, ["example.com"], sig),
+        beforeScopes: (sig) => s.write(key, target, sig),
+      };
+    },
+  });
+  mkdirSync(dir, { recursive: true });
+  const key = "no-repo", folder = join(dir, key);
+  try {
+    reg.of(key).push([{ scope: "n1", roots: [] }]);
+    assert.equal(await reg.wake(key), null);
+    assert.deepEqual(order, ["read", "chrome start", "clear"]);
+    assert.deepEqual(reg.rows()[0].seed, { state: "failed", hosts: ["example.com"] });
+    readFails = null;
+    await reg.stopAll("off");
+    assert.equal(await reg.wake(key), null);
+    assert.equal(order.filter((x) => x === "read").length, 1, "C12: no second copy while seed.json is there");
+    await reg.stopAll("off");
+    // The rest of the profile's folder stays: its Chrome's profile and the other files.
+    mkdirSync(join(folder, "profile", "Default"), { recursive: true });
+    writeFileSync(join(folder, "profile", "Default", "Cookies"), "made-up");
+    writeFileSync(join(folder, "other.json"), "{}");
+    rmSync(join(folder, SEED_FILE));
+    assert.equal(s.first(key), true);
+    order.length = 0;
+    assert.equal(await reg.wake(key), null);
+    assert.deepEqual(order, ["read", "chrome start", "import example.com"]);
+    assert.deepEqual(reg.rows()[0].seed, { state: "done", hosts: ["example.com"] });
+    assert.deepEqual(readSeedFile(folder), { state: "done", hosts: ["example.com"] });
+    assert.ok(existsSync(join(folder, "profile", "Default", "Cookies")) && existsSync(join(folder, "other.json")));
   } finally { await reg.shutdown(); }
 });
