@@ -9,7 +9,7 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, statSync, rmSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
-import { CDPConnection, CDPError } from "./cdp.ts";
+import { AGENT_DOOR_CONNECT_MS, CDPConnection, CDPError } from "./cdp.ts";
 import { assertAllowedUrl, assertNavigationUrl, guardMatcher, isAllowedUrl, loadAllowlist, validateAllowlist } from "./allowlist.ts";
 import { AgentBrowserError, ChromeUnreachableError, DialogError, NotAllowedError, TabNotFoundError, UsageError, runCleanup, withCleanupErrors } from "./errors.ts";
 import { assertTestStateIsolated, recordDir, recordPath, resolveOptions, windowPerPage, type BrowserOptions, type Settings } from "./options.ts";
@@ -118,7 +118,7 @@ export class AgentBrowser {
   }
 
   private static async over(url: string, s: Settings, allow: string[]): Promise<AgentBrowser> {
-    const conn = await CDPConnection.connect(url, 5_000);
+    const conn = await CDPConnection.connect(url, AGENT_DOOR_CONNECT_MS);
     try {
       const v = await conn.send("Browser.getVersion", {}, undefined, 5_000);
       // The display check is Linux's (an X display of its own).

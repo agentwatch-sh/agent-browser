@@ -39,6 +39,11 @@ export const PROFILE_SEED_STEP_MS = 30_000;
 export const PROFILE_SEED_CLEAR_WAIT_MS = 10_000;
 /** C11, the readiness: a request that waits for a profile's first start (the copy and the start) waits at most 60 s. */
 export const FIRST_USE_WAIT_MS = 60_000;
+/**
+ * C11, the start at a use: an agent's use of a repo profile waits at most 60 s in all from its request, for the folder's
+ * check, the cap's stop and the start, first or not (Profiles.wake); the start goes on after it.
+ */
+export const PROFILE_USE_WAIT_MS = 60_000;
 /** C11, the readiness: the 503 of a request that waited past FIRST_USE_WAIT_MS; the copy and the start go on. */
 export const FIRST_USE_TEXT = "The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.";
 /** C12, the Mac: the watch's note of a Chrome that started with no window and has no receiver link yet. */
@@ -457,9 +462,10 @@ export class ProfilePart {
     }
     if (this.starting) {
       if (use) this.used();
-      const joined = this.waitFirst(this.starting);
+      // An agent's wait has its bound in Profiles.wake, from its request.
+      if (o.agent === true) return this.starting;
       // A joined start that the gate held was an agent's: the gate never holds a send or a job.
-      return o.agent === true ? joined : joined.then((r) => (r !== null && typeof r !== "string" ? this.wake(o) : r));
+      return this.waitFirst(this.starting).then((r) => (r !== null && typeof r !== "string" ? this.wake(o) : r));
     }
     const held = quiet ? null : this.held();
     if (held !== null) return Promise.resolve(held);
@@ -469,8 +475,11 @@ export class ProfilePart {
     if (this.ready()) return Promise.resolve(null);
     const run = this.startOnce(use, o.agent === true, quiet).finally(() => { if (this.starting === run) this.starting = null; });
     this.starting = run;
-    return this.waitFirst(run);
+    return o.agent === true ? run : this.waitFirst(run);
   }
+
+  /** A start runs, and it is the profile's first (C11, the readiness: FIRST_USE_TEXT). */
+  startsFirst(): boolean { return this.first; }
 
   /** A request's wait for a first start (C11, the readiness): past FIRST_USE_WAIT_MS it gets FIRST_USE_TEXT, and the start goes on. */
   private waitFirst(run: Promise<string | HeldAnswer | null>): Promise<string | HeldAnswer | null> {

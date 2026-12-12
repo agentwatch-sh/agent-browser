@@ -87,7 +87,7 @@ function shimOn(path: string, features: string[]) {
 
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string; payAct?: boolean; noShim?: Set<string> } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string; payAct?: boolean; noShim?: Set<string>; useWaitMs?: number } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-svc-");
   mkdirSync(join(dir, "lists"));
@@ -111,7 +111,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
     unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools, { displays: { first: 173, last: 178 } }), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20 } },
     link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: o.xdotool ?? null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
-    profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
+    profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null, ...(o.useWaitMs !== undefined ? { useWaitMs: o.useWaitMs } : {}) },
     ...(o.mcp ? { mcp: o.mcp } : {}), ...(o.pageFetch ? { pageFetch: o.pageFetch } : {}),
     ...(o.payAct ? { signIns: { protections: () => null }, payAct: {} } : {}),
   });
@@ -216,6 +216,24 @@ test("with max_profiles, two repos' scopes reach two profile Chromes and never e
     // Each scope's list copy reads "*".
     for (const scope of ["a1", "b1"]) assert.deepEqual(JSON.parse(readFileSync(join(x.w.paths.state, "session-lists", scope, "allowlist.json"), "utf8")), { allow: ["*"] });
   } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+// C11, the start at a use: the upgrade waits at most the use's bound in all (here a seam of 400 ms in place of 60 s).
+test("an upgrade whose repo profile's start is no first start and whose receiver never says hello gets the 503 of that moment at the bound of the use's wait; the start goes on", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { noShim: new Set([A]), useWaitMs: 400, before: (w) => {
+    const dir = join(w.paths.state, "profiles", A);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "seed.json"), JSON.stringify({ state: "none", hosts: [] }), { mode: 0o600 });
+  } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const t0 = Date.now();
+  const r = await raw(x.url("a1"));
+  const took = Date.now() - t0;
+  assert.deepEqual([r.status, r.body], [503, NOT_READY.link]);
+  assert.ok(took >= 400 && took < 10_000, `answered after ${took} ms`);
+  assert.ok(x.onProfile(x.profileOf(A)), "the start goes on: A's Chrome runs");
+  assert.equal((x.state.status() as any).profiles.find((row: any) => row.key === A).state, "starting");
 });
 
 test("a repo profile records its tabs' committed origins in <state>/profiles/<key>/origins.json (0600, newest first, no path, no query), and no other profile's; after the profile's stop the file holds its last commit", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {

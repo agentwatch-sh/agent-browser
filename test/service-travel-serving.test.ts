@@ -112,7 +112,7 @@ type Rig = Awaited<ReturnType<typeof rig>>;
  * parts of the service's wiring (service.ts): the travel items first, the repo profiles' part, the travel part. `receiver`:
  * the features of every shim's hello.
  */
-async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { max?: number; receiver?: string[]; shared?: boolean } = {}) {
+async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { max?: number; receiver?: string[]; shared?: boolean; useWaitMs?: number; noShim?: boolean } = {}) {
   const w = new World();
   const logs = w.logs, log = (l: string) => { logs.push(l); };
   const run = join(w.dir, "run");
@@ -190,7 +190,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { m
     boxCheck: () => folder.ensure(), boxCause: () => boxCause(state, run, w.uid) ?? folder.cause(), takes: () => part.takes(), held: () => gate,
     use: (key) => ({ inUse: uses.has(key), quietFor: uses.has(key) ? 0 : Infinity }),
     clock: () => now, sleep: async (ms) => { now += ms; await new Promise((r) => setTimeout(r, 1)); },
-    idle: { ms: () => 600_000, everyMs: 3_600_000 },
+    idle: { ms: () => 600_000, everyMs: 3_600_000 }, ...(o.useWaitMs !== undefined ? { useWaitMs: o.useWaitMs } : {}),
   });
   let gate: HeldAnswer | null = null;
   // The serving box.
@@ -231,6 +231,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { m
   const shims = new Map<string, { pid: number; s: Socket }>();
   const seen = new Map<string, Seen[]>();
   const host = setInterval(() => {
+    if (o.noShim) return;
     for (const [k, kit] of kits) {
       const main = [...w.live.values()].find((p) => p.argv.includes(`--user-data-dir=${kit.paths.profile}`) && !p.argv.some((a) => a.startsWith("--type=")));
       const had = shims.get(k);
@@ -334,6 +335,41 @@ test("the travel's set_scopes names its remote scopes with \"*\" and the box's n
   await waitFor(() => r.seen(A).some((x) => x.op === "set_scopes"), "the repo profile's set_scopes");
   for (const x of r.seen(A).filter((y) => y.op === "set_scopes")) assert.deepEqual(Object.keys(x.scopes ?? {}), ["a1"], "no remote scope on a repo profile's link");
   for (const x of r.seen(TRAVEL).filter((y) => y.op === "set_scopes")) assert.ok(!("a1" in (x.scopes ?? {})), "no local scope on a travel's link");
+});
+
+// C11, the first call: a call while the travel comes gets the getting-ready 503; the use's bound (a seam of 5 s here)
+// never admits a call to a travel's Chrome whose start still runs.
+test("a live travel's use whose start (no first start) runs past the use's bound gets the getting-ready 503 with Retry-After 60, not an admit; the start goes on", async (t) => {
+  const r = await rig(t, { useWaitMs: 5_000, noShim: true });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  await r.sessions([{ scope: S1, travel: TRAVEL }]);
+  await r.keep(TRAVEL, [S1]);
+  assert.deepEqual(await r.serving.ask(S1, BOX), { text: SERVING_TEXT.gettingReady, retryAfter: 60 });
+  assert.equal(r.registry.has(TRAVEL)?.chromeRunning(), true, "the start goes on");
+});
+
+test("a live travel's use whose bound passes in the cap's stop of an idle repo profile, before its own start, gets the getting-ready 503, not an admit", async (t) => {
+  const r = await rig(t, { useWaitMs: 5_000, max: 1 });
+  await r.config({ enabled: true, control: true, max_profiles: 1 });
+  await r.sessions([{ scope: S1, travel: TRAVEL }], [{ scope: "a1", key: A }]);
+  await r.keep(TRAVEL, [S1]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  const chrome = r.kits.get(A)!.chrome, stop = chrome.stop.bind(chrome);
+  let stopped: () => void = () => {};
+  const slow = new Promise<void>((resolve) => { stopped = resolve; });
+  chrome.stop = async (why) => { await slow; return stop(why); };
+  try {
+    assert.deepEqual(await r.serving.ask(S1, BOX), { text: SERVING_TEXT.gettingReady, retryAfter: 60 });
+    assert.equal(r.registry.has(TRAVEL)?.chromeRunning(), false, "the travel's start has not begun");
+  } finally { stopped(); }
+});
+
+test("a live travel's use whose start ends within the use's bound is admitted", async (t) => {
+  const r = await rig(t, { useWaitMs: 20_000 });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  await r.sessions([{ scope: S1, travel: TRAVEL }]);
+  await r.keep(TRAVEL, [S1]);
+  assert.equal(await r.serving.ask(S1, BOX), null, r.logs.join("\n"));
 });
 
 test("a receiver with no travel_scopes is not ready for a travel's link: the start fails with the too-old text and the Chrome stops", async (t) => {

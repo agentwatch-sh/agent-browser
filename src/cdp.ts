@@ -7,6 +7,17 @@
 import { connect } from "node:net";
 import WebSocket from "ws";
 
+/**
+ * C11, the start at a use: the agent door holds an upgrade at most 60 s while the service starts the browser (the
+ * service's USE_WAIT_MS; for a repo profile PROFILE_USE_WAIT_MS, which covers its folder's check, the cap's stop and the
+ * start, first or not), then answers it.
+ */
+export const DOOR_START_WAIT_MS = 60_000;
+/** The door's checks around that hold; on the Mac the carrier rule reads launchctl twice, 2 s each at most. */
+export const DOOR_CHECKS_MS = 5_000;
+/** A connection to agent mode's endpoint waits for the door's longest hold and its checks. */
+export const AGENT_DOOR_CONNECT_MS = DOOR_START_WAIT_MS + DOOR_CHECKS_MS;
+
 /** A Unix socket that takes a connection is live (a relay or a door serves it), even when no other file says so. */
 export function socketAlive(path: string): Promise<boolean> {
   return new Promise((resolve) => {

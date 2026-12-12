@@ -330,7 +330,7 @@ export class RepoProfilesPart implements ServicePart {
   /** C12, the switch: each Chrome of the old way stops with no event; the next use starts a Chrome of the new way. */
   private switchWay(toRepo: boolean): void {
     this.o.log(toRepo ? `profiles: the service runs a profile for each repo now (max_profiles ${this.cap})` : "profiles: the service runs the shared profile now");
-    if (toRepo) this.o.profiles.setMax(this.cap);
+    if (toRepo) { this.o.profiles.setMax(this.cap); this.o.profiles.checkBox(); }
     this.o.modeChanged();
     this.push();
     const stops = Promise.all([this.o.profiles.stopAll("switch"), toRepo ? this.o.stopShared() : Promise.resolve()]).then(() => {});
