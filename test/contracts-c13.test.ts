@@ -1535,3 +1535,8 @@ test("the job's press on a Mac and the second press of More: C13 says each text 
   }
   assert.doesNotMatch(JSON.stringify(JOB_PRESS_AGAIN), TRAVEL_BOARD_ID);
 });
+
+test("the job's press on a Mac: the code's bound of a move's answer is C13's", async () => {
+  const { MOVE_ANSWER_MS } = await import("../src/service/jobs/page.ts");
+  assert.ok(says(part(C13, "The kinds of v1."), `it waits at most ${MOVE_ANSWER_MS} ms for Chrome's answer of that move`), "the bound");
+});

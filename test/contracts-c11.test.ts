@@ -3042,6 +3042,12 @@ test("a job tab on the Mac: C11's item follows the item \"Every client\", both s
   assert.doesNotMatch(JSON.stringify([...JOB_TAB_MAC_ITEM, JOB_TAB_MAC_EXCEPTION]), REPO_BOARD_ID);
 });
 
+test("a job tab on the Mac: the model's line and the job's bound of a move's answer are C11's", async () => {
+  assert.ok(readOr("src/relay/model.ts").includes("`relay: the input stage: tab ${tab.id} is a job tab on the Mac: its mouse input goes as the job sends it`"), "the model's line");
+  const { MOVE_ANSWER_MS } = await import("../src/service/jobs/page.ts");
+  assert.ok(says(stagePart(), `The job's own press waits at most ${MOVE_ANSWER_MS} ms for Chrome's answer of its move`), "the job's bound");
+});
+
 test("board ab-t30.24: the build switch is on in the build, and C11 and stage.ts's header say so exactly", () => {
   const code = readOr("src/relay/stage.ts");
   assert.ok(code.includes("\nexport const STAGE_BUILD_ON = true;\n"), "STAGE_BUILD_ON is true in the build");
