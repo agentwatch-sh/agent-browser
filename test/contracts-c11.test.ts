@@ -1946,6 +1946,21 @@ const T30_27_C11: string[] = [
   "An unpacked extension (the relay's, the Mac's) has that access by default; the service gives it to its receiver, the packed CRX on Linux, before each start of Chrome (C12, the agent package).",
   "The live check of board ab-t30.27 (the service, Chromium 156 on Linux, the receiver from its CRX) measured: a client with `isLocal: true` sets a local file's path through the stage's click and chooser (`fileClicks` 1, `filesByChooser` 1), and a local folder's path on a `webkitdirectory` input passes (`filesPass:directory`) and reaches the page.",
 ];
+// A job tab on the Mac (the Mac run of 2026-12-13): the mouse input of a job tab goes around the stage when the model's
+// job window is the Mac's. The item's sentences, in order; it follows the item "Every client", and the two sentences
+// that say that the stage shapes every client's input name the exception.
+const JOB_TAB_MAC_ITEM: string[] = [
+  "A job tab on the Mac.",
+  "With the stage on, an `Input.dispatchMouseEvent` of a job tab (the job window, above), on any session of the tab, does not go into the stage when the model's job window is the Mac's (it opens minimized: the job window on the Mac, above).",
+  "It goes as the client sent it, as with the stage off: it waits in the tab's gate, so it reaches Chrome in the client's order, at the client's point, with no catch-up and no activation (the Mac has neither).",
+  "The reason: the Mac's job window is minimized and draws no frames, so Chrome holds the moves of a path there.",
+  "On the Mac Studio (Google Chrome 158, 2026-12-13) a path of the job's tab stopped at 8 moves without an answer, and \"Save to PDF\" was gone from the job's menu at the job's press, less than 1 s after the job's read found it.",
+  "The model logs one line the first time a tab goes this way, with no URL:",
+  "`relay: the input stage: tab <id> is a job tab on the Mac: its mouse input goes as the job sends it`.",
+  "Each other call of such a tab, each call of an agent tab and each call of a job tab on Linux go as the rest of this part says.",
+  "The job's own press waits at most 1500 ms for Chrome's answer of its move, and then it presses (C13, the kinds of v1).",
+];
+const JOB_TAB_MAC_EXCEPTION = "(except the mouse input of a job tab on the Mac: a job tab on the Mac, below)";
 const STAGE_ITEMS: string[] = [
   "**The input stage (board ab-t30.6).**",
   "The input design is agent-browser `docs/superpowers/specs/2026-11-10-vanilla-playwright-human-input-design.md` (board ab-t30.6).",
@@ -1969,7 +1984,8 @@ const STAGE_ITEMS: string[] = [
   "Board tasks ab-t30.9 to ab-t30.12, ab-t30.19, ab-t30.21 and ab-t30.22 built the stage behind a build switch (`STAGE_BUILD_ON`, `src/relay/stage.ts`).",
   "The switch stayed off until all seven tasks were merged, so that no part of the stage reached a client before the whole stage was built.",
   // board ab-t30.24: sentences with no text before.
-  "Board task ab-t30.24 turned the switch on: the stage shapes the input of every client in the default path, and no variable and no setting turns it off.",
+  // A job tab on the Mac: the text in parentheses is new.
+  `Board task ab-t30.24 turned the switch on: the stage shapes the input of every client in the default path ${JOB_TAB_MAC_EXCEPTION}, and no variable and no setting turns it off.`,
   "Only a test turns the stage off (the model's `stage` option, `false`).",
   "While the switch is off, the model sends each call as the rest of this file says, and no rule of this part applies.",
   "In this file, \"with the stage on\" names a rule that applies only while the switch is on.",
@@ -1977,11 +1993,13 @@ const STAGE_ITEMS: string[] = [
   // board ab-t30.22 (before: With the switch on, the daemon's relay (`agent-browser relay`, the daemon's child) has no clipboard of its own display, so a long text never pastes there: it goes as Playwright's own input (the paste, below, rule 2).)
   "With the switch on, the daemon's relay (`agent-browser relay`, the daemon's child) has no display at all, so a long text never pastes there: it goes as Playwright's own input (the paste, below, rule 2).",
   "Every client.",
-  "With the stage on, the stage shapes the input of every client of agent mode on every site, on Linux and on the Mac:",
+  // A job tab on the Mac: the text in parentheses is new.
+  `With the stage on, the stage shapes the input of every client of agent mode on every site, on Linux and on the Mac ${JOB_TAB_MAC_EXCEPTION}:`,
   "Playwright, the Playwright MCP inside the service, and agent-browser's own commands over the endpoint (the answer Q1 a).",
   // review-129 note 2 (before: No client sets anything.)
   "No client needs to set anything (the client's mark of a secret is optional).",
   "This part adds no op to C10 or C12, and no setting of the operator.",
+  ...JOB_TAB_MAC_ITEM,
   "The source.",
   "The stage sends CDP input (`Input.*` through `debugger.sendCommand`) on every platform.",
   "Real X input stays only for the X pointer's path at an activation (the pointer at an activation, above).",
@@ -3016,6 +3034,14 @@ test("C11's part on the input stage holds exactly its sentences, after the point
   assert.equal(C11.lastIndexOf("\n**", at - 2), C11.indexOf("\n**One window per page (board ab-v16.28).**"), "the part before it is \"One window per page\"");
 });
 
+test("a job tab on the Mac: C11's item follows the item \"Every client\", both sentences that say that the stage shapes every client's input name the exception, and their old texts are gone; no board ID", () => {
+  const p = flat(stagePart());
+  assert.ok(p.includes(`This part adds no op to C10 or C12, and no setting of the operator. - ${JOB_TAB_MAC_ITEM.join(" ")} - The source.`), "the item right after the item Every client");
+  for (const s of [`in the default path ${JOB_TAB_MAC_EXCEPTION}, and no variable`, `on Linux and on the Mac ${JOB_TAB_MAC_EXCEPTION}: Playwright, the Playwright MCP`]) assert.ok(p.includes(s), s);
+  for (const old of ["in the default path, and no variable", "on Linux and on the Mac: Playwright"]) assert.ok(!says(C11, old), `the old text is gone: ${old}`);
+  assert.doesNotMatch(JSON.stringify([...JOB_TAB_MAC_ITEM, JOB_TAB_MAC_EXCEPTION]), REPO_BOARD_ID);
+});
+
 test("board ab-t30.24: the build switch is on in the build, and C11 and stage.ts's header say so exactly", () => {
   const code = readOr("src/relay/stage.ts");
   assert.ok(code.includes("\nexport const STAGE_BUILD_ON = true;\n"), "STAGE_BUILD_ON is true in the build");
@@ -3026,7 +3052,7 @@ test("board ab-t30.24: the build switch is on in the build, and C11 and stage.ts
   assert.ok(!/STAGE_BUILD_ON is false|stays off in the default path/.test(header), "the header no longer says that the switch is off");
   const p = stagePart();
   for (const sentence of [
-    "Board task ab-t30.24 turned the switch on: the stage shapes the input of every client in the default path, and no variable and no setting turns it off.",
+    `Board task ab-t30.24 turned the switch on: the stage shapes the input of every client in the default path ${JOB_TAB_MAC_EXCEPTION}, and no variable and no setting turns it off.`,
     "Only a test turns the stage off (the model's `stage` option, `false`).",
   ]) assert.ok(says(p, sentence), `C11 says: ${sentence}`);
   assert.ok(!says(p, "The switch stays off until all seven tasks are merged"), "C11 no longer says that the switch stays off");
