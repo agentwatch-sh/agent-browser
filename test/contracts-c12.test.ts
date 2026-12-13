@@ -5008,6 +5008,7 @@ const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
   {"file": "C12", "why": "the agent profile's session files and HTTP cache after a triggered job: no new mark; a left mark only (the job window design, 4)", "old": "Before a job's tab opens, the service writes `<state>/sessions-mark.json` (mode 0600); a mark that it cannot write fails the tab's open.", "text": "The service writes no new mark: a triggered job's pages run in a private window (the job window of the triggered jobs' contract), which leaves no session entry and no disk cache in the profile. A mark `<state>/sessions-mark.json` (mode 0600) that an earlier service wrote before a job's tab stays until its removal."},
   {"file": "C12", "why": "the jobs profile: the rule of a left mark of its session files and HTTP cache (the job window design, 4)", "old": "The rule of the session files and the HTTP cache (the agent profile's session files and HTTP cache after a triggered job, above) holds for the profile `jobs`,", "text": "The rule of a left mark of the session files and the HTTP cache (the agent profile's session files and HTTP cache after a triggered job, above: the service writes no new mark) holds for the profile `jobs`,"},
   {"file": "C12", "why": "the pointer line of C13: C13 adds events now, jobs_paused and jobs_waiting (the daemon lead's S8)", "old": "adds requests, an event and a hello feature to this door.", "text": "adds requests, events and a hello feature to this door."},
+  {"file": "C12", "why": "the seed: a clear that fails after a failed copy", "old": "A failed copy is no failed start: the profile starts empty, because the service then clears its cookies (`Storage.clearCookies` through the profile's model) before its `set_scopes`.", "text": "A failed copy is no failed start: the service then clears the profile's cookies (`Storage.clearCookies` through the profile's model) before its `set_scopes`, so the profile starts empty. When that clear fails too, the service logs both causes and the profile still starts, with the cookies that the copy's imports wrote (none when the copy failed before its first import); its `seed.json` says `failed` all the same."},
 ];
 
 /** The job window design's <needs>: "triggered jobs need incognito access" right before the file input's item. */
@@ -5016,7 +5017,7 @@ const jobWindowNeeds = (needs: string) => needs.replace("; a file input needs ac
 const jobWindowNow = (t: string) => JOB_WINDOW.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 
 test("the job window: C12 says each text of JOB_WINDOW exactly and no replaced text; no board ID, and C13 only in its pointer line", () => {
-  assert.equal(JOB_WINDOW.length, 8);
+  assert.equal(JOB_WINDOW.length, 9);
   for (const e of JOB_WINDOW) {
     assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
