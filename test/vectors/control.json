@@ -169,7 +169,7 @@
    }
   },
   {
-   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles, starts_held and sign_ins_username",
+   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles, starts_held, sign_ins_username and programs",
    "line": {
     "t": "hello",
     "v": 1,
@@ -184,7 +184,8 @@
      "sign_ins_agent",
      "repo_profiles",
      "starts_held",
-     "sign_ins_username"
+     "sign_ins_username",
+     "programs"
     ]
    }
   },
@@ -415,7 +416,7 @@
    }
   },
   {
-   "note": "status (the data keys of stage 1a): the state with the agent's text and the operator's text as two keys, Chrome's facts, the endpoint's form, the MCP's state (none before stage 1d), the sessions of r3 (each with mcp_token true or false, never the fingerprint), no remote item (the key remote of a service whose hello lists remote_scopes, stage 5 T4), the lists, no stop yet, and the open prompts with their recipients; the stored sign-ins' state (none, before any op of the store); the grace time of the stop by use (idle_stop_minutes, board ab-v16.94.11); no off read of the agent profile says that Chrome turned the receiver off (receiver_off null, board ab-v16.119); no count found the cookies of a sent sign-in gone (cookie_loss [], board ab-dbm); no stop of the fail-closed watch holds a use off (hold_off_until null)",
+   "note": "status (the data keys of stage 1a): the state with the agent's text and the operator's text as two keys, Chrome's facts, the endpoint's form, the MCP's state (none before stage 1d), the sessions of r3 (each with mcp_token true or false, never the fingerprint), no remote item (the key remote of a service whose hello lists remote_scopes, stage 5 T4), the lists, no stop yet, and the open prompts with their recipients; the stored sign-ins' state (none, before any op of the store); the grace time of the stop by use (idle_stop_minutes, board ab-v16.94.11); no off read of the agent profile says that Chrome turned the receiver off (receiver_off null, board ab-v16.119); no count found the cookies of a sent sign-in gone (cookie_loss [], board ab-dbm); no stop of the fail-closed watch holds a use off (hold_off_until null); no program (programs [], the feature programs)",
    "req": {
     "t": "req",
     "id": "q1",
@@ -533,7 +534,8 @@
      "cookie_loss": [],
      "max_profiles": null,
      "profiles": null,
-     "starts_held": null
+     "starts_held": null,
+     "programs": []
     }
    }
   },
