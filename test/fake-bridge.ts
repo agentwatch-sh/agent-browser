@@ -12,6 +12,7 @@ import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import WebSocket from "ws";
 import { CDPConnection } from "../src/cdp.ts";
+import { waitOf } from "../src/service/link/carrier.ts";
 import { startRelay, type Relay, type RelayTransport, type RelayUse } from "../src/relay/endpoint.ts";
 import type { PeerGate } from "../src/relay/peer.ts";
 import type { FakeChrome, FakePage } from "./fake-chrome.ts";
@@ -54,6 +55,8 @@ export class FakeReceiver {
    */
   private down = false;
   readonly undelivered: { op: string; args: any[]; id: string; wait: number }[] = [];
+  /** As the real receiver (C10): a wait that is not an integer from 1 to WAIT_MAX_MS gets `bad wait`. */
+  waitRule = false;
   daemon: (req: { op: string; args: any[] }) => any = () => ({ error: "unknown op" });
   /** The geometry that a read in the relay's isolated world gives, by tab. */
   geometry: (tabId: number) => FakeGeo = () => GEO;
@@ -161,6 +164,7 @@ export class FakeReceiver {
       return this.line({ t: "res", ch: "bridge", id: req.id, ok: true, data: r });
     }
     if (this.down) { this.undelivered.push(req); return this.line({ t: "res", ch: "bridge", id: req.id, ok: false, error: "not connected" }); }
+    if (this.waitRule && waitOf(req)[1]) return this.line({ t: "res", ch: "bridge", id: req.id, ok: false, error: "bad wait" });
     this.requests.push(req);
     let data: any;
     try { data = await this.answer(req.op, req.args); } catch (e) { return this.line({ t: "res", ch: "bridge", id: req.id, ok: false, error: (e as Error).message }); }

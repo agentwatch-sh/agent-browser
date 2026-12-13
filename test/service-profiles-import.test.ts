@@ -59,6 +59,7 @@ const counts = (state: any, errors: string[]) => ({
 /** A shim on `path` for a fake Chrome: its hello with `features`, a fake receiver behind its bridge, and the main ops answered. */
 function shimOn(path: string, features: string[], importErrors: () => string[]) {
   const fr = new FakeReceiver();
+  fr.waitRule = true;
   const s = connect(path);
   const main: any[] = [];
   s.on("error", () => {});

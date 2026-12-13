@@ -9,6 +9,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { WAIT_MAX_MS } from "../link/carrier.ts";
 import { writeJson } from "../lists/files.ts";
 import type { ProfileSeed } from "./part.ts";
 
@@ -187,7 +188,7 @@ export class ProfileSeeds {
     try {
       const plan = await p;
       if (plan) this.plans.set(key, plan);
-      if (plan?.kind === "failed") this.o.log(`profile ${key}: the copy of its first cookies could not read the shared profile (${plan.why}); it starts empty`);
+      if (plan?.kind === "failed") this.o.log(`profile ${key}: the copy of its first cookies could not read the shared profile (${plan.why})`);
     } finally { this.reads--; }
   }
 
@@ -217,9 +218,12 @@ export class ProfileSeeds {
       const isLate = () => signal.aborted && signal.reason === "late";
       const fail = async (why: string): Promise<void> => {
         if (signal.aborted && signal.reason !== "late") return;
-        this.o.log(`profile ${key}: the copy of its first cookies failed (${why}); its cookies are cleared, so it starts empty`);
+        let clearFailed: string | null = null;
         try { await target.clear(this.o.clearMs ?? SEED_CLEAR_MS); }
-        catch (e) { this.o.log(`profile ${key}: the clear of its cookies failed (${String((e as Error)?.message ?? e).slice(0, 200)})`); }
+        catch (e) { clearFailed = String((e as Error)?.message ?? e).slice(0, 200); }
+        this.o.log(clearFailed === null
+          ? `profile ${key}: the copy of its first cookies failed (${why}); its cookies are cleared, so it starts empty`
+          : `profile ${key}: the copy of its first cookies failed (${why}), and the clear of its cookies failed (${clearFailed})`);
         keep({ state: "failed", hosts: plan.hosts });
       };
       if (plan.kind === "failed") { await fail("the read failed"); return; }
@@ -268,15 +272,21 @@ export type OwnTabChrome = {
  * the Chrome's default context.
  */
 export async function ownTabCommand<T = any>(c: OwnTabChrome, method: string, params: Record<string, unknown>, waitMs: () => number): Promise<T> {
+  // C10: the receiver answers `bad wait` to a wait that is not an integer from 1 to WAIT_MAX_MS.
+  const wait = (op: string) => {
+    const ms = waitMs();
+    if (!(ms > 0)) throw new Error(`no time is left for ${op}`);
+    return { wait: Math.min(WAIT_MAX_MS, Math.ceil(ms)) };
+  };
   let opened = false;
   try {
-    const w = await c.call<any>("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"], { wait: waitMs() });
+    const w = await c.call<any>("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"], wait("windows.create"));
     opened = true;
     const tab = w?.tabs?.[0]?.id;
     if (!Number.isInteger(tab)) throw new Error("the fetch window has no tab");
     c.hide?.(tab);
-    await c.call("debugger.attach", [tab], { wait: waitMs() });
-    return await c.call<T>("debugger.sendCommand", [{ tabId: tab }, method, params], { wait: waitMs() });
+    await c.call("debugger.attach", [tab], wait("debugger.attach"));
+    return await c.call<T>("debugger.sendCommand", [{ tabId: tab }, method, params], wait("debugger.sendCommand"));
   } finally {
     if (opened) await c.fetchEnd(Math.max(1000, Math.min(5000, waitMs()))).catch(() => {});
   }
