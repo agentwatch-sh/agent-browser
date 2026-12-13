@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { c2Cookie, cookieFor, ownTabCommand, ProfileSeeds, readSeedFile, readShared, SEED_FILE, seedCookies, seedImports, type CdpCookie, type SeedTarget, type SharedChrome } from "../src/service/profiles/seed.ts";
+import { c2Cookie, cookieFor, ownTabCommand, ProfileSeeds, readSeedFile, readShared, SEED_FILE, seedCookies, seedImports, type CdpCookie, type OwnTabChrome, type SeedTarget, type SharedChrome } from "../src/service/profiles/seed.ts";
 import { checkPayload } from "../src/service/signin/payload.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { Profiles } from "../src/service/profiles/registry.ts";
@@ -191,7 +191,7 @@ test("the step's abort: past the part's bound (the reason late) the copy is fail
  * fraction). A wait that is not an integer from 1 to WAIT_MAX_MS gets the receiver's `bad wait` (C10: the carrier sends
  * such a wait as it is).
  */
-function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean; now?: number; callMs?: number } = {}): SharedChrome & { calls: string[]; waits: unknown[] } {
+function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean; now?: number; callMs?: number; createFails?: string } = {}): SharedChrome & { calls: string[]; waits: unknown[] } {
   const calls: string[] = [], waits: unknown[] = [];
   let now = o.now ?? 0.375, runs = o.running ?? false;
   return {
@@ -205,7 +205,11 @@ function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean;
       if (waitOf({ op, wait: co.wait })[1]) throw new BridgeError("bad wait", co.wait);
       now += o.callMs ?? 0;
       calls.push(op === "debugger.sendCommand" ? `${op} ${(args as any[])[1]}` : op);
-      if (op === "windows.create") { assert.deepEqual(args, [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"]); return { id: 9, incognito: true, tabs: [{ id: 91 }] }; }
+      if (op === "windows.create") {
+        assert.deepEqual(args, [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"]);
+        if (o.createFails) throw new BridgeError(o.createFails, co.wait);
+        return { id: 9, incognito: true, tabs: [{ id: 91 }] };
+      }
       if (op === "debugger.sendCommand") return { cookies: SHARED };
       return {};
     },
@@ -265,6 +269,41 @@ test("the own tab's waits: the time left rounded up, at least 1 and at most WAIT
   await assert.rejects(ownTabCommand(out, "Storage.clearCookies", {}, () => lefts.shift() ?? 0), /^Error: no time is left for debugger\.attach$/);
   assert.deepEqual(out.calls, ["windows.create", "hide 91", "fetch_end"]);
   assert.deepEqual(out.waits, [3001]);
+});
+
+test("a windows.create whose wait ran out (the carrier's timeout) still gets fetch_end, once: the receiver can open the window later; a create that the receiver refused gets none", async () => {
+  const late = sharedChrome({ running: true, createFails: "timeout" });
+  await assert.rejects(ownTabCommand(late, "Storage.clearCookies", {}, () => 5000), /^Error: timeout$/);
+  assert.deepEqual(late.calls, ["windows.create", "fetch_end"]);
+  for (const refusal of ["another private window is open", "not allowed in incognito"]) {
+    const refused = sharedChrome({ running: true, createFails: refusal });
+    await assert.rejects(ownTabCommand(refused, "Storage.clearCookies", {}, () => 5000), (e: Error) => e.message === refusal);
+    assert.deepEqual(refused.calls, ["windows.create"], `no fetch_end after "${refusal}"`);
+  }
+});
+
+test("a fetch window that opens after the service's wait ran out closes: the receiver runs the late create, then fetch_end, in one chain", async () => {
+  // The receiver's chain (Receiver.serial): the create waits on the gate, so the carrier's timeout comes first.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const open = new Set<number>(), steps: string[] = [];
+  const c: OwnTabChrome = {
+    call: async (op: string, _args: unknown[], co: { wait: number }): Promise<any> => {
+      assert.equal(op, "windows.create");
+      void serial(async () => { await gate; open.add(9); steps.push("the late create opens 9"); });
+      throw new BridgeError("timeout", co.wait);
+    },
+    fetchEnd: () => serial(async () => { steps.push(`fetch_end closes ${open.size}`); open.clear(); return { closed: 1 }; }),
+  };
+  const run = ownTabCommand(c, "Storage.clearCookies", {}, () => 5000);
+  run.catch(() => {});
+  await settle();
+  release();
+  await assert.rejects(run, /^Error: timeout$/);
+  assert.deepEqual(steps, ["the late create opens 9", "fetch_end closes 1"]);
+  assert.equal(open.size, 0, "no fetch window stays open");
 });
 
 test("the log of a failed copy: 'its cookies are cleared' only after a clear that succeeded; a failed clear says that the copy and the clear failed, with the reasons", async () => {
