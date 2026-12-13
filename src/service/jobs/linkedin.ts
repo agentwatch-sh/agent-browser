@@ -89,26 +89,78 @@ export const PDF_TYPES: readonly string[] = ["application/pdf"];
 const noMenuLine = (f: PageFacts) => `after the press of More: ${f.menus[0] > 0 ? `${f.menus[0]} new menu(s) with ${f.items[0]} item(s), none named Save to PDF` : "no new menu showed"}`
   + `; the page has ${f.loaded ? "" : "not "}loaded`;
 
-/** Steps 4 to 6: the two clicks and the file. A stop that shows meanwhile ends the job with its code. `page`: the read before the press. */
-async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits, page: PageFacts): Promise<{ file: Buffer } | { code: FailureCode }> {
-  step(ctx);
-  ctx.log(`the job presses the top card's More (the tab: ${page.width} x ${page.height}, ${page.hidden ? "hidden" : "shown"})`);
+/** The read right after a press of "Save to PDF" that missed: numbers only. */
+const missFactsLine = (f: PageFacts) => `after the miss of Save to PDF: ${f.menus[0]} new menu(s) with ${f.items[0]} item(s), ${f.found[0]} named Save to PDF`
+  + `; the page has ${f.loaded ? "" : "not "}loaded; the tab is ${f.hidden ? "hidden" : "shown"}`;
+
+/** A press of the top card's More: null, or the code of its miss. */
+async function pressMore(ctx: ScriptContext, tab: JobTab, handle: string): Promise<FailureCode | null> {
   const more = await tab.click(MORE);
-  if (more !== null) { ctx.log(missLine("the top card's More", more)); return { code: await stopOr(tab, handle, "page_changed") }; }
+  if (more === null) return null;
+  ctx.log(missLine("the top card's More", more));
+  return stopOr(tab, handle, "page_changed");
+}
+
+/** Reads of the menu every POLL_MS for at most `menuMs`: a stop code, true when "Save to PDF" shows, else the last read. `first`: the first read. */
+async function menuWait(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits, first?: (f: PageFacts) => void): Promise<FailureCode | true | PageFacts> {
   for (let waited = 0; ; waited += POLL_MS) {
     step(ctx);
     const f = await tab.read([SAVE_PDF]);
+    if (waited === 0) first?.(f);
     const v = judge(f, handle);
-    if (isStop(v)) return { code: v };
-    if (f.found[0] > 0) break;
-    if (waited >= w.menuMs) { ctx.log(noMenuLine(f)); return { code: "no_pdf_menu" }; }
+    if (isStop(v)) return v;
+    if (f.found[0] > 0) return true;
+    if (waited >= w.menuMs) return f;
     await ctx.sleep(POLL_MS);
   }
+}
+
+/** The menu's wait that found no "Save to PDF": its stop code, or `no_pdf_menu` with the line of its last read. */
+function noPdfMenu(ctx: ScriptContext, menu: FailureCode | PageFacts): FailureCode {
+  if (typeof menu === "string") return menu;
+  ctx.log(noMenuLine(menu));
+  return "no_pdf_menu";
+}
+
+/** The press of "Save to PDF" with the capture: the file, a code, or a miss (`none`, `covered`) that C13 lets the job press again. */
+async function pressSave(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits): Promise<{ file: Buffer } | { code: FailureCode } | { miss: "none" | "covered" }> {
   step(ctx);
   const got = await tab.clickForFile(SAVE_PDF, { waitMs: w.downloadMs, maxBytes: LIMITS.result_bytes, types: PDF_TYPES });
-  if ("miss" in got) { ctx.log(missLine("the menu's Save to PDF", got.miss)); return { code: await stopOr(tab, handle, "no_pdf_menu") }; }
+  if ("miss" in got) {
+    ctx.log(missLine("the menu's Save to PDF", got.miss));
+    return got.miss === "many" ? { code: await stopOr(tab, handle, "no_pdf_menu") } : { miss: got.miss };
+  }
   if ("code" in got && got.code === "download_timeout") return { code: await stopOr(tab, handle, "download_timeout") };
   return got;
+}
+
+/**
+ * Steps 4 to 6: the two clicks and the file. A stop that shows meanwhile ends the job with its code. `page`: the read
+ * before the press. A menu that closed before the press of "Save to PDF" gets at most one more press of each (step 5).
+ */
+async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits, page: PageFacts): Promise<{ file: Buffer } | { code: FailureCode }> {
+  step(ctx);
+  ctx.log(`the job presses the top card's More (the tab: ${page.width} x ${page.height}, ${page.hidden ? "hidden" : "shown"})`);
+  let code = await pressMore(ctx, tab, handle);
+  if (code !== null) return { code };
+  let menu = await menuWait(ctx, tab, handle, w);
+  if (menu !== true) return { code: noPdfMenu(ctx, menu) };
+  const first = await pressSave(ctx, tab, handle, w);
+  if (!("miss" in first)) return first;
+  menu = await menuWait(ctx, tab, handle, w, (f) => ctx.log(missFactsLine(f)));
+  if (typeof menu === "string") return { code: menu };
+  if (menu !== true) {
+    // A More pressed while its menu shows can close that menu.
+    if (menu.menus[0] > 0) return { code: noPdfMenu(ctx, menu) };
+    step(ctx);
+    ctx.log("no new menu showed again; the job presses the top card's More once more");
+    code = await pressMore(ctx, tab, handle);
+    if (code !== null) return { code };
+    menu = await menuWait(ctx, tab, handle, w);
+    if (menu !== true) return { code: noPdfMenu(ctx, menu) };
+  }
+  const again = await pressSave(ctx, tab, handle, w);
+  return "miss" in again ? { code: await stopOr(tab, handle, "no_pdf_menu") } : again;
 }
 
 export const profilePdfScript = (w: Waits = WAITS): JobScript => async (ctx) => {

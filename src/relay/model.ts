@@ -497,6 +497,8 @@ export class Model {
    * scope in a private window: never hidden. While one is open, the incognito downloads are the job's.
    */
   private readonly jobTabs = new Set<number>();
+  /** C11, a job tab on the Mac: the tabs that logged their first mouse input around the stage. */
+  private readonly plainJobTabs = new WeakSet<Tab>();
   /** The job windows whose windows.create runs: an incognito tab with no opener that comes then is the job's tab. */
   private jobOpening = 0;
   private jobPort: JobWindowPort | null = null;
@@ -1230,7 +1232,7 @@ export class Model {
 
   private forward(tab: Tab, child: string | undefined, method: string, params: any, reply: (body: object) => void): void {
     const watch = this.slowWatch(tab, method, reply), answer = watch.answer;
-    if (this.stage) {
+    if (this.stage && !this.plainJobInput(tab, method)) {
       // With the stage on (C11, dialogs): a client's Page.handleJavaScriptDialog never waits, before the tab's gate and
       // before any step of the stage, of an activation or of a world lookup.
       if (method === "Page.handleJavaScriptDialog") {
@@ -2180,6 +2182,20 @@ export class Model {
 
   /** Tests: whether the model holds a tab as a job tab. */
   isJobTab(tabId: number): boolean { return this.jobTabs.has(tabId); }
+
+  /**
+   * C11, a job tab on the Mac: its mouse input goes around the stage. Measured (the Mac Studio, Google Chrome 158,
+   * 2026-12-13): the minimized job window draws no frames, and a path of the stage in its tab stopped at 8 moves
+   * without an answer.
+   */
+  private plainJobInput(tab: Tab, method: string): boolean {
+    if (method !== "Input.dispatchMouseEvent" || !this.jobPort?.minimized || !this.jobTabs.has(tab.id)) return false;
+    if (!this.plainJobTabs.has(tab)) {
+      this.plainJobTabs.add(tab);
+      this.log(`relay: the input stage: tab ${tab.id} is a job tab on the Mac: its mouse input goes as the job sends it`);
+    }
+    return true;
+  }
 
   /**
    * C11, the job window: C10's windows.create with the mark `job` (on the Mac `minimized`), whose first tab is the job's
