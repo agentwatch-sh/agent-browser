@@ -56,19 +56,23 @@ async function stopOr(tab: JobTab, handle: string, code: FailureCode): Promise<F
   try { const v = judge(await tab.read([]), handle); return isStop(v) && STOP_CODES.has(v) ? v : code; } catch { return code; }
 }
 
-/** Steps 1 to 3: the page that the link opened, within `page_wait_s`. */
-async function waitForPage(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits): Promise<FailureCode | null> {
-  let last: Verdict | null = null, same = 0;
+/** Steps 1 to 3: the page that the link opened, within `page_wait_s`; the read before the press of More, or a code. */
+async function waitForPage(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits): Promise<FailureCode | PageFacts> {
+  let last: Verdict | null = null, same = 0, ready = 0;
   for (let waited = 0; ; waited += POLL_MS) {
     step(ctx);
     const f = await tab.read([MORE]);
     const v = judge(f, handle);
     if (isStop(v)) return v;
-    if (v === "profile" && f.found[0] > 0) return null;
+    const more = v === "profile" && f.found[0] > 0;
+    // The More is in the HTML before the page's scripts run: a press before the load can reach no click handler.
+    ready = more && f.loaded ? ready + 1 : 0;
+    if (ready >= 2) return f;
     same = v === last && f.loaded ? same + POLL_MS : 0;
     last = v;
     if ((v === "not_a_profile" || v === "link_mismatch") && same >= SETTLE_MS) return v;
     if (waited >= w.pageMs) {
+      if (more) { ctx.log("the page did not finish its load in its wait; the job presses More"); return f; }
       ctx.log(v === "profile" ? "the profile's top card has no More" : "the page did not settle in its wait");
       return v === "profile" ? "page_changed" : v === "blank" ? "timeout" : v;
     }
@@ -81,9 +85,14 @@ const missLine = (what: string, miss: Miss) => `${what}: ${miss === "none" ? "no
 /** C13, step 5: the capture also takes a response of this type. */
 export const PDF_TYPES: readonly string[] = ["application/pdf"];
 
-/** Steps 4 to 6: the two clicks and the file. A stop that shows meanwhile ends the job with its code. */
-async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits): Promise<{ file: Buffer } | { code: FailureCode }> {
+/** The menu wait's end with no "Save to PDF", from its last read: numbers only. */
+const noMenuLine = (f: PageFacts) => `after the press of More: ${f.menus[0] > 0 ? `${f.menus[0]} new menu(s) with ${f.items[0]} item(s), none named Save to PDF` : "no new menu showed"}`
+  + `; the page has ${f.loaded ? "" : "not "}loaded`;
+
+/** Steps 4 to 6: the two clicks and the file. A stop that shows meanwhile ends the job with its code. `page`: the read before the press. */
+async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits, page: PageFacts): Promise<{ file: Buffer } | { code: FailureCode }> {
   step(ctx);
+  ctx.log(`the job presses the top card's More (the tab: ${page.width} x ${page.height}, ${page.hidden ? "hidden" : "shown"})`);
   const more = await tab.click(MORE);
   if (more !== null) { ctx.log(missLine("the top card's More", more)); return { code: await stopOr(tab, handle, "page_changed") }; }
   for (let waited = 0; ; waited += POLL_MS) {
@@ -92,7 +101,7 @@ async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Wait
     const v = judge(f, handle);
     if (isStop(v)) return { code: v };
     if (f.found[0] > 0) break;
-    if (waited >= w.menuMs) return { code: "no_pdf_menu" };
+    if (waited >= w.menuMs) { ctx.log(noMenuLine(f)); return { code: "no_pdf_menu" }; }
     await ctx.sleep(POLL_MS);
   }
   step(ctx);
@@ -112,9 +121,9 @@ export const profilePdfScript = (w: Waits = WAITS): JobScript => async (ctx) => 
   let tab: JobTab | null = null;
   try {
     tab = await ctx.pages.open(link, { signal: ctx.signal, log: (line) => ctx.log(line) });
-    const stop = await waitForPage(ctx, tab, handle, w);
-    if (stop !== null) return { code: stop };
-    return await takeFile(ctx, tab, handle, w);
+    const page = await waitForPage(ctx, tab, handle, w);
+    if (typeof page === "string") return { code: page };
+    return await takeFile(ctx, tab, handle, w, page);
   } catch (e) {
     if (ctx.signal.aborted) return { code: "timeout" };
     ctx.log(e instanceof PageError ? e.message : `a step failed (${(e as Error).name})`);

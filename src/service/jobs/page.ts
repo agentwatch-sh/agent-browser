@@ -40,6 +40,15 @@ export type PageFacts = {
   readonly alerts: readonly string[];
   /** For each target of the read, how many elements match it. */
   readonly found: readonly number[];
+  /** The tab's `innerWidth` and `innerHeight`, rounded. */
+  readonly width: number;
+  readonly height: number;
+  /** `document.visibilityState` is `hidden`. */
+  readonly hidden: boolean;
+  /** For each target, the number of its roots: for a `menu` target, the menus that showed after the last press. */
+  readonly menus: readonly number[];
+  /** For each target, the number of shown elements of its kind in its roots, whatever their name. */
+  readonly items: readonly number[];
 };
 
 /** Why nothing was pressed: no match, more than one, or another element at the press point (an overlay). */
@@ -168,21 +177,31 @@ function inPage(targets: readonly Target[], mode: number): unknown {
     if (ctl && shown(ctl) && !p.shown.has(ctl) && !out.some((m) => m === ctl || m.contains(ctl) || ctl.contains(m))) out.push(ctl);
     return out;
   };
-  const matches = (t: Target): Element[] => {
-    const want = t.names.map((n) => n.toLowerCase());
+  const inRoots = (t: Target, rs: Element[]): Set<Element> => {
     const sel = t.where === "top" ? "button, [role=button]" : "[role=menuitem], button, [role=button]";
-    const found = new Set<Element>();
-    for (const root of roots(t)) for (const el of root.querySelectorAll(sel)) if (shown(el) && want.includes(name(el))) found.add(el);
-    return [...found].filter((el) => ![...found].some((o) => o !== el && el.contains(o)));
+    const out = new Set<Element>();
+    for (const root of rs) for (const el of root.querySelectorAll(sel)) if (shown(el)) out.add(el);
+    return out;
+  };
+  const matches = (t: Target, rs = roots(t)): Element[] => {
+    const want = t.names.map((n) => n.toLowerCase());
+    const found = [...inRoots(t, rs)].filter((el) => want.includes(name(el)));
+    return found.filter((el) => !found.some((o) => o !== el && el.contains(o)));
   };
   if (mode < 0) {
+    const rs = targets.map(roots);
     return {
       url: location.href,
       loaded: document.readyState === "complete",
       password: [...document.querySelectorAll("input[type=password]")].some(shown),
       captcha: [...document.querySelectorAll("iframe[src*=captcha i], iframe[title*=captcha i], [id*=captcha i], [class*=captcha i]")].some(shown),
       alerts: [...document.querySelectorAll("[role=alert], [role=alertdialog]")].filter(shown).map((el) => name(el).slice(0, 200)).filter((s) => s !== ""),
-      found: targets.map((t) => matches(t).length),
+      found: targets.map((t, i) => matches(t, rs[i]).length),
+      width: Math.round(innerWidth),
+      height: Math.round(innerHeight),
+      hidden: document.visibilityState === "hidden",
+      menus: rs.map((r) => r.length),
+      items: targets.map((t, i) => inRoots(t, rs[i]).size),
     };
   }
   const aim = g.jobAim;
@@ -585,8 +604,11 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     async read(targets) {
       if (w.signal.aborted) throw timeOver();
       const v = await evaluate(targets, -1);
+      const int = (x: unknown) => (Number.isSafeInteger(x) ? x as number : 0);
+      const counts = (a: unknown) => (Array.isArray(a) ? a.map(int) : targets.map(() => 0));
       return { url: String(v.url), status, loaded: v.loaded === true && loads > 0, password: v.password === true, captcha: v.captcha === true,
-        alerts: Array.isArray(v.alerts) ? v.alerts.map(String) : [], found: Array.isArray(v.found) ? v.found.map((x: unknown) => (Number.isSafeInteger(x) ? x as number : 0)) : targets.map(() => 0) };
+        alerts: Array.isArray(v.alerts) ? v.alerts.map(String) : [], found: counts(v.found),
+        width: int(v.width), height: int(v.height), hidden: v.hidden === true, menus: counts(v.menus), items: counts(v.items) };
     },
     click: (t) => press(t),
     clickForFile: (t, f) => capture(cdp, sid, targetId, sites, downloads, captureFrames, (before) => press(t, before), f, w.signal),
