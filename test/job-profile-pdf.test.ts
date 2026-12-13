@@ -8,7 +8,7 @@ import { test, after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromeArgs, launchChrome, type Cdp, type Launched } from "../src/page-fetch-cli.ts";
@@ -90,12 +90,28 @@ const HASH_ITEM = `<a role=menuitem download="made-up.pdf" href="#" style="displ
 const BLOB_FILE = `<script>function blobFile() { const b = Uint8Array.from(atob("${PDF_B64}"), (c) => c.charCodeAt(0)); const u = URL.createObjectURL(new Blob([b], { type: "application/pdf" }));`
   + ` const a = document.createElement("a"); a.href = u; a.download = "made-up.pdf"; a.dispatchEvent(new MouseEvent("click")); URL.revokeObjectURL(u); }</script>`;
 
-/** `began`: Chrome began the download of that URL (a test's listener of Browser.downloadWillBegin calls it). */
-type Site = { port: number; seen: string[]; cookies: string[]; began(url: string): void; close(): Promise<void> };
+/** A made-up image of 1 x 1 pixel. */
+const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+/**
+ * A top card whose More has no click handler in the HTML. `atLoad`: the page gives it the handler that opens its menu at
+ * the window's load; `img`: an image that the load waits for.
+ */
+const bareMore = (o: { atLoad?: boolean; img?: string } = {}) => page(`<main><section><h1>Example Person</h1><button id=more aria-label="More actions">More</button>`
+  + `<div id=menu role=menu hidden>${item("Save to PDF", "/pdf/ok")}${SHARE}</div></section><section><h2>About</h2><p>Made-up text.</p></section></main>`
+  + (o.img ? `<img alt="" src="${o.img}">` : "")
+  + (o.atLoad ? `<script>addEventListener("load", () => { document.getElementById("more").onclick = () => { document.getElementById("menu").hidden = false; }; });</script>` : ""));
+const LATE_IMG_MS = 1_500;
+
+/**
+ * `began`: Chrome began the download of that URL (a test's listener of Browser.downloadWillBegin calls it). `held`: the
+ * requests of /img/held that the server holds; `release` answers them.
+ */
+type Site = { port: number; seen: string[]; cookies: string[]; began(url: string): void; held(): number; release(): void; close(): Promise<void> };
 async function site(): Promise<Site> {
   const seen: string[] = [];
   /** The Cookie header of each request of the job window's harness test: `<path> <cookies>`. */
   const cookies: string[] = [];
+  const held = new Set<ServerResponse>();
   let port = 0;
   const gates = new Map<string, { open(): void; opened: Promise<void> }>();
   const gate = (key: string) => {
@@ -144,6 +160,14 @@ async function site(): Promise<Site> {
       case "/in/example-slow": return html(pdf("/pdf/slow"));
       case "/in/example-no-menu": return html(card({ items: SHARE }));
       case "/in/example-no-more": return html(card({ more: false }));
+      // The press of More before the window's load: the click handler comes at the load, or never.
+      case "/in/example-late-more": return html(bareMore({ atLoad: true, img: "/img/late" }));
+      case "/in/example-dead-more": return html(bareMore());
+      case "/in/example-held-load": return html(card({ items: item("Save to PDF", "/pdf/ok") + SHARE, extra: `<img alt="" src="/img/held">` }));
+      case "/img/late":
+        setTimeout(() => { res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" }); res.end(GIF); }, LATE_IMG_MS);
+        return;
+      case "/img/held": held.add(res); res.on("close", () => held.delete(res)); return;
       case "/in/example-captcha": return html(card({ items: SHARE, extra: `<iframe title="captcha check" srcdoc="made-up"></iframe>` }));
       case "/in/example-warning": return html(card({ items: SHARE, extra: `<div role=alert>Your account is restricted for now (made-up).</div>` }));
       case "/in/example-gone": return html(page("<main><h1>No such page (made-up)</h1></main>"), 404);
@@ -222,6 +246,8 @@ async function site(): Promise<Site> {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as { port: number }).port;
   return { port, seen, cookies, began: (url) => { try { const v = new URL(url); gate(`${v.pathname}?${v.searchParams.get("k")}`).open(); } catch { /* not a URL */ } },
+    held: () => held.size,
+    release: () => { for (const r of [...held]) { held.delete(r); r.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" }); r.end(GIF); } },
     close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
@@ -325,7 +351,8 @@ after(async () => { await launched?.close(); await fx?.close(); });
 
 // ------------------------------------------------------------------ the rules of a page, with no browser
 
-const facts = (url: string, o: Partial<PageFacts> = {}): PageFacts => ({ url, status: 200, loaded: true, password: false, captcha: false, alerts: [], found: [0], ...o });
+const facts = (url: string, o: Partial<PageFacts> = {}): PageFacts => ({ url, status: 200, loaded: true, password: false, captcha: false, alerts: [], found: [0],
+  width: 1280, height: 720, hidden: false, menus: [0], items: [0], ...o });
 
 test("judge: C13's steps 2 and 3 from one read of the page, with no browser", () => {
   const P = "https://www.linkedin.com";
@@ -422,6 +449,61 @@ test("the pages that end a job with no pause: not_found, not_a_profile, link_mis
     }
     assert.deepEqual(w.events, [], "no pause");
     assert.equal(w.call("GET", "/jobs/v1/kinds").json.kinds[0].state, "open");
+  } finally { w.close(); }
+});
+
+/** No log line of the job holds the handle, the site's host or a link (C13); a line names the kind. */
+const noLinkIn = (logs: readonly string[], handle: string) => {
+  for (const l of logs) assert.ok(![handle, SITE, "linkedin.com", "://", "/in/"].some((x) => l.toLowerCase().includes(x)), `no handle and no link: ${l}`);
+};
+const PRESS_LINE = /: the job presses the top card's More \(the tab: [1-9]\d* x [1-9]\d*, (shown|hidden)\)$/;
+
+test("the job presses More only after the page's load: a More whose click handler comes at the window's load (an image that the server answers late) gives the file with the two presses; the line before the press holds the tab's numbers", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { menuMs: 1_000 } });
+  try {
+    const before = presses(), seen = fx.seen.length;
+    const r = await w.run("example-late-more");
+    assert.deepEqual([r.state, r.code, r.result?.sha256 ?? null], ["done", null, createHash("sha256").update(PDF).digest("hex")], w.logs.join("\n"));
+    assert.equal(presses() - before, 2, "More and Save to PDF");
+    assert.ok(fx.seen.slice(seen).includes(`${SITE}/img/late`), "the load waited for the late image");
+    assert.equal(w.logs.filter((l) => PRESS_LINE.test(l)).length, 1, w.logs.join("\n"));
+    assert.ok(!w.logs.some((l) => l.includes("did not finish its load")), w.logs.join("\n"));
+    noLinkIn(w.logs, "example-late-more");
+  } finally { w.close(); }
+});
+
+test("a page whose load does not end in the page's wait: the job presses More at the wait's end and ends done; the tab's close and the job's end do not wait for the held request", needsChromium, async () => {
+  const pageMs = 2_000;
+  const w = await engineOn(cdp, fx.port, { waits: { pageMs, menuMs: 1_000 } });
+  try {
+    const before = presses(), t0 = Date.now();
+    const r = await w.run("example-held-load");
+    const took = Date.now() - t0;
+    assert.deepEqual([r.state, r.code, r.result?.bytes], ["done", null, PDF.length], w.logs.join("\n"));
+    assert.equal(presses() - before, 2, "More and Save to PDF");
+    assert.ok(w.logs.some((l) => l.endsWith(": the page did not finish its load in its wait; the job presses More")), w.logs.join("\n"));
+    assert.equal(w.logs.filter((l) => PRESS_LINE.test(l)).length, 1, w.logs.join("\n"));
+    assert.ok(took >= pageMs && took < pageMs + 8_000, `the press at the page's wait, and no wait for the held request (${took} ms)`);
+    assert.deepEqual(await pageTabs(cdp), [], "the tab is closed while the server still holds its image");
+    noLinkIn(w.logs, "example-held-load");
+  } finally { fx.release(); w.close(); }
+});
+
+test("the menu's wait that ends no_pdf_menu logs, from its last read, the new menus with their items, or that none showed, and whether the page has loaded: numbers only, no handle and no link", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { pageMs: 2_000, menuMs: 1_000 } });
+  try {
+    // example-no-menu: its menu holds one item, Share.
+    for (const [handle, line] of [["example-no-menu", "after the press of More: 1 new menu(s) with 1 item(s), none named Save to PDF; the page has loaded"],
+      ["example-dead-more", "after the press of More: no new menu showed; the page has loaded"]] as const) {
+      const before = presses(), at = w.logs.length;
+      const r = await w.run(handle);
+      assert.deepEqual([r.state, r.code], ["failed", "no_pdf_menu"], `${handle}: ${w.logs.join("\n")}`);
+      assert.equal(presses() - before, 1, `${handle}: only the press of More`);
+      const mine = w.logs.slice(at);
+      assert.deepEqual(mine.filter((l) => l.includes("after the press of More")).map((l) => l.slice(l.indexOf("after the press"))), [line], `${handle}: ${mine.join("\n")}`);
+      assert.ok(mine.some((l) => PRESS_LINE.test(l)), `${handle}: ${mine.join("\n")}`);
+      noLinkIn(mine, handle);
+    }
   } finally { w.close(); }
 });
 
