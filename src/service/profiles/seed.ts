@@ -4,8 +4,8 @@
 // profile's entry in `seed_hosts`, in two steps of the profile's start (part.ts): the read, before the profile's own
 // Chrome starts, through the shared profile's model on the copy's Chrome (the shared profile's Chrome, which runs for the
 // copy only: readShared); the write, after the profile receiver's hello and before its set_scopes, through that
-// receiver's `import`. A copy that fails clears the profile's cookies, so the profile starts empty. seed.json keeps the
-// result (never a cookie's name or value), so no profile gets a copy twice. The copy takes no site storage.
+// receiver's `import`. A copy that fails clears the profile's cookies (C12: what a failed clear leaves). seed.json
+// keeps the result (never a cookie's name or value), so no profile gets a copy twice. The copy takes no site storage.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
