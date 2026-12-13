@@ -191,11 +191,12 @@ test("the step's abort: past the part's bound (the reason late) the copy is fail
  * fraction). A wait that is not an integer from 1 to WAIT_MAX_MS gets the receiver's `bad wait` (C10: the carrier sends
  * such a wait as it is).
  */
-function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean; now?: number; callMs?: number; createFails?: string } = {}): SharedChrome & { calls: string[]; waits: unknown[] } {
-  const calls: string[] = [], waits: unknown[] = [];
+function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean; now?: number; callMs?: number; createFails?: string; minimized?: boolean } = {}): SharedChrome & { calls: string[]; waits: unknown[]; creates: unknown[] } {
+  const calls: string[] = [], waits: unknown[] = [], creates: unknown[] = [];
   let now = o.now ?? 0.375, runs = o.running ?? false;
   return {
-    calls, waits,
+    calls, waits, creates,
+    ...(o.minimized === undefined ? {} : { minimized: o.minimized }),
     running: () => runs,
     start: async () => { calls.push("start"); if (o.startFails) return o.startFails; runs = true; return null; },
     stop: async () => { calls.push("stop"); runs = false; },
@@ -206,7 +207,8 @@ function sharedChrome(o: { running?: boolean; startFails?: string; up?: boolean;
       now += o.callMs ?? 0;
       calls.push(op === "debugger.sendCommand" ? `${op} ${(args as any[])[1]}` : op);
       if (op === "windows.create") {
-        assert.deepEqual(args, [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"]);
+        creates.push(structuredClone((args as unknown[])[0]));
+        assert.deepEqual(args, [{ url: "about:blank", focused: false, incognito: true, ...(o.minimized ? { state: "minimized" } : {}) }, "seed", "fetch"]);
         if (o.createFails) throw new BridgeError(o.createFails, co.wait);
         return { id: 9, incognito: true, tabs: [{ id: 91 }] };
       }
@@ -235,6 +237,24 @@ test("the copy's read: the shared profile's Chrome starts for the copy only, Sto
   const g = sharedChrome({ running: true });
   assert.deepEqual(await ownTabCommand(g, "Storage.clearCookies", {}, () => 5000), { cookies: SHARED });
   assert.deepEqual(g.calls, ["windows.create", "hide 91", "debugger.attach", "debugger.sendCommand Storage.clearCookies", "fetch_end"]);
+});
+
+test("on a Mac the own tab's window asks to open minimized: with minimized on, windows.create's createData also holds state minimized and is otherwise the same, for the copy's read and for the clear; off or not given (the travel bundle's path), it has no state", async () => {
+  const BLANK = { url: "about:blank", focused: false, incognito: true };
+  const r = sharedChrome({ minimized: true });
+  assert.equal((await readShared(r, new AbortController().signal, 30_000)).length, SHARED.length);
+  assert.deepEqual(r.creates, [{ ...BLANK, state: "minimized" }], "the copy's read");
+  assert.deepEqual(r.calls, ["start", "windows.create", "hide 91", "debugger.attach", "debugger.sendCommand Storage.getCookies", "fetch_end", "stop"]);
+  const c = sharedChrome({ running: true, minimized: true });
+  assert.deepEqual(await ownTabCommand(c, "Storage.clearCookies", {}, () => 5000), { cookies: SHARED });
+  assert.deepEqual(c.creates, [{ ...BLANK, state: "minimized" }], "the clear");
+  assert.deepEqual(c.calls, ["windows.create", "hide 91", "debugger.attach", "debugger.sendCommand Storage.clearCookies", "fetch_end"]);
+  for (const minimized of [false, undefined]) {
+    const d = sharedChrome({ running: true, minimized });
+    await ownTabCommand(d, "Storage.clearCookies", {}, () => 5000);
+    assert.deepEqual(d.creates, [BLANK], `minimized ${String(minimized)}: no state`);
+    assert.equal(Object.hasOwn(d.creates[0] as object, "state"), false);
+  }
 });
 
 test("a copy whose deadline is a fraction (the real clock's form) copies its cookies: each receiver call's wait is an integer from 1 to WAIT_MAX_MS", async () => {

@@ -1070,6 +1070,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           call: (op, args, co) => { const m = relayNow()?.model; if (!m) throw new Error("the relay has no model"); return m.actPort().call(op, args, co); },
           hide: (tab) => { relayNow()?.model.actPort().hide(tab); },
           fetchEnd: (ms) => (mainPort ? mainPort.fetchEnd({}, ms) : Promise.reject(new Error("no link"))),
+          minimized: darwin,
           sleep: (ms) => new Promise((r) => { const tm = setTimeout(r, ms); tm.unref?.(); }),
           clock: () => performance.now(),
         }, signal, deadline),
@@ -1089,7 +1090,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         const k = profileKits.get(key), m = relayNow()?.profileModel(key) ?? null;
         if (!k || !m) throw new Error("the profile has no model");
         const ap = m.actPort(), end = performance.now() + ms;
-        await ownTabCommand({ call: (op, args, co) => ap.call(op, args, co), hide: (tab) => ap.hide(tab), fetchEnd: (w) => k.link.port.fetchEnd({}, w) },
+        await ownTabCommand({ call: (op, args, co) => ap.call(op, args, co), hide: (tab) => ap.hide(tab), fetchEnd: (w) => k.link.port.fetchEnd({}, w), minimized: darwin },
           "Storage.clearCookies", {}, () => Math.max(0, end - performance.now()));
       },
     });

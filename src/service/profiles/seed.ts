@@ -264,6 +264,11 @@ export type OwnTabChrome = {
   hide?(tab: number): void;
   /** C4's fetch_end on the Chrome's link: it closes the fetch window. */
   fetchEnd(waitMs: number): Promise<unknown>;
+  /**
+   * The fetch window asks to open minimized (C10, the fetch window's step 4: on a Mac only, best effort). Only the seed's
+   * read and clear on a Mac set it; the travel bundle never does.
+   */
+  minimized?: boolean;
 };
 
 /**
@@ -281,7 +286,8 @@ export async function ownTabCommand<T = any>(c: OwnTabChrome, method: string, pa
   let opened = false;
   try {
     let w: any;
-    try { w = await c.call<any>("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"], wait("windows.create")); }
+    const data = { url: "about:blank", focused: false, incognito: true, ...(c.minimized === true ? { state: "minimized" } : {}) };
+    try { w = await c.call<any>("windows.create", [data, "seed", "fetch"], wait("windows.create")); }
     catch (e) {
       // The receiver still runs a create whose wait ran out, and can open the window later; it runs fetch_end after it.
       if ((e as Error)?.message === "timeout") opened = true;
