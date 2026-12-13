@@ -16,7 +16,7 @@ import { JobEngine } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry } from "../src/service/jobs/kinds.ts";
 import { handleOf, judge, MORE, profilePdfScript, SAVE_PDF, WAITS, type Waits } from "../src/service/jobs/linkedin.ts";
-import { CANCEL_WAIT_MS, cdpPages, onList, PageError, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
+import { CANCEL_WAIT_MS, cdpPages, MOVE_ANSWER_MS, onList, PageError, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
@@ -101,6 +101,24 @@ const bareMore = (o: { atLoad?: boolean; img?: string } = {}) => page(`<main><se
   + (o.img ? `<img alt="" src="${o.img}">` : "")
   + (o.atLoad ? `<script>addEventListener("load", () => { document.getElementById("more").onclick = () => { document.getElementById("menu").hidden = false; }; });</script>` : ""));
 const LATE_IMG_MS = 1_500;
+/**
+ * A top card whose menu changes at the job's first move into it, as a held move of a path can close a menu: `closes`: the
+ * menu closes, and the next click of More opens it again; `gone`: the menu closes, and no later click of More opens it;
+ * `back`: its "Save to PDF" goes away for MENU_BACK_MS. Each click of More reaches the server as /more-click. Trap: the
+ * job's second check sees the change only when the move's answer came within MOVE_ANSWER_MS (Chromium 156 held such a
+ * move up to about 1 s here); else the press flushes the move first and lands where the menu was.
+ */
+const fickle = (how: "closes" | "gone" | "back") => page(`<main><section><h1>Example Person</h1><button id=more aria-label="More actions">More</button>`
+  + `<div id=menu role=menu hidden>${item("Save to PDF", "/pdf/ok")}${SHARE}</div></section><section><h2>About</h2><p>Made-up text.</p></section></main>`
+  + `<script>let clicks = 0, moved = false; const menu = document.getElementById("menu");`
+  + ` document.getElementById("more").onclick = () => { clicks++; fetch("/more-click", { keepalive: true }); if (clicks === 1 || "${how}" === "closes") menu.hidden = false; };`
+  + ` menu.addEventListener("mousemove", () => { if (moved) return; moved = true;`
+  + (how === "back" ? ` const it = menu.firstElementChild; it.hidden = true; setTimeout(() => { it.hidden = false; }, ${MENU_BACK_MS});` : " menu.hidden = true;")
+  + " });</script>");
+const MENU_BACK_MS = 1_200;
+/** The page's trusted mouse events, in order; the click of "Save to PDF" sends them to the server (/ev/<JSON>), then opens the file. */
+const EVENTS = `<script>const evs = []; for (const t of ["mousemove", "mousedown", "mouseup"]) addEventListener(t, (e) => { if (e.isTrusted) evs.push([t, e.clientX, e.clientY]); }, true);`
+  + ` function report() { fetch("/ev/" + encodeURIComponent(JSON.stringify(evs)), { keepalive: true }); location.href = "/pdf/ok"; }</script>`;
 
 /**
  * `began`: Chrome began the download of that URL (a test's listener of Browser.downloadWillBegin calls it). `held`: the
@@ -163,6 +181,10 @@ async function site(): Promise<Site> {
       // The press of More before the window's load: the click handler comes at the load, or never.
       case "/in/example-late-more": return html(bareMore({ atLoad: true, img: "/img/late" }));
       case "/in/example-dead-more": return html(bareMore());
+      case "/in/example-menu-closes": return html(fickle("closes"));
+      case "/in/example-menu-gone": return html(fickle("gone"));
+      case "/in/example-item-back": return html(fickle("back"));
+      case "/in/example-events": return html(card({ items: scripted("report()") + SHARE, extra: EVENTS }));
       case "/in/example-held-load": return html(card({ items: item("Save to PDF", "/pdf/ok") + SHARE, extra: `<img alt="" src="/img/held">` }));
       case "/img/late":
         setTimeout(() => { res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" }); res.end(GIF); }, LATE_IMG_MS);
@@ -504,6 +526,62 @@ test("the menu's wait that ends no_pdf_menu logs, from its last read, the new me
       assert.ok(mine.some((l) => PRESS_LINE.test(l)), `${handle}: ${mine.join("\n")}`);
       noLinkIn(mine, handle);
     }
+  } finally { w.close(); }
+});
+
+/** The clicks of More that reached the page since `from` (fx.seen's index): each sends /more-click, which can come a little after the job's end. */
+async function moreClicks(from: number, want: number): Promise<number> {
+  const n = () => fx.seen.slice(from).filter((x) => x === `${SITE}/more-click`).length;
+  for (const end = Date.now() + 3_000; n() < want && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 300));
+  return n();
+}
+const AGAIN_LINE = "no new menu showed again; the job presses the top card's More once more";
+const missFacts = (menus: number, items: number) => new RegExp(`: after the miss of Save to PDF: ${menus} new menu\\(s\\) with ${items} item\\(s\\), 0 named Save to PDF; the page has loaded; the tab is (shown|hidden)$`);
+
+test("a menu that closes at the job's move into it (after the job's read found Save to PDF): the job logs the facts of a new read, presses More once more and gets the file", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { pageMs: 2_000, menuMs: 2_000 } });
+  try {
+    const before = presses(), seen = fx.seen.length;
+    const r = await w.run("example-menu-closes");
+    assert.deepEqual([r.state, r.code, r.result?.sha256 ?? null], ["done", null, createHash("sha256").update(PDF).digest("hex")], w.logs.join("\n"));
+    assert.equal(await moreClicks(seen, 2), 2, "the page got two clicks of More");
+    assert.equal(presses() - before, 3, "More, More once more, and Save to PDF");
+    assert.ok(w.logs.some((l) => l.endsWith(": the menu's Save to PDF: no match; nothing is pressed")), w.logs.join("\n"));
+    assert.equal(w.logs.filter((l) => missFacts(0, 0).test(l)).length, 1, w.logs.join("\n"));
+    assert.equal(w.logs.filter((l) => l.endsWith(`: ${AGAIN_LINE}`)).length, 1, w.logs.join("\n"));
+    noLinkIn(w.logs, "example-menu-closes");
+  } finally { w.close(); }
+});
+
+test("a menu that never shows again after it closed: no_pdf_menu after exactly one more press of More, with the menu's line of that press", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { pageMs: 2_000, menuMs: 2_000 } });
+  try {
+    const before = presses(), seen = fx.seen.length, at = w.logs.length;
+    const r = await w.run("example-menu-gone");
+    assert.deepEqual([r.state, r.code], ["failed", "no_pdf_menu"], w.logs.join("\n"));
+    assert.equal(await moreClicks(seen, 2), 2, "the page got exactly two clicks of More");
+    assert.equal(presses() - before, 2, "More twice, and no press of Save to PDF");
+    const mine = w.logs.slice(at);
+    assert.equal(mine.filter((l) => missFacts(0, 0).test(l)).length, 1, mine.join("\n"));
+    assert.equal(mine.filter((l) => l.endsWith(`: ${AGAIN_LINE}`)).length, 1, mine.join("\n"));
+    const again = mine.findIndex((l) => l.endsWith(`: ${AGAIN_LINE}`));
+    assert.ok(mine.findIndex((l, i) => i > again && l.endsWith(": after the press of More: no new menu showed; the page has loaded")) > again, mine.join("\n"));
+    noLinkIn(mine, "example-menu-gone");
+  } finally { w.close(); }
+});
+
+test("a menu whose Save to PDF comes back on a later read: the job presses it once more, with no second press of More", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { pageMs: 2_000, menuMs: 2_000 } });
+  try {
+    const before = presses(), seen = fx.seen.length;
+    const r = await w.run("example-item-back");
+    assert.deepEqual([r.state, r.code, r.result?.bytes ?? null], ["done", null, PDF.length], w.logs.join("\n"));
+    assert.equal(await moreClicks(seen, 1), 1, "the page got one click of More");
+    assert.equal(presses() - before, 2, "More and Save to PDF");
+    assert.equal(w.logs.filter((l) => missFacts(1, 1).test(l)).length, 1, `the menu with Share only: ${w.logs.join("\n")}`);
+    assert.ok(!w.logs.some((l) => l.endsWith(`: ${AGAIN_LINE}`)), w.logs.join("\n"));
+    noLinkIn(w.logs, "example-item-back");
   } finally { w.close(); }
 });
 
@@ -1354,6 +1432,34 @@ test("a frame in a process of its own (another site on the list): the capture ta
   } finally { off(); w.close(); }
 });
 
+test("a move to the press point whose answer never comes (a window that draws no frame holds it): the press goes after MOVE_ANSWER_MS at that point, and the move's late error after the tab's close throws nowhere", async () => {
+  let fail!: (e: Error) => void;
+  const held = new Promise<never>((_, reject) => { fail = reject; });
+  const f = fakeCdp({ answer: (method, params) => {
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+    if (method === "Runtime.evaluate") return { result: { value: { x: 40, y: 50 } } };
+    if (method === "Input.dispatchMouseEvent" && params.type === "mouseMoved") return held;
+    return undefined;
+  } });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => { unhandled.push(e); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const tab = await cdpPages(f.cdp, { sites: [SITE] }).open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+    const t0 = Date.now();
+    const r = await Promise.race([tab.click(MORE), new Promise((res) => setTimeout(() => res("the press still waits"), MOVE_ANSWER_MS + 3_000))]);
+    const took = Date.now() - t0;
+    assert.equal(r, null, "the press went");
+    assert.ok(took >= MOVE_ANSWER_MS && took < MOVE_ANSWER_MS + 1_500, `at the bound (${took} ms)`);
+    assert.deepEqual(f.sent.filter((c) => c.method === "Input.dispatchMouseEvent").map((c) => [c.params.type, c.params.x, c.params.y]),
+      [["mouseMoved", 40, 50], ["mousePressed", 40, 50], ["mouseReleased", 40, 50]], "the press and the release at the move's point");
+    await tab.close();
+    fail(new Error("the tab is gone"));
+    await new Promise((res) => setTimeout(res, 50));
+    assert.deepEqual(unhandled, [], "the late error throws nowhere");
+  } finally { process.off("unhandledRejection", onUnhandled); }
+});
+
 test("a script past its job's time presses nothing: a read that ends after the abort leads to no click, and the tab still closes", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
@@ -1653,6 +1759,88 @@ test("on a Mac, through the model on a real Chromium (C11's page script in the j
   assert.deepEqual(h.fake.downloads, [], "Chrome made no download: no item, no Save panel (C13)");
   assert.deepEqual(await copiesLeft(folder), [], "no copy of Chrome's");
 }));
+
+/** The mouse events that reached Chrome through the fake receiver on a tab's own session, from the `from`-th on: [type, x, y]. */
+const mouseSent = (h: Harness, from = 0) => h.fake.sent("debugger.sendCommand", "Input.dispatchMouseEvent").slice(from)
+  .filter((q) => q.args[0].sessionId === undefined).map((q) => ({ tab: q.args[0].tabId as number, e: [q.args[2].type, q.args[2].x, q.args[2].y] as [string, number, number] }));
+const JOB_TAB_LINE = /^relay: the input stage: tab (\d+) is a job tab on the Mac: its mouse input goes as the job sends it$/;
+/** Chrome gets the first move at once, and its answer comes this late, as from a window that draws no frame. */
+const MOVE_HELD_MS = 2_500;
+
+/** At the first mousePressed that reaches the fake: when, and what the stage holds of its tab; with `hold`, the first move's answer comes MOVE_HELD_MS late. */
+function pressWatch(h: Harness, hold: boolean): { moved?: number; answered?: number; pressed?: number; state?: ReturnType<Model["stageState"]> } {
+  const forward = h.fake.op, at: { moved?: number; answered?: number; pressed?: number; state?: ReturnType<Model["stageState"]> } = {};
+  let moves = 0;
+  h.fake.op = async (req) => {
+    if (req.op === "debugger.sendCommand" && req.args[1] === "Input.dispatchMouseEvent" && req.args[0].sessionId === undefined) {
+      if (req.args[2]?.type === "mousePressed" && at.pressed === undefined) { at.pressed = Date.now(); at.state = h.relay.model.stageState(req.args[0].tabId); }
+      if (hold && req.args[2]?.type === "mouseMoved" && moves++ === 0) {
+        at.moved = Date.now();
+        const r = await forward(req);
+        await new Promise((res) => setTimeout(res, MOVE_HELD_MS));
+        at.answered = Date.now();
+        return r;
+      }
+    }
+    return forward(req);
+  };
+  return at;
+}
+
+/** The page's own mouse events of /in/example-events, which its click of "Save to PDF" sent from the `from`-th request on. */
+async function pageEvents(from: number): Promise<[string, number, number][]> {
+  for (const end = Date.now() + 3_000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
+    const x = fx.seen.slice(from).find((u) => u.startsWith(`${SITE}/ev/`));
+    if (x) return JSON.parse(decodeURIComponent(x.slice(`${SITE}/ev/`.length)));
+  }
+  throw new Error("the page sent no events");
+}
+
+test("on a Mac, through the model on a real Chromium: a job tab's presses go with no stage path, as the job sent them (one move to the press point, the press, the release, in order, also in the page), and a press does not wait for a held move's answer; an agent tab of the same model goes through the stage; on Linux a job tab's presses go through the stage", needsChromium, async () => {
+  await throughModel({ mac: true }, async ({ h, w }) => {
+    const at = pressWatch(h, true), stops = h.relay.model.stageCounts().inFlightStops ?? 0, seen = fx.seen.length;
+    const r = await w.run("example-events");
+    assert.deepEqual([r.state, r.code, r.result?.bytes], ["done", null, PDF.length], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+    const lines = h.logs.filter((l) => JOB_TAB_LINE.test(l));
+    assert.equal(lines.length, 1, `one line, at the job tab's first input:\n${h.logs.join("\n")}`);
+    const job = Number(JOB_TAB_LINE.exec(lines[0])![1]);
+    const sent = mouseSent(h);
+    assert.deepEqual([...new Set(sent.map((x) => x.tab))], [job], "only the job's tab had input");
+    const events = sent.map((x) => x.e);
+    assert.deepEqual(events.map((e) => e[0]), ["mouseMoved", "mousePressed", "mouseReleased", "mouseMoved", "mousePressed", "mouseReleased"], "the job's own events, in its order: no path");
+    for (const i of [0, 3]) for (const e of events.slice(i + 1, i + 3)) assert.deepEqual(e.slice(1), events[i].slice(1), "the press and the release at the move's point");
+    const page = await pageEvents(seen);
+    assert.deepEqual(page.map((e) => e[0]), ["mousemove", "mousedown", "mouseup", "mousemove", "mousedown", "mouseup"], `the page's own events: ${JSON.stringify(page)}`);
+    page.forEach((e, i) => assert.ok(Math.abs(e[1] - events[i][1]) <= 1 && Math.abs(e[2] - events[i][2]) <= 1, `the page's event at the job's point: ${JSON.stringify([e, events[i]])}`));
+    for (const end = Date.now() + MOVE_HELD_MS + 1_000; at.answered === undefined && Date.now() < end;) await new Promise((res) => setTimeout(res, 50));
+    assert.ok(at.pressed! - at.moved! >= MOVE_ANSWER_MS && at.pressed! < at.answered!, `the press went at the job's bound, before the move's answer (${at.pressed! - at.moved!} ms; the answer at ${at.answered! - at.moved!} ms)`);
+    assert.ok(!at.state?.action && (at.state?.last ?? null) === null, `the stage played nothing in the job's tab: ${JSON.stringify(at.state)}`);
+    assert.equal(h.relay.model.stageCounts().inFlightStops ?? 0, stops, "no path stopped");
+    // An agent tab of the same model: the stage takes its press.
+    const conn = modelConn(h.relay.model, LOCAL_SCOPE, "local"), from = h.fake.sent("debugger.sendCommand", "Input.dispatchMouseEvent").length;
+    try {
+      const agent = pressWatch(h, false);
+      const tab = await cdpPages(conn.cdp, { sites: [SITE] }).open(`http://${SITE}:${fx.port}/in/example-events`, { signal: new AbortController().signal });
+      try {
+        for (let i = 0; i < 50 && (await tab.read([MORE])).found[0] !== 1; i++) await new Promise((res) => setTimeout(res, 100));
+        assert.equal(await tab.click(MORE), null);
+      } finally { await tab.close(); }
+      const tabs = [...new Set(mouseSent(h, from).map((x) => x.tab))];
+      assert.ok(tabs.length === 1 && tabs[0] !== job, `the agent's tab: ${tabs}`);
+      assert.equal(agent.state?.action, true, `the stage's action ran the agent's press: ${JSON.stringify(agent.state)}`);
+    } finally { await conn.close(); }
+    assert.equal(h.logs.filter((l) => JOB_TAB_LINE.test(l)).length, 1, "no line for the agent's tab");
+  });
+  await throughModel({}, async ({ h, w }) => {
+    const at = pressWatch(h, false);
+    const r = await w.run("example-events");
+    assert.deepEqual([r.state, r.code, r.result?.bytes], ["done", null, PDF.length], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+    assert.deepEqual(h.logs.filter((l) => JOB_TAB_LINE.test(l)), [], "no line on Linux");
+    assert.equal(at.state?.action, true, `the stage's action ran the job's press: ${JSON.stringify(at.state)}`);
+    const moves = mouseSent(h).filter((x) => x.e[0] === "mouseMoved").length;
+    assert.ok(moves > 2, `the stage's path: more moves than the job's two (${moves})`);
+  });
+});
 
 test("through the model on a real Chromium: a popup that the job's tab opens after the press is held for the job's connection (its opener's scope and owner, the job's auto-attach), and the job takes its file although Chrome closes the popup at the download's start, also through a redirect hop to another host on the list; a new frame's file too; a file on the list only through a host off it (a popup off the list, a frame whose first request is off it, a popup with an off-list middle hop) ends download_timeout, and that host gets no request; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true }, async ({ h, w, folder, real }) => {
   const seen = fx.seen.length;

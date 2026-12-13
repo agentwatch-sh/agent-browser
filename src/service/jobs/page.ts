@@ -103,6 +103,13 @@ const WORLD = "agent-browser-job";
 export const CANCEL_WAIT_MS = 3_000;
 
 const timeOver = () => new PageError("the job's time is over");
+/**
+ * A window that draws no frame (the Mac's minimized job window) can hold the answer of a move: the press goes at this
+ * bound, and a late move goes to the press point too. Measured (Chromium 156, headless, a background tab with focus
+ * emulation, 2026-12-13): a move after the menu showed got its answer at times only after 1010 to 1018 ms, and the page
+ * saw the move only then; this bound waits for that, so the press's second check sees the page after the move.
+ */
+export const MOVE_ANSWER_MS = 1_500;
 
 /** A wait for `p` that the signal or `ms` ends: null at its end. */
 function within<T>(p: Promise<T>, ms: number, signal: AbortSignal | null): Promise<T | null> {
@@ -583,12 +590,15 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       }
     }
   };
-  /** The checks of a press in the page, the move to its point, the same checks again, then the press; the signal is read before each step. `before`: right before the press. */
+  /**
+   * The checks of a press in the page, the move to its point (its answer at most MOVE_ANSWER_MS), the same checks again,
+   * then the press; the signal is read before each step. `before`: right before the press.
+   */
   const press = async (t: Target, before?: () => Promise<void>): Promise<Miss | null> => {
     const p = await evaluate([t], 0);
     if (typeof p.miss === "string") return p.miss as Miss;
     if (w.signal.aborted) throw timeOver();
-    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y }, sid);
+    await within(cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y }, sid), MOVE_ANSWER_MS, w.signal);
     const again = await evaluate([t], 1);
     if (typeof again.miss === "string") return again.miss as Miss;
     if (w.signal.aborted) throw timeOver();
