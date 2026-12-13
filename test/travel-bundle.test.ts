@@ -64,6 +64,27 @@ test("the export: every cookie and the storage of each origin by export_storage 
   assert.equal(w.chrome.fetchEnds, w.chrome.windows, "each tab session of the service's own ends");
 });
 
+test("the travel's tab sessions of the service's own never ask for a minimized window: each windows.create of the export, the way out and the way back has the seed's createData with no state", async () => {
+  const creates: unknown[] = [];
+  const seen = <T extends ReturnType<typeof world>>(w: T): T => {
+    const call = w.chrome.call.bind(w.chrome);
+    w.chrome.call = (async (op: string, args: unknown[], o: { wait: number }) => {
+      if (op === "windows.create") creates.push(structuredClone(args));
+      return call(op, args, o);
+    }) as typeof w.chrome.call;
+    return w;
+  };
+  const src = seen(world());
+  src.receiver.storages.set("https://a.example", A_STORAGE);
+  const plain = ok(await exportBundle({ chrome: src.chrome, repo: REPO, origins: () => ["https://a.example"], log: src.push })).plain;
+  for (const back of [false, true]) {
+    const dst = seen(world(back ? COOKIES : []));
+    await importBundle({ repo: REPO, plain, chrome: dst.chrome, back, send: fakeSend(), log: dst.push });
+  }
+  assert.ok(creates.length >= 3, "the export, the way out and the way back each open one");
+  for (const c of creates) assert.deepEqual(c, [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"]);
+});
+
 test("the export reads the 64 newest origins and no more", async () => {
   const w = world([]);
   const origins = Array.from({ length: 70 }, (_, i) => `https://h${i}.example`);
