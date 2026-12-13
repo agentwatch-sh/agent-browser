@@ -2045,8 +2045,9 @@ real CLI against it (`test/fake-chrome-main.ts`).
   tab's scope): the policy and the allowlist line against the contracts' vectors (C11's
   `test/vectors/endpoint.json`; C4's `scopes.json` and C10's `bridge.json`, both in one folder,
   `test/vectors/chrome-extension-c213fdb/`, a copy of chrome-extension's `test/vectors/` at `c213fdb`, the
-  receiver 0.3.27; the one other copied folder, `test/vectors/chrome-extension-eda8df0/`, holds the sign-in
-  act's `act.json`), the model through real CDP clients on the socket, one allowlist per scope, the steps of the
+  receiver 0.3.27 (the same files at `bc8e664`, the pinned receiver 0.3.28); the one other copied folder,
+  `test/vectors/chrome-extension-eda8df0/`, holds the sign-in act's `act.json`), the model through real CDP
+  clients on the socket, one allowlist per scope, the steps of the
   link up, one window per page on Linux and the Mac's tabs, and agent-browser's own commands over the
   endpoint (`--cdp-url`) with the fake Chrome behind the fake receiver (also the error of a tab that another
   connection of the scope drives: `test/relay-commands.test.ts`). Over the endpoint the fixture site
