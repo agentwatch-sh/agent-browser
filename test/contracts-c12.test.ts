@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createHash, createPrivateKey, createPublicKey, diffieHellman } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { hostOrNull } from "../src/service/lists/hosts.ts";
+import { normalizeEntry } from "../src/relay/scopes.ts";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 // A missing file reads as "", so each assertion fails on its own (tests first).
@@ -167,6 +168,12 @@ const FIELD_RULES: FieldRule[] = [
     () => null, (req) => req.op !== "import" || !Object.hasOwn(req, "profiles") || profilesFit(req.profiles)],
   ["`domain` of `send_profiles` follows C2's rule of a payload's `domain`: a host that the host rules give back as it is. Only a service whose hello lists `repo_profiles` has the op (the repo profiles, below).",
     (f, v) => (f === "domain" ? typeof v === "string" && hostOrNull(v) === v : null)],
+  // The programs (the operator's approval, 2026-12-13): the field of set_sessions (its items' rules are the reference of
+  // the programs, below) and the field of program_remove, each only with the feature.
+  ["`programs` of `set_sessions` is optional, and only a service whose hello lists `programs` checks it, by the rules of its items (the programs, below): a `programs` that breaks one of them makes the whole request a bad request. Such a service also takes a `sessions` item whose scope starts with `prog.`, in any letter case, as a break of this rule: that prefix is the programs' (the programs, below).",
+    () => null, (req) => req.op !== "set_sessions" || ((!Object.hasOwn(req, "programs") || programsFit(req.programs)) && !(Array.isArray(req.sessions) && req.sessions.some(progSession)))],
+  ["`program` of `program_remove` is a program's key: `prog-` and 16 lowercase hex digits. Only a service whose hello lists `programs` has the op (the programs, below).",
+    (f, v) => (f === "program" ? typeof v === "string" && PROGRAM_KEY.test(v) : null)],
 ];
 /** `profiles` of `import` (C12, the field rules): 1 to 256 strings (a grant's most keys), each once, each of the scope pattern. */
 function profilesFit(v: unknown): boolean {
@@ -659,7 +666,7 @@ test("C12 states the lines, the line keys, an unknown ev, the field rules (exact
   // The field rules: the part holds exactly the reference's bullets, so the reference takes its rules only from C12.
   assert.ok(says(RULES, "The service checks each field of a request with these rules, and with no other rule, before it checks the kind:"), "the field rules' lead sentence");
   const bullets = RULES.split("\n- ").slice(1).map((b) => flat(b).trim());
-  assert.deepEqual(bullets, FIELD_RULES.map(([s]) => travelNow(s)), "the field rules are exactly the reference's (as part 3's TRAVEL changed them)");
+  assert.deepEqual(bullets, FIELD_RULES.map(([s]) => programsNow(travelNow(s))), "the field rules are exactly the reference's (as part 3's TRAVEL and the programs changed them)");
   assert.equal(PATTERN, endpoint.scope.pattern, "C12's scope pattern is C11's");
   // No op field is a line key (D1).
   for (const [op, o] of Object.entries(OPS)) for (const f of o.fields) assert.ok(!LINE_KEYS.includes(f), `${op}: ${f} is no line key`);
@@ -696,7 +703,7 @@ test("C12's table of requests names exactly the ops of the reference, with their
     if (o.fields.length === 0) assert.equal(cells[0], "none", `${op}: no field`);
   }
   assert.deepEqual(spans(rows.get("list_set")![0]), ["list", "add", "remove"], "list_set: add and remove, no whole list");
-  assert.equal(rows.get("set_sessions")![0], "`sessions` (`[{\"scope\",\"repo\",\"roots\":[{\"pid\",\"start\"}],\"cgroup\",\"lifetime_id\",\"mcp_token\"}]`), `remote` (`[{\"scope\",\"box\",\"list\",\"mcp_token\"}]`, the sessions of other boxes; non-empty only to a service whose hello lists `remote_scopes`), `box` (`{\"hosts\",\"cookie_names\"}`), `context_roots` (optional: `[{\"pid\",\"start\"}]`, the roots of local sessions that no item names; only to a service whose hello lists `context_roots`)", "the shape of sessions (with each session's lifetime id: D11, and its mcp_token: the token design), remote and box");
+  assert.equal(rows.get("set_sessions")![0], programsNow("`sessions` (`[{\"scope\",\"repo\",\"roots\":[{\"pid\",\"start\"}],\"cgroup\",\"lifetime_id\",\"mcp_token\"}]`), `remote` (`[{\"scope\",\"box\",\"list\",\"mcp_token\"}]`, the sessions of other boxes; non-empty only to a service whose hello lists `remote_scopes`), `box` (`{\"hosts\",\"cookie_names\"}`), `context_roots` (optional: `[{\"pid\",\"start\"}]`, the roots of local sessions that no item names; only to a service whose hello lists `context_roots`)"), "the shape of sessions (with each session's lifetime id: D11, and its mcp_token: the token design), remote and box");
   sayAll(C12, [
     "Applies agentwatch's `browser.*` config keys, as data. The daemon sends it at each connect and at each change. `chrome_bin` keeps the way back to Chromium with `--load-extension`; `control: false` makes the endpoint and the MCP path answer their 503 and closes the endpoint's open connections (C11, from stage 3), and holds every start but the operator's (the start hold, below); `enabled: false` stops the browser; `idle_stop_minutes` is the grace time of the stop by use (below).",
     "A complete snapshot. The service builds the scopes, the list of each scope (by repo), the `set_scopes` object (C4) and the model's roots. No scope object goes out before the first complete snapshot (the daemon lead's C4). The roots of `context_roots` become roots of the relay's gate that admit no connection (the field rules; C11, the service's sessions).",
@@ -2401,7 +2408,21 @@ const ROW_STATUS_REPO = { old: "with the feature `sign_ins`, the stored sign-ins
 /** The key hold_off_until: the status row has it after last_stop, and the hold-off's item names it. */
 const ROW_HOLD_OFF = { old: '"last_stop","prompts"', text: '"last_stop","hold_off_until","prompts"' };
 const FAIL_HOLD_END = { old: "with no start, and `state` stays `failed closed`.", text: "with no start, `state` stays `failed closed`, and `status` gives the end of that time in `hold_off_until` (the data of the reads, above)." };
-const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START, ...FETCH_CHECKS, ROW_CONFIG_REPO, ROW_STATUS_REPO, ROW_HOLD_OFF, FAIL_HOLD_END].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+// The programs (the operator's approval, 2026-12-13; the part "The programs", at the end of this file): the texts of
+// earlier parts that they change. Here, because changedNow and other readers of the parts as they are now use them at load.
+/** Each text of an earlier part of C12 that the programs change or add; a new text (`old` "") comes right after `after`. */
+const PROGRAMS_CHANGED: { why: string; old: string; text: string; after?: string }[] = [
+  { why: "the hello: the feature programs", old: "", after: "hello lists `tab_view` too: the service sends the two events only to a daemon whose hello lists it.", text: "The feature name `programs` (the operator's approval of 2026-12-13: programs that the operator approves use the agent browser) joins that list too: the field `programs` of `set_sessions`, the op `program_remove` and the key `programs` of `status` (the programs, below). The service's hello has it on Linux and on the Mac, only in the hello on the control door, and only in a hello that lists `repo_profiles`. The daemon sends `programs` only to a service whose hello lists it: an older service gets no such field and admits no program, so it fails closed." },
+  { why: "the field rules: programs is optional, as context_roots", old: "except the optional `context_roots` of `set_sessions` (below).", text: "except the optional `context_roots` and `programs` of `set_sessions` (below)." },
+  { why: "provenance: program_remove is the daemon's own request", old: "", after: "`sign_in_username_show` and `sign_in_username_approve` are operator acts: the service applies them only with `kind: operator`, and another kind gets `not the operator`.", text: "With the feature `programs`, `program_remove` is one of the daemon's own requests: the service applies it only with `kind: daemon`, and another kind gets `bad request` (the programs, below)." },
+  { why: "the requests: the fields of set_sessions", old: "the roots of local sessions that no item names; only to a service whose hello lists `context_roots`)", text: "the roots of local sessions that no item names; only to a service whose hello lists `context_roots`), `programs` (optional: `[{\"name\",\"scope\",\"key\",\"label\",\"exe\",\"argv\",\"hosts\",\"sign_in\"}]`, with `\"unit\"` in place of `\"label\"` on Linux, the programs that the operator approved; only to a service whose hello lists `programs`)" },
+  { why: "the requests: what set_sessions does with programs", old: "each item of each of them is dropped. `data`: `{}`. |", text: "each item of each of them is dropped. With the feature `programs`, each item of `programs` gives a program its scope, its list and its profile, and a snapshot that leaves an item out closes that program's tabs and stops its Chrome (the programs, below). `data`: `{}`. |" },
+  { why: "the requests: the rows of status", old: "With the feature `repo_profiles`, the rows of the repo profiles (the repo profiles, below). |", text: "With the feature `repo_profiles`, the rows of the repo profiles (the repo profiles, below). With the feature `programs`, the rows of the programs (the programs, below). |" },
+  { why: "the data of the reads: the key programs of status, outside the row as the keys of repo_profiles", old: "", after: "a row for each travel that the service holds (the travel, below).", text: "`status` gets the key `programs` (with the feature `programs` only): a row for each item of `programs` of the last `set_sessions` (the programs, below)." },
+];
+/** A text of an earlier part as it is now: each old text of PROGRAMS_CHANGED reads as its new text (once). */
+const programsNow = (t: string) => PROGRAMS_CHANGED.filter((e) => e.old).reduce((x, e) => (x.includes(flat(e.text)) ? x : x.replace(flat(e.old), () => flat(e.text))), flat(t));
+const changedNow = (t: string) => programsNow([ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START, ...FETCH_CHECKS, ROW_CONFIG_REPO, ROW_STATUS_REPO, ROW_HOLD_OFF, FAIL_HOLD_END].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t)));
 /** As changedNow, with board ab-xxh's new item of the part after "No crash." (in a flat text, an item starts with " - "). */
 // Also the texts of the Mac profiles design (MAC_PROFILES), with its item of the gate's starts after the start hold.
 const useNow = (t: string) => profilesNow(changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
@@ -4182,7 +4203,8 @@ test("the repo profiles: C12's part holds exactly the items of REPO_C12, in orde
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${REPO_HEADING}`);
   assert.equal(C12.lastIndexOf("\n**", at - 2), C12.indexOf(`\n**${BLANKET_C12_HEADING}`), "after the blanket profile");
-  assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf("\n**The event stream (service to daemon; the daemon lead's C8).**"), "right before the event stream");
+  // The programs (the operator's approval, 2026-12-13) come right after the part, and the event stream right after them.
+  assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf(`\n**${PROGRAMS_HEADING}`), "right before the programs, which come right before the event stream");
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
   assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
   assert.doesNotMatch(p, BOARD_ID, "no board ID");
@@ -5213,4 +5235,263 @@ test("the moves that wait for no client connection: C12's `uses` says, in its it
   assert.ok(flat(C12).includes(`the upgrades that wait for the browser. ${flat(MOVE_CLIENTS[0].text)} - \`calls\` counts the scope's MCP tool calls`), "in the item `cdp`, before the item `calls`");
   assert.equal(flat(C12).split(flat(MOVE_CLIENTS[0].old)).length, 2, "the old sentence once, at the start of the new text");
   assert.doesNotMatch(JSON.stringify(MOVE_CLIENTS), BOARD_ID);
+});
+
+// ---- The programs (the operator's approval, 2026-12-13) ----
+// Programs that the operator approves use the agent browser, not only agentwatch's sessions: the operator approved the
+// design (its draft 6, in the agentwatch lead's folder) on 2026-12-13. Text first: C12's two new parts hold exactly
+// PROGRAMS_WHO and PROGRAMS_C12, each changed text of an earlier part is PROGRAMS_CHANGED's, and the reference below
+// states the item's rules. No vector and no code has the feature yet: the build adds them, and each text of the code
+// (the cap's texts among them) stays as it is for a service without the feature.
+const PROGRAMS_WHO_HEADING = "Who connects to a program's scope (the programs; the operator's approval, 2026-12-13).";
+const PROGRAMS_HEADING = "The programs (the operator's approval, 2026-12-13).";
+const PROGRAMS_WHO: string[] = [
+  "**Who connects to a program's scope (the programs; the operator's approval, 2026-12-13).** A program's scope (the programs, below) admits a connection on the agent door only from the program that the operator approved and from the processes that it starts. The service checks each connection to that scope at its accept, with the reads of the control door's rules, right after C11's step 3 (C11, a program's scope), and admits the peer only when all of these hold:",
+  "The service manager names the program's pid now: on Linux the `MainPID` of `systemctl --user show --property=MainPID --value <unit>`, on the Mac the top-level `pid` line of `launchctl print gui/<uid>/<label>`, read at this accept, with the item's `unit` or `label`. On Linux the service holds a pidfd of that pid; on both systems it reads that process's start time, and on the Mac its `p_uniqueid`. When the service manager names no pid (on Linux a `MainPID` of 0, also for a unit that is not loaded; on the Mac a job with no `pid` line, or a `launchctl print` that fails, also for a label that is not loaded), the reason is `the program <name> does not run now`. A program that restarts has a new pid, and the next accept reads it.",
+  "The peer is that pid, or a process under it: the walk from the peer through its parents (field 4 of `/proc/<pid>/stat`; `pbi_ppid` on the Mac) reaches that pid with the start time of rule 1 (on the Mac with its `p_uniqueid`), by the stop rules of C11's walk (at most 32 hops; a parent whose start time is later than its child's, on the Mac whose `p_uniqueid` is later, is no parent). That pid is the walk's only root: no root of a session and no cgroup counts, on either system. A walk that starts at the service's own pid, or reaches it, refuses: the service and the processes that it starts never pass.",
+  "The program's process (the pid of rule 1, not the peer) runs the item's command: the target of `/proc/<pid>/exe` (on the Mac `proc_pidpath`) is the item's `exe`, and `/proc/<pid>/cmdline` (on the Mac `KERN_PROCARGS2`) from argv[0] on is the item's `argv`, with the same count and each argument the same, byte for byte. So a child with another command passes rule 3, as the node driver of Python's Playwright does. A read of the program's process that fails while that process lives fails rule 3 too.",
+  "The peer and the program's process are each the same process during the whole check: on Linux the service holds a pidfd of each, and each start time is the same before and after the reads; on the Mac each start time and parent is the same before and after the reads, and the program's `p_uniqueid` is not later than the peer's (the control door's rule 4 on the Mac). After the checks the service manager names the same pid again.",
+  "Before rule 1 the service refuses each program whose job or unit is agentwatch's or the agent browser's: on Linux a unit whose name, in lowercase, starts with `agentwatch` or `agent-browser` (`agentwatch.service`, `agentwatch-gateway.service`, `agent-browser.service`); on the Mac a label that, in lowercase, is `com.agentwatch` or starts with `com.agentwatch.` (agentwatch's daemon `com.agentwatch`, its gateway `com.agentwatch.gateway`, and the service's job `com.agentwatch.agent-browser`); on both systems the unit or the label that `--daemon-unit`, `--service-unit` or `--gateway-label` names. The refusal: `The agent door admits no connection to the scope of the program <name>: its job or unit <id> is agentwatch's or the agent browser's.`, where `<id>` is the item's `unit` or `label`.",
+  "A peer that fails a rule of 1 to 4 gets C11's 403 with the text `The agent door admits only the program <name> and the processes that it starts: rule <n> failed (<reason>).`, which names the rule. The reasons: rule 1 `the program <name> does not run now`, `the service cannot hold a pidfd of the program's pid` and `the service cannot read the start time of the program's pid`; rule 2 `it is not the program's process or a process that it started` and `it is the service itself or a process that the service started`; rule 3 `the program's executable changed since the operator's approval` and `the program's command line changed since the operator's approval`; rule 4 `the peer changed during the check`, `the service cannot read the peer and hold its pidfd` and `the program's pid changed during the check`.",
+  "When the check cannot run (no peer reader, no `pidfd_open`, a kernel with no `SO_PEERPIDFD`, no reader of a process's command line on the Mac, a `systemctl` query that fails or gives no number in 2 s, another system), the service refuses with C11's 403 and the text `The agent door cannot read the program that connects (<reason>), so it admits no connection to the scope of the program <name>.` It never admits by a weaker rule.",
+  "The service logs each refusal with the program's name and the rule's reason, never the item's `exe` or `argv` or a URL. The status's row of the program keeps the refusal as a fixed word (the programs, below).",
+];
+const PROGRAMS_C12: string[] = [
+  "**The programs (the operator's approval, 2026-12-13).** The operator approved on 2026-12-13 that the agent browser works with the third-party programs that the operator approves, not only with agentwatch's sessions. A program that a service manager runs (on Linux a systemd user unit, on the Mac a launchd job) gets a scope, a list and a Chrome profile of its own, and it connects to the endpoint by its own check (who connects to a program's scope, above). The binding is agentwatch's: an agent only asks, the operator's password login approves, and the gateway keeps the record and gives it to the daemon (the daemon's part, below). C11 (a program's scope) states what a program's connection gets.",
+  "The feature. The service's hello lists `programs` (the hello, above) only while it has this part. The fake service has no such feature. The field, the op and the status key are additive: the hello's `v` stays 1.",
+  "The item. `set_sessions` takes the optional field `programs` (the field rules, above): a list of at most 64 items, one for each program that the operator approved on this box. On Linux an item is `{\"name\":\"<name>\",\"scope\":\"prog.<name>\",\"key\":\"prog-<16 hex>\",\"unit\":\"<unit>\",\"exe\":\"<path>\",\"argv\":[\"<argument>\",...],\"hosts\":[\"<host>\",...],\"sign_in\":\"seed\"}`, and on the Mac `label` takes the place of `unit`. Its rules:",
+  "`name` is 1 to 59 characters of `[A-Za-z0-9._-]`, the first a letter or a digit. No two items have names that differ only in letter case (agentwatch's rule), also on Linux.",
+  "`scope` is `prog.` and the name. `key` is `prog-` and the first 16 lowercase hex digits of the SHA-256 of the name's UTF-8 bytes. An item whose `scope` or `key` is not its name's breaks the rules.",
+  "An item has exactly one of `unit` and `label`, of the box's own kind: `unit` on Linux, `label` on the Mac. `unit` is the name of a systemd user unit: 1 to 255 characters of `[A-Za-z0-9:_.@-]` that end with `.service`. `label` is a launchd label: 1 to 255 characters of `[A-Za-z0-9._-]`, the first a letter or a digit; its job is `gui/<uid>/<label>`.",
+  "`exe` and `argv` are the program's command, as agentwatch read them from the running process at the operator's request (`/proc/<pid>/exe` and `/proc/<pid>/cmdline` on Linux, `proc_pidpath` and `KERN_PROCARGS2` on the Mac), never from a unit file or a plist: `exe` is an absolute path, and `argv` is the whole command line from argv[0] on, a list of 1 or more strings. No string of them holds a NUL character.",
+  "`hosts` is the list of the program's scope: 1 to 64 hosts, each in the form of a list's entry (C5) and each once.",
+  "`sign_in` is the operator's choice of the program's sign-in: `seed`, `send` or `none` (the sign-in, below).",
+  "An item has no pid and no start time: the service reads them itself at each accept (who connects to a program's scope, above). The service ignores a field of an item that it does not know. A `programs` that is no list, that has more than 64 items, or that has an item that breaks one of these rules makes the whole request a bad request, and the service keeps its old snapshot (the field rules, above).",
+  "The scope and the key. A program's scope is `prog.` and its name. No session has such a scope: agentwatch refuses a session name with that prefix in any letter case, and a service whose hello lists `programs` takes a `sessions` item with that prefix as a bad request (the field rules, above). A program's key is its profile's key. It has no `.`, so no repo's list name takes it (a repo's list name holds a `.`, or it is `r-` and 16 hex digits), and it is neither `no-repo` nor `jobs` (the repo profiles, above).",
+  "The list. The list name of a program's scope is its key, and its list is the item's `hosts`, from no list file, as a job's list is its kind's (the jobs profile, above). When a list file has that name, or a session or a `remote` item uses it, the scope has no list (fail closed): its connections get C11's no-list 503, the service logs the cause, and `operator_text` gets the sentence \"The program <name> has no list: the list file <list>.json has its list name.\" or \"The program <name> has no list: a session or a remote item uses its list name <list>.\" while the cause holds.",
+  "The profile and the routing. Each program has a profile of its own, `<state>/profiles/<key>/`, with its own Chrome, receiver, native link, model and display, by the rules of a repo profile (the repo profiles, above) except where this part says otherwise. The connections of its scope go only to its profile's model. Its link gets the shape of stage 1c, as the profile `jobs` does: its scope with its list, `default` `null`, and no `\"*\"` scope, so a receiver without `repo_scopes` serves it. Its Chrome starts at a use of its scope (a connection that passed the check) and stops by use after `idle_stop_minutes` with no use. The service never routes a program's scope to the shared profile, to the blanket Chrome or to another profile. The profile's row of `profiles` has `repo` `null` and the program's scope in `scopes`.",
+  "Repo profiles only. A program needs repo profiles: while the service runs the shared profile (no `max_profiles`), each connection to a program's scope gets 503 `The agent browser serves no program on this box: a program needs per-repo profiles (browser.max_profiles).` at once, with no start.",
+  "The cap. A program's Chrome counts toward `max_profiles` while it runs, as a repo profile's Chrome does, and an open connection of its scope is a use, so the cap never stops it during a connection. With the feature `programs` the cap's refusal names programs: the cap's 503 (C11, the repo profiles) is `The agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.`, and the send's text of the cap is `The sign-in for <domain> was not sent: the agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.` A service without the feature keeps the texts of the repo profiles (above).",
+  "What a program's scope does not have. No travel takes a program's profile: a travel moves only the repo profile of a session (the travel, above), and no `remote` item names a program's scope. Its scope has no MCP path (C11, a program's scope), no blocked-site prompt (the repo profiles make none) and no stored sign-in: a grant's key is a repo's list name or `no-repo` (the grant, above), so no record is granted to a program's key, and the sign-in act and type_secret find no record for its scope.",
+  "The recording lease and the starts that a gate holds. The recording lease (above) and `starts_held` (the starts that a gate holds, above) hold for a program's scope as for each scope: while a session holds the lease, the relay closes the program's connections and refuses its upgrades with the lease's 503, and `starts_held` holds the starts of its Chrome. The program connects again later.",
+  "The sign-in. The operator chooses it at the approval, and the item's `sign_in` carries it:",
+  "`seed`: at the profile's first start the copy of the seed (above) copies from the shared profile only the cookies of the program's hosts, by the cookie rule (above), so it also copies the cookies of a parent domain of a host (the host `app.example.com` copies the sign-in of `.example.com`). The copy takes the hosts of the key's entry in `seed_hosts` that are hosts of the item: a key of `seed_hosts` can be a program's key. The daemon puts that entry into a `config` before the first `set_sessions` that names the program: else the profile's first start finds no entry, its `seed.json` says `none`, and no later entry moves a cookie into it. A host that the item gains later gets no copy.",
+  "`send`: the operator's send (the send, above) can name the program's key in `profiles` while an item of the last `set_sessions` with that key has `sign_in` `send`, and the profile starts for the import as a repo profile does. `send_profiles` never gives a program's key.",
+  "`none`: no copy and no send. With `send` or `none` the profile gets no copy, whatever `seed_hosts` holds, and its `seed.json` says `none`. A send that names the key of a program whose item does not have `send` gets `The sign-in for <domain> was not sent: the agent browser has no profile of that name.`",
+  "The end of a program. A `set_sessions` that leaves an item out (also one with no `programs`, and each snapshot of a restarted daemon before the gateway's push: the daemon's part, below) closes the tabs of the program's scope (`end_scope`) and its connections, and stops its profile's Chrome (`stopped` with the reason `idle`). It removes no folder: a later item with the same name uses the profile as it was.",
+  "The removal. The op `program_remove` has the field `program`, a program's key (the field rules, above), and takes only `kind: daemon` (provenance, above). Only a service whose hello lists `programs` has it, so it is apart from the requests' table, as `send_profiles` is. The daemon sends it at the operator's Remove, after a `set_sessions` that leaves the item out. While an item of the last `set_sessions` has that key, the service refuses it with `this program is still in set_sessions` and changes nothing. Else the service first writes the key into `<state>/programs-removing.json` (mode 0600: the keys whose removal runs or failed); a write that fails answers `The profile <key> of the program was not removed: <reason>.`, and nothing changes. Then it closes the scope's tabs and stops the profile's Chrome when they are still there, removes the folder `<state>/profiles/<key>/` with no link followed, takes the key out of that file, and only then answers: `data`: `{}` when the folder is gone, also when it was not there. A delete that fails keeps the key in the file, the service logs it, and the answer is `The profile <key> of the program was not all removed: <reason>; its key stays reserved, and the service tries again at its next start and at the next program_remove.` While a key is in the file, a program of that key gets no profile: each connection to its scope gets 503 `The agent browser cannot serve the program <name> yet: the removal of its old profile is not complete.` at once, and `operator_text` gets the sentence \"The profile <key> of a removed program is not all deleted: <reason>.\" Each start of the service and each `program_remove` try the delete of each key of the file again.",
+  "The endpoint. A program's URL is `ws+unix://<the agent door's socket>:/devtools/browser/prog.<name>`, stable while its item lives. `endpoint` gives it for the scope of an item of the last `set_sessions`, also while the program does not run (agentwatch's `agentwatch browser endpoint --program <name>`), and `no such session` for each other scope. The URL is no secret: the check is the gate.",
+  "The status. With the feature, `status` has the key `programs`: a list of rows, one for each item of the last `set_sessions`, in the order of the items: `{\"name\",\"scope\",\"key\",\"runs\",\"connections\",\"last_admit\",\"last_refusal\"}`. `runs` is `true` or `false` by rule 1 at the scope's last accept, and `null` with no accept since the service's start. `connections` is the number of the scope's open connections. `last_admit` is the time of the last admitted accept in UTC, in the form of `last_stop`'s `at`, or `null`. `last_refusal` is `null`, or the `{\"reason\",\"at\"}` of the last refused accept until the next admitted one. Its `reason` is a fixed word: `no_profiles` (repo profiles only, above), `removing` (the removal, above), `reserved` (a job or unit of agentwatch or of the agent browser), `not_running` (rule 1, no pid), `cannot_read` (rule 1's other reasons, and a check that cannot run), `not_in_tree` and `service` (rule 2), `command_changed` (rule 3) or `changed` (rule 4). A row holds no URL, no path, no `exe` and no `argv`. The program's profile has its own row of `profiles` (above). The daemon gives the rows only to the operator's view, never to an agent's `status`.",
+  "The daemon's part (agentwatch's work, not in this repository): an agent's request (`agentwatch browser program request <name> --unit <unit>|--label <label> --site <host>...`), with the command read from the running process; the Browser pane's request, with that command and the session that asked; the approval, the decline and the removal only by the operator's password login, bound to the request's id and digest; the record in the gateway's store, which reaches the daemon only from the gateway; at the request, the refusal of a job or a unit of agentwatch or of the agent browser (who connects to a program's scope, above) and of a session name that starts with `prog.` in any letter case; `programs` in `set_sessions` only to a service whose hello lists `programs`; for `seed`, the key's entry in `seed_hosts` before the first `set_sessions` that names the program; after a restart of the daemon, no `programs` until the gateway's push (the programs' tabs close: fail closed), or its docs name that gap; `program_remove` after the `set_sessions` that leaves the item out; `agentwatch browser endpoint --program <name>`, with no change of state; and the pane's rows of the programs, with their hosts, their endpoint, the approving login and its time.",
+  "The vectors. The build of this part adds `programs` to `test/vectors/control.json`: the hello with the feature, good and bad items (each rule of an item, and a `sessions` scope with the prefix in another case), the lines of `program_remove` with its kinds and its texts, the rows of `programs`, and the cap's texts with the feature.",
+];
+
+// The texts of the programs, exactly; <name>, <id>, <n>, <reason>, <domain>, <key> and <list> are filled at their use.
+const PROG_RESERVED = "The agent door admits no connection to the scope of the program <name>: its job or unit <id> is agentwatch's or the agent browser's.";
+const PROG_RULE = "The agent door admits only the program <name> and the processes that it starts: rule <n> failed (<reason>).";
+const PROG_CANNOT_READ = "The agent door cannot read the program that connects (<reason>), so it admits no connection to the scope of the program <name>.";
+/** The reasons of each rule (C12, who connects to a program's scope). */
+const PROG_WHY: Record<1 | 2 | 3 | 4, string[]> = {
+  1: ["the program <name> does not run now", "the service cannot hold a pidfd of the program's pid", "the service cannot read the start time of the program's pid"],
+  2: ["it is not the program's process or a process that it started", "it is the service itself or a process that the service started"],
+  3: ["the program's executable changed since the operator's approval", "the program's command line changed since the operator's approval"],
+  4: ["the peer changed during the check", "the service cannot read the peer and hold its pidfd", "the program's pid changed during the check"],
+};
+const PROG_NO_PROFILES = "The agent browser serves no program on this box: a program needs per-repo profiles (browser.max_profiles).";
+const PROG_REMOVING = "The agent browser cannot serve the program <name> yet: the removal of its old profile is not complete.";
+const PROG_CAP = "The agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.";
+const PROG_SEND_CAP = "The sign-in for <domain> was not sent: the agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.";
+const PROG_REMOVE_BOUND = "this program is still in set_sessions";
+const PROG_REMOVE_NOT = "The profile <key> of the program was not removed: <reason>.";
+const PROG_REMOVE_LEFT = "The profile <key> of the program was not all removed: <reason>; its key stays reserved, and the service tries again at its next start and at the next program_remove.";
+const PROG_OP_LIST_FILE = "The program <name> has no list: the list file <list>.json has its list name.";
+const PROG_OP_LIST_USED = "The program <name> has no list: a session or a remote item uses its list name <list>.";
+const PROG_OP_REMOVING = "The profile <key> of a removed program is not all deleted: <reason>.";
+const PROG_ROW_KEYS = ["name", "scope", "key", "runs", "connections", "last_admit", "last_refusal"];
+/** The fixed words of a row's last refusal, each with what gives it. */
+const PROG_WORDS: Record<string, string> = {
+  no_profiles: "repo profiles only", removing: "the removal", reserved: "a job or unit of agentwatch or of the agent browser", not_running: "rule 1, no pid",
+  cannot_read: "rule 1's other reasons, and a check that cannot run", not_in_tree: "rule 2", service: "rule 2", command_changed: "rule 3", changed: "rule 4",
+};
+
+// The reference of an item of `programs` (C12, the programs: the item), with the field rules' bullet that points to it.
+const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,58}$/;
+const PROGRAM_KEY = /^prog-[0-9a-f]{16}$/;
+/** A program's key: `prog-` and the first 16 lowercase hex digits of the SHA-256 of the name's UTF-8 bytes. */
+const programKey = (name: string) => `prog-${createHash("sha256").update(name, "utf8").digest("hex").slice(0, 16)}`;
+const PROGRAM_UNIT = /^[A-Za-z0-9:_.@-]{1,255}$/;
+const PROGRAM_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
+const SIGN_IN_CHOICES = ["seed", "send", "none"];
+const noNul = (s: unknown) => typeof s === "string" && !s.includes("\0");
+/** One item, on a box of `kind` (`unit` on Linux, `label` on the Mac). */
+function programItemFits(x: unknown, kind: "unit" | "label"): boolean {
+  if (!isObj(x)) return false;
+  const other = kind === "unit" ? "label" : "unit";
+  if (typeof x.name !== "string" || !PROGRAM_NAME.test(x.name) || x.scope !== `prog.${x.name}` || x.key !== programKey(x.name)) return false;
+  if (Object.hasOwn(x, other) || typeof x[kind] !== "string") return false;
+  if (kind === "unit" ? !(PROGRAM_UNIT.test(x.unit) && x.unit.endsWith(".service")) : !PROGRAM_LABEL.test(x.label)) return false;
+  if (!noNul(x.exe) || !x.exe.startsWith("/") || !Array.isArray(x.argv) || x.argv.length < 1 || !x.argv.every(noNul)) return false;
+  if (!Array.isArray(x.hosts) || x.hosts.length < 1 || x.hosts.length > 64 || !x.hosts.every((h: unknown) => typeof h === "string" && normalizeEntry(h) === h) || new Set(x.hosts).size !== x.hosts.length) return false;
+  return SIGN_IN_CHOICES.includes(x.sign_in);
+}
+/** `programs` of `set_sessions`: a list of at most 64 items, each by the item's rules, no two names that differ only in case. */
+function programsFit(v: unknown, kind: "unit" | "label" = "unit"): boolean {
+  return Array.isArray(v) && v.length <= 64 && v.every((x) => programItemFits(x, kind)) && new Set(v.map((x: any) => x.name.toLowerCase())).size === v.length;
+}
+/** A `sessions` item whose scope has the programs' prefix, in any letter case. */
+const progSession = (s: unknown) => isObj(s) && typeof s.scope === "string" && s.scope.toLowerCase().startsWith("prog.");
+
+test("the programs: C12's part on who connects to a program's scope holds exactly PROGRAMS_WHO, right after the daemon's expected command and right before the hello, with no code span over a line break, no box path and no board ID", () => {
+  const p = part(C12, PROGRAMS_WHO_HEADING);
+  assert.ok(p, "the part");
+  for (const s of PROGRAMS_WHO) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), PROGRAMS_WHO.join(" "), "the part holds no other text");
+  const at = C12.indexOf(`**${PROGRAMS_WHO_HEADING}`);
+  assert.equal(C12.lastIndexOf("\n**", at - 2), C12.indexOf("\n**The daemon's expected command (rule 3's file;"), "after the daemon's expected command");
+  assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf("\n**The hello (the daemon lead's C7).**"), "right before the hello");
+  assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
+  assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
+  assert.doesNotMatch(p, BOARD_ID, "no board ID");
+  // The four rules, in the control door's order, and the refusal of agentwatch's and the agent browser's jobs and units.
+  for (const s of ["the `MainPID` of `systemctl --user show --property=MainPID --value <unit>`", "the top-level `pid` line of `launchctl print gui/<uid>/<label>`",
+    "the reason is `the program <name> does not run now`", "That pid is the walk's only root: no root of a session and no cgroup counts, on either system.",
+    "A walk that starts at the service's own pid, or reaches it, refuses", "The program's process (the pid of rule 1, not the peer) runs the item's command",
+    "from argv[0] on is the item's `argv`, with the same count and each argument the same, byte for byte", "After the checks the service manager names the same pid again.",
+    "starts with `agentwatch` or `agent-browser`", "is `com.agentwatch` or starts with `com.agentwatch.`", "`--daemon-unit`, `--service-unit` or `--gateway-label`",
+    "It never admits by a weaker rule.", "never the item's `exe` or `argv` or a URL"])
+    assert.ok(says(p, s), `the rule: ${s}`);
+  // Each text in a code span, and each reason of each rule.
+  for (const t of [PROG_RESERVED, PROG_RULE, PROG_CANNOT_READ]) assert.ok(p.includes("`" + t + "`"), `in a code span: ${t}`);
+  for (const [n, list] of Object.entries(PROG_WHY)) for (const why of list) assert.ok(flat(p).includes("`" + why + "`"), `rule ${n}: ${why}`);
+  assert.ok(says(p, `The reasons: rule 1 \`${PROG_WHY[1][0]}\`,`), "the reasons start with rule 1");
+});
+
+test("the programs: C12's part holds exactly PROGRAMS_C12, right after the repo profiles and right before the event stream, with no code span over a line break, no box path and no board ID", () => {
+  const p = part(C12, PROGRAMS_HEADING);
+  assert.ok(p, "the part");
+  for (const s of PROGRAMS_C12) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), PROGRAMS_C12.join(" "), "the part holds no other text");
+  const at = C12.indexOf(`**${PROGRAMS_HEADING}`);
+  assert.equal(C12.lastIndexOf("\n**", at - 2), C12.indexOf(`\n**${REPO_HEADING}`), "after the repo profiles");
+  assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf("\n**The event stream (service to daemon; the daemon lead's C8).**"), "right before the event stream");
+  assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
+  assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
+  assert.doesNotMatch(p, BOARD_ID, "no board ID");
+  // The decisions of the approval, each in the part.
+  for (const s of ["a list of at most 64 items", "`name` is 1 to 59 characters of `[A-Za-z0-9._-]`, the first a letter or a digit",
+    "No two items have names that differ only in letter case", "`key` is `prog-` and the first 16 lowercase hex digits of the SHA-256 of the name's UTF-8 bytes",
+    "An item whose `scope` or `key` is not its name's breaks the rules.", "An item has exactly one of `unit` and `label`, of the box's own kind",
+    "never from a unit file or a plist", "`argv` is the whole command line from argv[0] on", "An item has no pid and no start time: the service reads them itself at each accept",
+    "the hello's `v` stays 1", "It has no `.`, so no repo's list name takes it", "and it is neither `no-repo` nor `jobs`",
+    "The list name of a program's scope is its key", "the scope has no list (fail closed)", "Its link gets the shape of stage 1c, as the profile `jobs` does",
+    "so a receiver without `repo_scopes` serves it", "The service never routes a program's scope to the shared profile",
+    "A program's Chrome counts toward `max_profiles` while it runs", "A service without the feature keeps the texts of the repo profiles (above).",
+    "No travel takes a program's profile", "no record is granted to a program's key", "hold for a program's scope as for each scope",
+    "so it also copies the cookies of a parent domain of a host", "The daemon puts that entry into a `config` before the first `set_sessions` that names the program",
+    "its `seed.json` says `none`, and no later entry moves a cookie into it", "`send_profiles` never gives a program's key.",
+    "With `send` or `none` the profile gets no copy, whatever `seed_hosts` holds", "It removes no folder: a later item with the same name uses the profile as it was.",
+    "The daemon sends it at the operator's Remove, after a `set_sessions` that leaves the item out.", "and only then answers: `data`: `{}` when the folder is gone",
+    "While a key is in the file, a program of that key gets no profile", "Each start of the service and each `program_remove` try the delete of each key of the file again.",
+    "`ws+unix://<the agent door's socket>:/devtools/browser/prog.<name>`", "The URL is no secret: the check is the gate.",
+    "A row holds no URL, no path, no `exe` and no `argv`.", "The daemon gives the rows only to the operator's view, never to an agent's `status`.",
+    "after a restart of the daemon, no `programs` until the gateway's push (the programs' tabs close: fail closed)"])
+    assert.ok(says(p, s), `the decision: ${s.slice(0, 80)}`);
+  for (const t of [PROG_NO_PROFILES, PROG_REMOVING, PROG_CAP, PROG_SEND_CAP, PROG_REMOVE_BOUND, PROG_REMOVE_NOT, PROG_REMOVE_LEFT]) assert.ok(p.includes("`" + t + "`"), `in a code span: ${t}`);
+  for (const t of [PROG_OP_LIST_FILE, PROG_OP_LIST_USED, PROG_OP_REMOVING]) assert.ok(says(p, `"${t}"`), `the operator's sentence: ${t}`);
+  assert.ok(says(p, "`The sign-in for <domain> was not sent: the agent browser has no profile of that name.`"), "a send to a program without send gets the send's text of no profile");
+  assert.ok(says(p, "`{\"name\",\"scope\",\"key\",\"runs\",\"connections\",\"last_admit\",\"last_refusal\"}`"), "the row's keys");
+  for (const w of Object.keys(PROG_WORDS)) assert.ok(p.includes("`" + w + "`"), `the fixed word ${w}`);
+});
+
+test("the programs: C12's other parts say each text of PROGRAMS_CHANGED exactly, each new text in its place, and no replaced text; no board ID", () => {
+  assert.equal(PROGRAMS_CHANGED.length, 7);
+  for (const e of PROGRAMS_CHANGED) {
+    assert.ok(says(C12, e.text), `${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.why}: the old text is gone`);
+    if (e.after) assert.ok(flat(C12).includes(`${flat(e.after)} - ${flat(e.text)}`), `${e.why}: right after ${e.after.slice(0, 80)}`);
+    assert.ok(e.old || /\(the programs, (below|above)\)/.test(e.text), `${e.why}: a new text points to the part`);
+  }
+  assert.doesNotMatch(JSON.stringify(PROGRAMS_CHANGED), BOARD_ID);
+  // The field rules end with the two bullets of the programs (the reference's FIELD_RULES holds them exactly).
+  const bullets = RULES.split("\n- ").slice(1).map((b) => flat(b).trim());
+  assert.ok(bullets.at(-2)!.startsWith("`programs` of `set_sessions` is optional") && bullets.at(-1)!.startsWith("`program` of `program_remove` is a program's key"), "the last two field rules");
+  // program_remove is apart from the requests' table, as send_profiles is; the status key is outside the row, as the keys of repo_profiles.
+  const rows = table(C12, "| Op | Fields | What the service does, and its answer's `data` |");
+  assert.ok(!rows.has("program_remove"), "program_remove is apart from the requests' table");
+  assert.ok(!spans(table(C12, "| Read | Its answer's `data` |").get("status")![0])[0].includes("\"programs\""), "the status row stays as it is");
+  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "The feature name `programs`"), "the hello names the feature");
+});
+
+test("the programs: the texts. No text that a program or an agent reads names a stop or a start (I2); the cap's texts with the feature have the form of the repo profiles' texts, which stay for a service without it; the rule's text has the form of the control door's", async () => {
+  for (const t of [PROG_RESERVED, PROG_RULE, PROG_CANNOT_READ, PROG_NO_PROFILES, PROG_REMOVING, PROG_CAP, ...Object.values(PROG_WHY).flat()])
+    assert.ok(!/\b(stop|stops|stopped|start|starts|started|restart)\b/i.test(t.replace(/the processes that it starts|a process that (it|the service) started|the start time/g, "")), `I2: ${t}`);
+  // The cap: the same sentence with "repos and programs", and the send's text ends with it, as the repo profiles' send text does.
+  assert.ok(PROG_SEND_CAP.endsWith(PROG_CAP.charAt(0).toLowerCase() + PROG_CAP.slice(1)), "the send's cap text holds the cap's refusal");
+  assert.equal(PROG_CAP.replace(" and programs", "").replace("another repo's or program's browser", "another repo's browser"), REPO_CAP, "the cap's text of the repo profiles, with programs");
+  assert.ok(C12.includes("`" + REPO_CAP + "`") && C12.includes("`" + REPO_SEND_CAP + "`"), "the repo profiles' texts stay");
+  for (const t of [PROG_CAP, PROG_NO_PROFILES]) assert.ok(C12.includes("`" + t + "`"), `C12: ${t}`);
+  // The rule's text has the control door's and the carrier's form, with the agent door and the program.
+  assert.match(PROG_RULE, /^The agent door admits only the program <name> and the processes that it starts: rule <n> failed \(<reason>\)\.$/);
+  assert.match(PROG_CANNOT_READ, /^The agent door cannot read the program that connects \(<reason>\), so /);
+  const { refusedRule, carrierRefused } = await import("../src/service/admission.ts");
+  assert.ok(refusedRule(2, "x").endsWith(": rule 2 failed (x).") && carrierRefused(2, "x").endsWith(": rule 2 failed (x)."), "the form of the control door's and the carrier's rules");
+  assert.ok(PROG_WHY[1].includes("the program <name> does not run now"), "rule 1 names the program that does not run");
+});
+
+test("the programs: the reference of an item: a good item fits on its box, each broken rule makes set_sessions a bad request, the key is prog- and 16 hex digits of the name's SHA-256, no other key class takes it, and a session's scope with the prefix in any case is refused", () => {
+  const item = (o: Record<string, unknown> = {}) => ({ name: "mj-worker", scope: "prog.mj-worker", key: programKey("mj-worker"), unit: "example-mj.service", exe: "/usr/bin/node", argv: ["/usr/bin/node", "--disable-sigusr1", "/opt/example/worker.js"], hosts: ["example.com"], sign_in: "seed", ...o });
+  const set = (programs: unknown, sessions: unknown[] = []) => ({ t: "req", id: "p1", op: "set_sessions", by: { kind: "daemon", user: "u", via: "daemon" }, sessions, remote: [], box: { hosts: [], cookie_names: [] }, programs });
+  const fits = (req: any) => requestFits(req, OPS.set_sessions.fields);
+  assert.ok(fits(set([item()])) && fits(set([])), "a good item, and no program");
+  assert.ok(fits((({ programs, ...r }) => r)(set([]))), "no field");
+  assert.ok(programsFit([item({ unit: undefined, label: "com.example.mj-worker" })].map((x) => (({ unit, ...r }) => r)(x)), "label"), "a Mac item with its label");
+  // The key: the first 16 lowercase hex digits of the SHA-256 of the name's UTF-8 bytes.
+  assert.equal(programKey("mj-worker"), `prog-${createHash("sha256").update(Buffer.from("mj-worker", "utf8")).digest("hex").slice(0, 16)}`);
+  assert.match(programKey("mj-worker"), PROGRAM_KEY);
+  assert.notEqual(programKey("MJ-worker"), programKey("mj-worker"), "the key of each name's own bytes");
+  // No other key class takes a program's key: no repo's list name (a "." or r- and 16 hex digits), no no-repo, no jobs.
+  for (const name of ["a", "mj-worker", "x".repeat(59), "A.b_c-d"]) {
+    const k = programKey(name);
+    assert.ok(!k.includes(".") && SCOPE.test(k) && k !== "no-repo" && k !== "jobs" && !grantKey(k), `the key of ${name}`);
+    assert.ok(SCOPE.test(`prog.${name}`), `the scope of ${name} is a scope`);
+  }
+  assert.ok(!SCOPE.test(`prog.${"x".repeat(60)}`), "a name of 60 characters gives no scope");
+  // Each broken rule.
+  const bad: [string, unknown][] = [
+    ["a name of 60 characters", [item({ name: "x".repeat(60), scope: `prog.${"x".repeat(60)}`, key: programKey("x".repeat(60)) })]],
+    ["a name that starts with a dot", [item({ name: ".mj", scope: "prog..mj", key: programKey(".mj") })]],
+    ["a name with a slash", [item({ name: "mj/w", scope: "prog.mj/w", key: programKey("mj/w") })]],
+    ["a scope that is not the name's", [item({ scope: "prog.other" })]], ["a scope in another case", [item({ scope: "PROG.mj-worker" })]],
+    ["a key that is not the name's", [item({ key: programKey("other") })]], ["a key in uppercase", [item({ key: programKey("mj-worker").toUpperCase() })]],
+    ["both unit and label", [item({ label: "com.example.mj" })]], ["a label on Linux", [(({ unit, ...r }) => ({ ...r, label: "com.example.mj" }))(item())]],
+    ["a unit that is no service", [item({ unit: "example.timer" })]], ["a relative exe", [item({ exe: "node" })]], ["an exe with a NUL", [item({ exe: "/usr/bin/no\0de" })]],
+    ["no argv", [item({ argv: [] })]], ["an argument with a NUL", [item({ argv: ["/usr/bin/node", "a\0b"] })]], ["no host", [item({ hosts: [] })]],
+    ["65 hosts", [item({ hosts: Array.from({ length: 65 }, (_, i) => `h${i}.example.com`) })]], ["a host twice", [item({ hosts: ["example.com", "example.com"] })]],
+    ["a host that is no list entry", [item({ hosts: ["https://example.com/"] })]], ["another sign-in choice", [item({ sign_in: "copy" })]],
+    ["two names that differ only in case", [item(), item({ name: "MJ-worker", scope: "prog.MJ-worker", key: programKey("MJ-worker") })]],
+    ["65 items", Array.from({ length: 65 }, (_, i) => item({ name: `p${i}`, scope: `prog.p${i}`, key: programKey(`p${i}`) }))],
+    ["no list", item()], ["an item that is no object", ["mj-worker"]],
+  ];
+  for (const [what, v] of bad) assert.ok(!fits(set(v)), `a bad request: ${what}`);
+  assert.ok(fits(set(Array.from({ length: 64 }, (_, i) => item({ name: `p${i}`, scope: `prog.p${i}`, key: programKey(`p${i}`) })))), "64 items");
+  assert.ok(fits(set([item({ hosts: Array.from({ length: 64 }, (_, i) => `h${i}.example.com`) })])), "64 hosts");
+  // A session's scope with the programs' prefix, in any letter case, is a bad request; the prefix alone in a longer word is not.
+  const session = (scope: string) => ({ scope, repo: null, roots: [], cgroup: null, lifetime_id: null, mcp_token: null });
+  for (const s of ["prog.x", "Prog.x", "PROG.mj-worker"]) assert.ok(!fits(set([], [session(s)])), `a session ${s}`);
+  for (const s of ["prog-x", "program.x", "progx"]) assert.ok(fits(set([], [session(s)])), `a session ${s} passes`);
+  assert.ok(!control.requests.some((v: any) => Object.hasOwn(v.req, "programs") || (v.req.op === "set_sessions" && Array.isArray(v.req.sessions) && v.req.sessions.some(progSession))), "no vector of today breaks the new rule");
+  // program_remove's field.
+  assert.ok(fieldFits("program", programKey("mj-worker")) && !fieldFits("program", "prog-0123") && !fieldFits("program", "mj-worker") && !fieldFits("program", programKey("a").toUpperCase()), "the field program");
+});
+
+test("the programs: the jobs and units that the check refuses are the code's: agentwatch's daemon and the service by their default names, under the prefixes of C12's text", async () => {
+  const mac = await import("../src/service/mac.ts");
+  const owner = await import("../src/service/unit/owner.ts");
+  const p = flat(part(C12, PROGRAMS_WHO_HEADING));
+  const macReserved = (label: string) => label.toLowerCase() === "com.agentwatch" || label.toLowerCase().startsWith("com.agentwatch.");
+  const linuxReserved = (unit: string) => unit.toLowerCase().startsWith("agentwatch") || unit.toLowerCase().startsWith("agent-browser");
+  for (const l of [mac.MAC_DAEMON_LABEL, mac.MAC_SERVICE_LABEL, "com.agentwatch.gateway"]) { assert.ok(macReserved(l), l); assert.ok(p.includes("`" + l + "`"), `C12 names ${l}`); }
+  for (const u of ["agentwatch.service", owner.SERVICE_UNIT, "agentwatch-gateway.service"]) { assert.ok(linuxReserved(u), u); assert.ok(p.includes("`" + u + "`"), `C12 names ${u}`); }
+  for (const l of ["com.example.mj-worker", "com.agentwatchx"]) assert.ok(!macReserved(l), `${l} is no job of agentwatch`);
+  assert.ok(says(C12, "There `--daemon-unit` is agentwatch's launchd label, by default `com.agentwatch`."), "the control door's default label");
 });
