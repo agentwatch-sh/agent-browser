@@ -280,7 +280,13 @@ export async function ownTabCommand<T = any>(c: OwnTabChrome, method: string, pa
   };
   let opened = false;
   try {
-    const w = await c.call<any>("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"], wait("windows.create"));
+    let w: any;
+    try { w = await c.call<any>("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"], wait("windows.create")); }
+    catch (e) {
+      // The receiver still runs a create whose wait ran out, and can open the window later; it runs fetch_end after it.
+      if ((e as Error)?.message === "timeout") opened = true;
+      throw e;
+    }
     opened = true;
     const tab = w?.tabs?.[0]?.id;
     if (!Number.isInteger(tab)) throw new Error("the fetch window has no tab");
