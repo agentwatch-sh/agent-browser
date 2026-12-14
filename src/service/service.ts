@@ -29,7 +29,7 @@ import { carrierAdmission, daemonAdmission, loadPidfdOpen, systemdMainPid } from
 import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
 import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
 import { BlanketTemplate } from "./blanket/template.ts";
-import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
+import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, REPO_PROFILES_FEATURE, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
 import { moveActivity } from "./unit/updates.ts";
 import { McpPart, type McpPartOptions } from "./mcp/part.ts";
@@ -116,6 +116,7 @@ import { macProfileKit, MacProfilesFolder } from "./profiles/mac-kit.ts";
 import type { MacProfileChrome } from "./profiles/mac-chrome.ts";
 import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
 import { ProfileOrigins } from "./travel/origins.ts";
+import { ProgramsPart } from "./programs/part.ts";
 
 export { serviceHello };
 
@@ -455,6 +456,7 @@ export class Stage1a implements Handler {
   }
 
   handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
+    if (this.parts.some((p) => p.badRequest?.(req) === true)) return { error: ERR.bad };
     if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req, from);
     // After each set_sessions and session_ended the relay's gate reads the roots again (board ab-4wh.10), also when a
     // part throws (the review of ab-4wh.10, m4): the state's sessions changed before the parts ran.
@@ -537,7 +539,7 @@ export class Stage1a implements Handler {
       case "status": return { data: this.status() };
       case "endpoint":
         // A scope that the service does not have (no session of the last set_sessions, or it ended): no URL (C12).
-        if (!this.sessions.some((s) => s.scope === req.scope)) return { error: ERR.noSession };
+        if (!this.sessions.some((s) => s.scope === req.scope) && !this.parts.some((p) => p.endpointScope?.(req.scope as string) === true)) return { error: ERR.noSession };
         return { data: { url: this.agentDoor.url(req.scope as string) } };
       default: {
         const part = this.partOf(req.op);
@@ -1511,6 +1513,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     ...jobsSeams,
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
+  // C12, the programs: only beside repo_profiles; its set_sessions comes before the repo profiles' push.
+  const programs = repoPart && repoPart.features().includes(REPO_PROFILES_FEATURE) ? new ProgramsPart({ feature: true, log: o.log }) : null;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
   const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving, feature: travelOn, pay: () => travelPay !== null || originPay !== null, log: o.log });
   // C12: a lease on disk holds its profile away from the service's start; the part's events go after it exists.
@@ -1519,7 +1523,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   travelTimer?.unref();
   // C12, the travel: the remote items reach the serving box's travels before the repo profiles' scopes are pushed.
   const travelItems: ServicePart | null = serving ? travelItemsPart(serving) : null;
-  const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart, view: viewPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
+  const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart, view: viewPart }), ...(programs ? [programs] : []), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn, keepRemote: () => serving !== null,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
