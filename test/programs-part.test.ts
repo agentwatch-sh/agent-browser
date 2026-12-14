@@ -9,10 +9,13 @@ import { join } from "node:path";
 import { ControlDoor, type Admit, type Handler } from "../src/service/control.ts";
 import { Stage1a } from "../src/service/service.ts";
 import { Stage1c } from "../src/service/stage1c.ts";
-import { ProgramsPart } from "../src/service/programs/part.ts";
-import type { ProgramKind } from "../src/service/programs/item.ts";
+import { PROGRAM_CHECKS_RUNNING, PROGRAM_CHECKS_WAITING, ProgramsPart } from "../src/service/programs/part.ts";
+import type { ProgramVerdict } from "../src/service/programs/check.ts";
+import { programKey, type ProgramKind } from "../src/service/programs/item.ts";
+import { NOT_READY } from "../src/relay/model.ts";
 import { PROGRAM_TEXT, PROGRAM_WHY } from "../src/service/programs/texts.ts";
 import { DAEMON_HELLO, daemonClient } from "./fake-daemon.ts";
+import { until } from "./fake-bridge.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const V = JSON.parse(readFileSync(new URL("./vectors/programs.json", import.meta.url), "utf8"));
@@ -154,4 +157,67 @@ test("the removal's record: a record that cannot be written after the folder wen
   second.setSessions(snapshot([ITEM.programs[0]]));
   assert.equal(second.rows()[0].removing, false, "no key from a record of another form");
   assert.ok(logs2.some((l) => l.includes("it counts as empty")), logs2.join("\n"));
+});
+
+// ------------------------------------------------------------------ the bound of the checks
+
+test("the bound of the checks: a flood of 20 connections to one program's scope runs one check at a time; 8 wait in the order of arrival and the rest get the busy 503 and the word busy at once; one that leaves frees its place; a check that throws frees the turn; another scope is not held; the item at a waiting check's turn", { timeout: 10_000 }, async () => {
+  const C12 = readFileSync(new URL("../docs/contracts/C12.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  assert.deepEqual([PROGRAM_CHECKS_RUNNING, PROGRAM_CHECKS_WAITING], [1, 8]);
+  for (const s of [`For each program's scope at most ${PROGRAM_CHECKS_RUNNING} check runs at a time`, `at most ${PROGRAM_CHECKS_WAITING} connections wait for each scope`, "`" + PROGRAM_TEXT.busy("<name>") + "`"]) assert.ok(C12.includes(s), `C12: ${s}`);
+  const a = ITEM.programs[0];
+  const b = { ...a, name: "other-one", scope: "prog.other-one", key: programKey("other-one"), unit: "other-one.service" };
+  const running = new Map<string, number>();
+  let most = 0;
+  const started: number[] = [];
+  const ends = new Map<number, (r: ProgramVerdict | Error) => void>();
+  const logs: string[] = [];
+  const part = new ProgramsPart({ feature: true, log: (l) => logs.push(l), kind: "unit", repoOn: () => true,
+    check: (item, peer) => {
+      const n = (running.get(item.scope) ?? 0) + 1;
+      running.set(item.scope, n);
+      if (item.scope === a.scope) { most = Math.max(most, n); started.push(peer.pid); }
+      return new Promise((resolve, reject) => ends.set(peer.pid, (r) => { running.set(item.scope, running.get(item.scope)! - 1); if (r instanceof Error) reject(r); else resolve(r); }));
+    } });
+  part.setSessions(snapshot([a, b]));
+  const peer = (pid: number) => ({ pid }) as any;
+  const stranger: ProgramVerdict = { ok: false, word: "not_in_tree", text: PROGRAM_TEXT.rule(a.name, 2, PROGRAM_WHY.notInTree), reason: "rule 2", runs: true };
+  const pending = async (p: Promise<unknown>) => Promise.race([p, new Promise((r) => setImmediate(() => r("pending")))]);
+  const flood = Array.from({ length: 20 }, (_, i) => { const left = new AbortController(); return { left, answer: part.admit(a.scope, peer(i), left.signal) }; });
+  assert.deepEqual(started, [0], "one check runs");
+  for (const f of flood.slice(9)) assert.deepEqual(await f.answer, [503, PROGRAM_TEXT.busy(a.name)], "the busy 503 at once");
+  for (const f of flood.slice(0, 9)) assert.equal(await pending(f.answer), "pending", "the check and 8 that wait");
+  assert.deepEqual([part.rows()[0].last_refusal?.reason, part.rows()[0].runs, part.rows()[0].last_admit], ["busy", null, null], "the word busy; no query, so runs stays");
+  assert.ok(logs.some((l) => l.includes(`the program ${a.name} is refused: busy`)), logs.join("\n"));
+  // Another program's scope: its check runs at once.
+  const other = part.admit(b.scope, peer(100));
+  assert.ok(ends.has(100), "the other scope's check runs at once");
+  ends.get(100)!({ ...stranger, text: PROGRAM_TEXT.rule(b.name, 2, PROGRAM_WHY.notInTree) });
+  assert.deepEqual(await other, [403, PROGRAM_TEXT.rule(b.name, 2, PROGRAM_WHY.notInTree)]);
+  // A waiting connection that leaves frees its place: a new connection waits, and the next one gets the busy 503.
+  flood[3].left.abort();
+  await flood[3].answer;
+  const late = part.admit(a.scope, peer(20), new AbortController().signal);
+  assert.equal(await pending(late), "pending", "the freed place");
+  assert.deepEqual(await part.admit(a.scope, peer(21)), [503, PROGRAM_TEXT.busy(a.name)], "the queue is full again");
+  // A check that throws frees the turn; then each waiting check runs in the order of arrival, one at a time.
+  ends.get(0)!(new Error("boom"));
+  assert.deepEqual(await flood[0].answer, [403, PROGRAM_TEXT.cannotRead(a.name, "the check failed")]);
+  for (const i of [1, 2, 4, 5, 6, 7, 8, 20]) {
+    await until(() => started.includes(i), `the turn of ${i}`);
+    assert.equal(running.get(a.scope), 1);
+    ends.get(i)!(stranger);
+    assert.deepEqual(await (i === 20 ? late : flood[i].answer), [403, stranger.text]);
+  }
+  assert.deepEqual(started, [0, 1, 2, 4, 5, 6, 7, 8, 20], "the order of arrival, with no check of the one that left");
+  assert.equal(most, 1, "one check at a time");
+  // No entry is left: a new flood again has 1 check and 8 places. Then an item that leaves while its connections wait.
+  const again = Array.from({ length: 10 }, (_, i) => part.admit(a.scope, peer(30 + i)));
+  assert.deepEqual(await again[9], [503, PROGRAM_TEXT.busy(a.name)], "the tenth");
+  assert.equal(started.at(-1), 30, "the first runs at once");
+  part.setSessions(snapshot([b]));
+  ends.get(30)!({ ok: true, runs: true });
+  assert.deepEqual(await again[0], [403, PROGRAM_TEXT.rule(a.name, 4, PROGRAM_WHY.item)], "the running check's item left");
+  for (let i = 1; i < 9; i++) assert.deepEqual(await again[i], [503, NOT_READY.noList], "no item at the turn: the no-list 503, with no check");
+  assert.equal(started.at(-1), 30, "no check after the item left");
 });

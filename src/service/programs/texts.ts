@@ -2,7 +2,7 @@
 // program's 503s, the operator's sentences, the removal's answers and the status's words.
 
 /** The status's word of a refusal (C12, the status: `last_refusal`), in the order of the checks. */
-export const PROGRAM_WORDS = ["reserved", "not_running", "cannot_read", "not_in_tree", "service", "command_changed", "changed", "no_profiles", "removing", "no_list", "lease", "held", "not_ready", "cap"] as const;
+export const PROGRAM_WORDS = ["busy", "reserved", "not_running", "cannot_read", "not_in_tree", "service", "command_changed", "changed", "no_profiles", "removing", "no_list", "lease", "held", "not_ready", "cap"] as const;
 export type ProgramWord = (typeof PROGRAM_WORDS)[number];
 
 export const PROGRAM_TEXT = {
@@ -12,6 +12,7 @@ export const PROGRAM_TEXT = {
   cannotRead: (name: string, reason: string) => `The agent door cannot read the program that connects (${reason}), so it admits no connection to the scope of the program ${name}.`,
   noProfiles: "The agent browser serves no program on this box: a program needs per-repo profiles (browser.max_profiles).",
   removing: (name: string) => `The agent browser cannot serve the program ${name} yet: the removal of its old profile is not complete.`,
+  busy: (name: string) => `The agent browser is busy with the checks of the program ${name}; try again in a moment.`,
 } as const;
 
 /** The reasons of rules 1 to 4 (C12, who connects to a program's scope). */

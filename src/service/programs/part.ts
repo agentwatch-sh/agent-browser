@@ -25,6 +25,14 @@ import { PROGRAM_SENTENCE, PROGRAM_TEXT, PROGRAM_WHY, REMOVE_TEXT, type ProgramW
 /** C12, the removal: the record of the keys whose removal runs or failed, in the state folder (mode 0600). */
 export const REMOVING_FILE = "programs-removing.json";
 
+/** C12, the bound of the checks: the checks of one program's scope that run at a time. */
+export const PROGRAM_CHECKS_RUNNING = 1;
+/** C12, the bound of the checks: the connections of one program's scope that wait for the turn of their check. */
+export const PROGRAM_CHECKS_WAITING = 8;
+
+/** The checks of one program's scope: how many run, and the turns of the connections that wait, in the order of arrival. */
+type Queue = { running: number; waiting: (() => void)[] };
+
 /** A relay's answer: a status and its text, with a Retry-After in seconds for some 503s. */
 export type DoorAnswer = [number, string] | [503, string, number];
 
@@ -113,6 +121,8 @@ export class ProgramsPart implements ServicePart {
   private chain: Promise<unknown> = Promise.resolve();
   /** The binding of the item that each peer passed the check with, until its upgrade (recheck). */
   private readonly passed = new WeakMap<Peer, string>();
+  /** The queue of the checks of each program's scope while a check of it runs (C12, the bound of the checks). */
+  private readonly queues = new Map<string, Queue>();
 
   constructor(o: ProgramsPartOptions) {
     this.o = o;
@@ -290,18 +300,62 @@ export class ProgramsPart implements ServicePart {
   }
 
   /**
-   * C12, the order, from C11's step 3 on, of a connection whose scope has the prefix `prog.`: a scope that no item has gets
-   * the no-list 503 at once, with no check and no row; then the check's 403s; then, only for a peer that passed it, the
-   * program's 503s of no repo profiles, a removal that is not complete, no list, the recording lease and starts_held.
-   * Null: the peer passed, and the relay goes on with its model's steps (a relay or a profile that is not ready, the cap
-   * and the start at a use).
+   * The turn of a check of `scope` (C12, the bound of the checks): its release at once while fewer than
+   * PROGRAM_CHECKS_RUNNING checks of the scope run; else a place in the queue while fewer than PROGRAM_CHECKS_WAITING
+   * wait, which gives the release at its turn, or "gone" when `gone` aborts first; else "busy".
    */
-  async admit(scope: string, peer: Peer): Promise<DoorAnswer | null> {
+  private turn(scope: string, gone?: AbortSignal): (() => void) | "busy" | Promise<(() => void) | "gone"> {
+    let q = this.queues.get(scope);
+    if (!q) this.queues.set(scope, q = { running: 0, waiting: [] });
+    const queue = q;
+    const take = () => {
+      queue.running++;
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        queue.running--;
+        const next = queue.waiting.shift();
+        if (next) next();
+        else if (queue.running === 0 && this.queues.get(scope) === queue) this.queues.delete(scope);
+      };
+    };
+    if (queue.running < PROGRAM_CHECKS_RUNNING) return take();
+    if (queue.waiting.length >= PROGRAM_CHECKS_WAITING) return "busy";
+    if (gone?.aborted) return Promise.resolve("gone");
+    return new Promise((resolve) => {
+      const go = () => { gone?.removeEventListener("abort", left); resolve(take()); };
+      const left = () => { const i = queue.waiting.indexOf(go); if (i >= 0) queue.waiting.splice(i, 1); resolve("gone"); };
+      queue.waiting.push(go);
+      gone?.addEventListener("abort", left, { once: true });
+    });
+  }
+
+  /**
+   * C12, the order, from C11's step 3 on, of a connection whose scope has the prefix `prog.`: a scope that no item has gets
+   * the no-list 503 at once, with no check and no row; then the bound of the checks (its busy 503); then the check's
+   * 403s; then, only for a peer that passed it, the program's 503s of no repo profiles, a removal that is not complete, no
+   * list, the recording lease and starts_held. Null: the peer passed, and the relay goes on with its model's steps (a
+   * relay or a profile that is not ready, the cap and the start at a use). `gone` aborts when the connection leaves: a
+   * connection that waits for its turn then leaves the queue, and its answer goes nowhere.
+   */
+  async admit(scope: string, peer: Peer, gone?: AbortSignal): Promise<DoorAnswer | null> {
+    const first = this.items.find((i) => i.scope === scope);
+    if (!first || !this.o.feature) return [503, NOT_READY.noList];
+    const turn = this.turn(scope, gone);
+    if (turn === "busy") {
+      this.refused(first, "busy", `the bound of the checks: ${PROGRAM_CHECKS_RUNNING} runs and ${PROGRAM_CHECKS_WAITING} wait`);
+      return [503, PROGRAM_TEXT.busy(first.name)];
+    }
+    // A free turn calls the check in this same tick, so the item that it binds is the one of the connection's arrival.
+    const release = typeof turn === "function" ? turn : await turn;
+    if (release === "gone") return [503, PROGRAM_TEXT.busy(first.name)];
     const x = this.items.find((i) => i.scope === scope);
-    if (!x || !this.o.feature) return [503, NOT_READY.noList];
+    if (!x) { release(); return [503, NOT_READY.noList]; }
     let v: ProgramVerdict;
     try { v = this.o.check ? await this.o.check(own(x, this.kind), peer) : { ok: false, word: "cannot_read", text: PROGRAM_TEXT.cannotRead(x.name, "the service has no check of a program"), reason: "no check" }; }
     catch (e) { v = { ok: false, word: "cannot_read", text: PROGRAM_TEXT.cannotRead(x.name, "the check failed"), reason: `the check failed (${(e as Error).name})` }; }
+    finally { release(); }
     const s = this.seenOf(x.scope);
     if (v.runs !== undefined) s.runs = v.runs;
     if (!v.ok) { this.refused(x, v.word, v.reason); return [403, v.text]; }
