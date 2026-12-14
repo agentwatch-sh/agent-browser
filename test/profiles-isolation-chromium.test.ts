@@ -108,3 +108,44 @@ test("the seed's read: Storage.getCookies with no browser context on a page sess
     server.close();
   }
 });
+
+// C12, the session cookies across a stop: the set of the kept session cookies is the travel's Storage.setCookies form
+// (cookieParams) on a page session of an incognito tab, as the profile's own-tab session runs it.
+test("the session cookies across a stop: a clean stop of Chromium drops a session cookie and keeps a persistent one; Storage.setCookies of cookieParams on a page session of an incognito tab sets the session cookie again in the default context, still a session cookie", { skip: !existsSync(CHROMIUM) || process.platform !== "linux", timeout: 120_000 }, async () => {
+  const { cookieParams } = await import("../src/service/travel/bundle.ts");
+  const dir = join(tempDir("profiles-session-"), "p");
+  const { server, port } = await site();
+  let cdp: CDPConnection | null = null;
+  const names = async (c: CDPConnection) => ((await c.send<{ cookies: { name: string; session: boolean }[] }>("Storage.getCookies", {})).cookies).map((x) => `${x.name}:${x.session}`).sort();
+  const ownTab = async (c: CDPConnection) => {
+    const { browserContextId } = await c.send<{ browserContextId: string }>("Target.createBrowserContext", {});
+    const { targetId } = await c.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+    return { browserContextId, sessionId: (await c.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true })).sessionId };
+  };
+  const SESSION = { name: "made-up-sess", value: "made-up-sess-value", domain: HOST, path: "/", secure: false, httpOnly: true, session: true };
+  const KEPT = { name: "made-up-keep", value: "made-up-keep-value", domain: ".isolation.test", path: "/", secure: false, httpOnly: false, session: false, expires: 2_000_000_000 };
+  try {
+    let a = await chromium(dir, port);
+    cdp = a.cdp;
+    let t = await ownTab(cdp);
+    await cdp.send("Storage.setCookies", { cookies: cookieParams([SESSION, KEPT]) }, t.sessionId);
+    assert.deepEqual(await names(cdp), ["made-up-keep:false", "made-up-sess:true"], "both in the default context");
+    assert.deepEqual((await cdp.send<{ cookies: unknown[] }>("Storage.getCookies", { browserContextId: t.browserContextId })).cookies, [], "none in the incognito context");
+    const exited = new Promise((r) => a.child.once("exit", r));
+    await cdp.send("Browser.close", {}).catch(() => {});
+    await exited;
+    await cdp.close().catch(() => {});
+    a = await chromium(dir, port);
+    cdp = a.cdp;
+    assert.deepEqual(await names(cdp), ["made-up-keep:false"], "the clean stop dropped the session cookie");
+    t = await ownTab(cdp);
+    await cdp.send("Storage.setCookies", { cookies: cookieParams([SESSION]) }, t.sessionId);
+    assert.deepEqual(await names(cdp), ["made-up-keep:false", "made-up-sess:true"], "set again, still a session cookie");
+    const sent = (await page(cdp, port, "/read")).replace(/^cookie:/, "").split("; ").sort();
+    assert.deepEqual(sent, ["made-up-keep=made-up-keep-value", "made-up-sess=made-up-sess-value"], "the site gets both");
+  } finally {
+    await cdp?.close().catch(() => {});
+    stopAll();
+    server.close();
+  }
+});

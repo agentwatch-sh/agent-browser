@@ -335,6 +335,7 @@ export class Profiles {
     const part = this.parts.get(key);
     this.parts.delete(key);
     this.capNotes.delete(key);
+    part?.forgetKept();
     await part?.shutdown();
   }
 

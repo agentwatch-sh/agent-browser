@@ -54,6 +54,8 @@ export type MacKitOptions = {
   seedHostsOf: (key: string) => readonly string[];
   seedTarget: (key: string) => SeedTarget;
   model: (key: string) => ProfileModelView | null;
+  /** C12, the session cookies across a stop: the calls of a repo profile's Chrome (session-cookies.ts); a travel gets none. */
+  sessionCookies?: (key: string) => NonNullable<ProfileKit["sessionCookies"]>;
   /** The profile jobs's session files: the sweep at the service's start holds the same one. */
   jobsSessions: SessionFiles;
   /** The box's update state, for C12's `chrome` of a profile. */
@@ -97,6 +99,7 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
       ...(travel ? { scopesFeature: RECEIVER_TRAVEL_SCOPES } : {}),
       chromeFacts: () => ({ version: c.version(), update: o.update() }),
       ...seed,
+      ...(!travel && o.sessionCookies ? { sessionCookies: o.sessionCookies(key) } : {}),
       offRead: () => {
         const r = receiverOff(join(paths.profile, "Default", "Preferences"));
         if (!("off" in r) || !r.off) return null;

@@ -86,7 +86,7 @@ function shimOn(path: string, features: string[], importErrors: () => string[]) 
 }
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean; cookieGuard?: ServiceOptions["cookieGuard"] } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean; cookieGuard?: ServiceOptions["cookieGuard"]; onShim?: (key: string, sh: Shim) => void } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-import-");
   mkdirSync(join(dir, "lists"));
@@ -136,6 +136,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
             return undefined;
           };
         }
+        if (key !== "main") o.onShim?.(key, sh);
         list.push(sh);
         shims.set(key, list);
       } else if (!c && had !== 0) { pids.set(key, 0); list.at(-1)?.s.destroy(); }
@@ -511,4 +512,62 @@ test("a daemon stop during a seed's copy stops the copy's Chrome with no event o
   assert.equal(x.onProfile(x.w.paths.profile), undefined, "the copy's Chrome stopped");
   assert.deepEqual(x.events.filter((e) => e.profile === undefined && ["stopped", "ready", "chrome"].includes(e.ev)), [], "no event of the copy's Chrome");
   await (await waiting)?.close().catch(() => {});
+});
+
+// C12, the session cookies across a stop: the fake Chrome of owner.repo keeps a jar (CDP's form) that a stop of the Chrome
+// leaves without its session cookies; its receiver answers the own-tab session's Storage.getCookies and Storage.setCookies.
+test("the session cookies across a stop: a send into a stopped profile (a start with no use, the import, the stop after it), then a use: the session cookie is set again before the start's set_scopes; no log line, status, event or file of the state folder holds a cookie's name or value", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const NAME = "made-up-sess-name", VALUE = "made-up-sess-value", KEEP = "made-up-keep-name", KEEP_VALUE = "made-up-keep-value";
+  let jar: any[] = [];
+  const put = (c: any) => { jar = [...jar.filter((x) => !(x.name === c.name && x.domain === c.domain && x.path === c.path)), c]; };
+  const sets: { names: string[]; scopesBefore: number }[] = [];
+  let shimNow: Shim | null = null, folded = 0;
+  // The receiver's import of the send writes into the jar; C2's form to CDP's.
+  const fold = () => {
+    const imps = shimNow?.imports() ?? [];
+    for (; folded < imps.length; folded++) for (const c of imps[folded].state.cookies) {
+      put({ name: c.name, value: c.value, domain: c.hostOnly ? c.domain : `.${String(c.domain).replace(/^\./, "")}`, path: c.path, secure: c.secure, httpOnly: c.httpOnly, session: c.session === true, ...(c.session ? {} : { expires: c.expirationDate }) });
+    }
+  };
+  const x = await svc(t, { onShim: (key, sh) => {
+    if (key !== "owner.repo") return;
+    fold();
+    // A new Chrome on the profile: Chrome dropped the session cookies at the last one's stop.
+    jar = jar.filter((c) => c.session !== true);
+    shimNow = sh; folded = 0;
+    sh.fr.op = ({ op, args }) => {
+      if (op === "windows.create" && args[2] === "fetch") return { id: 70, state: "normal", focused: false, incognito: true, tabs: [{ id: 71, windowId: 70, incognito: true }] };
+      if (op === "debugger.attach" && args[0] === 71) return { already: false };
+      if (op === "debugger.sendCommand" && args[1] === "Storage.getCookies") { fold(); return { cookies: structuredClone(jar) }; }
+      if (op === "debugger.sendCommand" && args[1] === "Storage.setCookies") {
+        sets.push({ names: args[2].cookies.map((c: any) => c.name), scopesBefore: sh.ops().filter((o) => o === "set_scopes").length });
+        for (const c of args[2].cookies) put({ name: c.name, value: c.value, domain: c.domain ?? new URL(c.url).hostname, path: c.path, secure: c.secure, httpOnly: c.httpOnly, session: c.expires === undefined, ...(c.expires === undefined ? {} : { expires: c.expires }) });
+        return {};
+      }
+      return undefined;
+    };
+  } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("web-1", "owner/repo")]);
+  const v = vec("rpi1");
+  const payload = { ...v.req.payload, cookies: [
+    { name: NAME, value: VALUE, domain: "example.com", path: "/", hostOnly: true, secure: true, httpOnly: true, session: true, sameSite: "lax" },
+    { name: KEEP, value: KEEP_VALUE, domain: ".example.com", path: "/", hostOnly: false, secure: true, httpOnly: true, session: false, expirationDate: 2_000_000_000, sameSite: "lax" },
+  ] };
+  x.events.length = 0;
+  const a = await x.ask("import", { payload, profiles: ["owner.repo"] }, v.req.by);
+  assert.deepEqual(a.data.profiles.map((p: any) => [p.key, p.ok]), [["owner.repo", true]], JSON.stringify(a));
+  assert.equal(x.profiles!.registry.has("owner.repo")!.chromeRunning(), false, "the stop after the send");
+  assert.ok(x.logs.includes("profile owner.repo: kept 1 session cookies in memory for its next start"), x.logs.join("\n"));
+  assert.deepEqual(sets, [], "nothing to set at the send's own start");
+  // An agent's use starts it again.
+  assert.equal(await x.profiles!.registry.wake("owner.repo"), null);
+  assert.deepEqual(sets, [{ names: [NAME], scopesBefore: 0 }], "the session cookie, before the start's set_scopes");
+  assert.deepEqual(jar.map((c) => c.name).sort(), [KEEP, NAME].sort(), "both cookies in the new Chrome");
+  assert.ok(x.shim("owner.repo")!.ops().includes("set_scopes"));
+  // No line, row, event or file names a cookie.
+  const texts = [x.logs.join("\n"), JSON.stringify(x.state.status()), JSON.stringify(x.events)];
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(join(dir, d.name)) : d.isFile() ? [join(dir, d.name)] : []));
+  for (const f of walk(x.w.paths.state)) if (statSync(f).size < 4_000_000) texts.push(readFileSync(f, "latin1"));
+  for (const s of [NAME, VALUE, KEEP, KEEP_VALUE]) assert.ok(!texts.some((txt) => txt.includes(s)), `nothing holds ${s}`);
 });
