@@ -16,6 +16,10 @@ export type { ProfileEvent, ProfileRow } from "./part.ts";
 
 /** C11, the cap's refusal: a 503 with `Retry-After: 60`. */
 export const CAP_TEXT = "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
+/** C12, the programs: the cap's refusal of a service whose hello lists `programs`. */
+export const CAP_PROGRAMS_TEXT = "The agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.";
+/** Either text of the cap's refusal (its Retry-After, the jobs' hold). */
+export const isCapText = (t: unknown): boolean => t === CAP_TEXT || t === CAP_PROGRAMS_TEXT;
 export const CAP_RETRY_AFTER_S = 60;
 /** agentwatch's default of `browser.max_profiles` on Linux (the design's O1). */
 export const DEFAULT_MAX_PROFILES = 6;
@@ -63,6 +67,8 @@ export type ProfilesOptions = {
   away?: (key: string) => { travel: string; text: string } | null;
   /** Awaited at each wake before boxCause is read: the Mac's check of its folder of the profiles (mac-kit.ts, MacProfilesFolder.ensure). */
   boxCheck?: () => Promise<unknown>;
+  /** C12, the programs: the hello lists `programs`, so the cap's refusal names programs (CAP_PROGRAMS_TEXT). */
+  programs?: boolean;
 };
 
 /**
@@ -205,7 +211,7 @@ export class Profiles {
       if (idle.length === 0) {
         this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live.length, this.max));
         this.o.log(`profiles: the start of the profile ${key} is refused: ${live.length} profiles run, each in use (max_profiles ${this.max})`);
-        return CAP_TEXT;
+        return this.capText();
       }
       this.o.log(`profiles: the profile ${idle[0].key} stops for the start of the profile ${key} (max_profiles ${this.max})`);
       await idle[0].stopFor("cap");
@@ -214,6 +220,9 @@ export class Profiles {
       if (late !== null) return useFailed(late);
     }
   }
+
+  /** The cap's refusal of this service (C12: it names programs with the feature `programs`). */
+  capText(): string { return this.o.programs === true ? CAP_PROGRAMS_TEXT : CAP_TEXT; }
 
   boxCause(): string | null {
     const cause = this.boxCauseNow();
@@ -361,6 +370,7 @@ export class Profiles {
       quietFor: (travel) => this.parts.get(travel)?.quietFor() ?? Infinity,
       chrome: (travel) => (this.parts.get(travel)?.chromeRunning() ? chrome(travel) : null),
       capFull: () => this.capFull(NEW_TRAVEL),
+      capText: () => this.capText(),
     };
   }
 

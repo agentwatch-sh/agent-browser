@@ -6,8 +6,10 @@
 
 import type { Answer, Req } from "../control.ts";
 import type { ServicePart } from "../part.ts";
+import type { ProfileScope } from "../profiles/part.ts";
+import { listNameFor, normalizeRepo, UNREAD_LIST } from "../lists/hosts.ts";
 import { programKind, programsBreak, PROGRAMS_FEATURE, REMOVE_STILL_LISTED, type ProgramItem, type ProgramKind, type ProgramRow } from "./item.ts";
-import type { ProgramWord } from "./texts.ts";
+import { PROGRAM_SENTENCE, type ProgramWord } from "./texts.ts";
 
 export type ProgramsPartOptions = {
   /** The hello lists `repo_profiles` (C12, the feature: `programs` comes only beside it). */
@@ -15,6 +17,15 @@ export type ProgramsPartOptions = {
   log: (line: string) => void;
   /** The box's own kind of an item (`unit` on Linux, `label` on the Mac). */
   kind?: ProgramKind;
+  /** The repo profiles run (the last config has a cap): only then a program has a profile. */
+  repoOn?: () => boolean;
+  /** A list file of that name exists (C12, the list: it takes the program's list name). */
+  listFile?: (name: string) => boolean;
+  /**
+   * The end of a program (C12, the end of a program): a set_sessions left its item out. Its tabs close (end_scope) with
+   * its connections, and its Chrome stops with the reason `program`; no folder goes and no ended scope is written.
+   */
+  ended?: (item: ProgramItem) => void;
 };
 
 /** What the service keeps of a program's scope for its row (C12, the status), from its start on. */
@@ -31,6 +42,8 @@ export class ProgramsPart implements ServicePart {
   private readonly o: ProgramsPartOptions;
   private items: ProgramItem[] = [];
   private readonly seen = new Map<string, Seen>();
+  /** The list names of the sessions and the remote items of the last set_sessions (C12, the list: a name that they use). */
+  private used = new Set<string>();
 
   constructor(o: ProgramsPartOptions) {
     this.o = o;
@@ -44,8 +57,43 @@ export class ProgramsPart implements ServicePart {
 
   setSessions(req: Req): void {
     if (!this.o.feature) return;
+    const before = this.items;
     this.items = Array.isArray(req.programs) ? (req.programs as ProgramItem[]).map((x) => own(x, this.kind)) : [];
+    const lists = (req.sessions as { repo: string | null }[]).map((s) => (s.repo === null ? listNameFor(null) : normalizeRepo(s.repo) === null ? UNREAD_LIST : listNameFor(normalizeRepo(s.repo))));
+    this.used = new Set([...lists, ...((req.remote ?? []) as { list: string }[]).map((x) => x.list)]);
+    for (const x of this.items) {
+      const taken = this.taken(x);
+      if (taken !== null) this.o.log(`programs: the program ${x.name} has no list: ${taken === "file" ? "a list file has its list name" : "a session or a remote item uses its list name"}`);
+    }
+    for (const x of before) {
+      if (this.items.some((i) => i.key === x.key)) continue;
+      this.o.log(`programs: the program ${x.name} left set_sessions: its tabs close and its Chrome stops; its folder stays`);
+      try { this.o.ended?.(own(x, this.kind)); } catch (e) { this.o.log(`programs: the end of the program ${x.name} failed (${(e as Error).name})`); }
+    }
   }
+
+  /** Why the item's scope has no list (C12, the list: fail closed): a list file has its list name, or a session or a remote item uses it. */
+  taken(x: ProgramItem): "file" | "session" | null {
+    let file = false;
+    try { file = this.o.listFile?.(x.key) === true; } catch { file = true; }
+    return file ? "file" : this.used.has(x.key) ? "session" : null;
+  }
+
+  /** The profile's scope of each item that has a profile now (C12, the profile and the routing), for the profiles' push. */
+  profileScopes(): { key: string; scope: ProfileScope }[] {
+    if (!this.o.feature || this.o.repoOn?.() !== true) return [];
+    return this.items.filter((x) => this.served(x)).map((x) => ({ key: x.key, scope: { scope: x.scope, roots: [], list: { name: x.key, hosts: [...x.hosts] } } }));
+  }
+
+  /** The profile key of a program's scope now, or null: its connections reach only that profile's model (C12, the routing). */
+  keyOf(scope: string): string | null {
+    if (!this.o.feature || this.o.repoOn?.() !== true) return null;
+    const x = this.items.find((i) => i.scope === scope);
+    return x && this.served(x) ? x.key : null;
+  }
+
+  /** The item has a profile now: its list is its own. */
+  private served(x: ProgramItem): boolean { return this.taken(x) === null; }
 
   /** The item of the last set_sessions whose scope is `scope`, as written, or null. */
   item(scope: string): ProgramItem | null {
@@ -73,4 +121,13 @@ export class ProgramsPart implements ServicePart {
   }
 
   status(): Record<string, unknown> { return this.o.feature ? { programs: this.rows() } : {}; }
+
+  notes(): { agent: string[]; operator: string[] } {
+    const operator: string[] = [];
+    for (const x of this.items) {
+      const taken = this.taken(x);
+      if (taken !== null) operator.push(taken === "file" ? PROGRAM_SENTENCE.listFile(x.name, x.key) : PROGRAM_SENTENCE.listUsed(x.name, x.key));
+    }
+    return { agent: [], operator };
+  }
 }

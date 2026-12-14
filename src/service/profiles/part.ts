@@ -18,7 +18,7 @@ import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
 import { PROFILE_NOT_READY, type RelayTransport } from "../../relay/endpoint.ts";
 import type { HeldAnswer } from "../starts-held.ts";
-import { JOBS, type ProfilePaths } from "./key.ts";
+import { listShaped, type ProfilePaths } from "./key.ts";
 import type { ProfileChrome } from "./chrome.ts";
 
 /** The receiver's feature that takes a set_scopes with "*" for each local scope (C11, the receiver's part). */
@@ -87,12 +87,13 @@ export const PROFILE_TEXT = {
 } as const;
 
 /**
- * A profile's stops. `idle`, `cap`, `stop` (the daemon's, with its `by`), `receiver_missing` (the watch) and
- * `failed_closed` (a cause of the whole box) send `stopped` when a Chrome ran; `off` (enabled false), `switch` (a config
- * that changes the way), `shutdown` (the service's stop) and `travel` (the end of a quiet start) send none.
+ * A profile's stops. `idle`, `cap`, `stop` (the daemon's, with its `by`), `receiver_missing` (the watch),
+ * `failed_closed` (a cause of the whole box) and `program` (the end of a program: C12, the programs) send `stopped` when a
+ * Chrome ran; `off` (enabled false), `switch` (a config that changes the way), `shutdown` (the service's stop) and `travel`
+ * (the end of a quiet start) send none.
  */
-export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing" | "failed_closed" | "travel";
-const EVENT_STOPS: ReadonlySet<ProfileStop> = new Set(["idle", "cap", "stop", "receiver_missing", "failed_closed"]);
+export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing" | "failed_closed" | "travel" | "program";
+const EVENT_STOPS: ReadonlySet<ProfileStop> = new Set(["idle", "cap", "stop", "receiver_missing", "failed_closed", "program"]);
 
 /** C12's events of a profile (with `profile`), as the registry gives them out. */
 export type ProfileEvent = { kind: "ready" | "stopped" | "chrome" | "receiver_off"; profile: string; reason?: string; by?: By | null; chrome_pid?: number | null; version?: string | null; update?: string | null; reasons?: number[] };
@@ -306,7 +307,7 @@ export class ProfilePart {
   // ------------------------------------------------------------------ the scopes
 
   private body(): Record<string, unknown> {
-    if (this.key === JOBS) {
+    if (listShaped(this.key)) {
       const lists: Record<string, string[]> = {}, scopes: Record<string, string> = {};
       for (const s of this.scopes) if (s.list) { lists[s.list.name] = [...s.list.hosts]; scopes[s.scope] = s.list.name; }
       return { lists, scopes, default: null, operator: "*" };
@@ -334,7 +335,7 @@ export class ProfilePart {
   /** The current body on the current link; after its ok in time with no refused item, the model's line. */
   private async send(): Promise<void> {
     if (this.closed || this.holdScopes || !this.o.port.isUp()) return;
-    if (this.key !== JOBS && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) return;
+    if (!listShaped(this.key) && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) return;
     const hello = this.hello, body = this.body();
     this.confirmed = null;
     let data: Record<string, unknown>;
@@ -346,7 +347,7 @@ export class ProfilePart {
     }
     if (hello !== this.hello || !this.o.port.isUp() || !isDeepStrictEqual(body, this.body())) return;
     const refused = Number.isSafeInteger(data?.refused) ? (data.refused as number) : 0;
-    if (refused !== 0 && this.key !== JOBS) {
+    if (refused !== 0 && !listShaped(this.key)) {
       this.refusedBy = refused;
       this.o.log(`profile ${this.key}: the extension refused ${refused} item(s) of the scopes' object; the scopes are not confirmed`);
       this.resendLater();
@@ -640,7 +641,7 @@ export class ProfilePart {
       await stopIt();
       return t;
     }
-    if (this.key !== JOBS && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) {
+    if (!listShaped(this.key) && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) {
       const t = this.fail(PROFILE_TEXT.tooOld, PROFILE_NOT_READY.old);
       await stopIt();
       return t;

@@ -159,6 +159,8 @@ export type RepoProfilesOptions = {
   jobs?: () => boolean;
   /** C13: why a job's list name gives its scope no list (the scope book's jobListTaken). */
   jobListTaken?: (list: string) => "file" | "session" | null;
+  /** C12, the programs: the scope of each program that has a profile now, with its list, under the program's key. */
+  programScopes?: () => readonly { key: string; scope: ProfileScope }[];
   /** Tests only: the bound of a job's wait for the profile jobs, in place of PROFILE_READY_WAIT_MS. */
   jobReadyMs?: number;
   folder?: (key: string) => boolean;
@@ -339,6 +341,9 @@ export class RepoProfilesPart implements ServicePart {
 
   setSessions(): void { this.push(); }
 
+  /** The programs' scopes changed apart from a set_sessions (C12, the programs: a removal's end). */
+  programsChanged(): void { this.push(); }
+
   /** The answer comes when the profile jobs is ready with the job's scope: its receiver's ok, and the model's line that names it. */
   private async jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void> {
     const part = this.o.profiles.has(JOBS), port = this.o.port(JOBS);
@@ -385,6 +390,7 @@ export class RepoProfilesPart implements ServicePart {
       const jobs = [...new Map([...this.jobRows.values()].map((r) => [r.scope, r])).values()];
       if (jobs.length) next.set(JOBS, jobs);
       try { for (const t of this.o.travelScopes?.() ?? []) next.set(t.key, [...t.scopes]); } catch (e) { this.o.log(`profiles: the travels' scopes cannot be read (${(e as Error).message})`); }
+      try { for (const p of this.o.programScopes?.() ?? []) next.set(p.key, [p.scope]); } catch (e) { this.o.log(`profiles: the programs' scopes cannot be read (${(e as Error).message})`); }
     }
     for (const key of new Set([...this.pushed.keys(), ...next.keys()])) {
       try { this.o.profiles.of(key).push(next.get(key) ?? []); } catch (e) { this.o.log(`profile ${key}: its scopes could not be set (${(e as Error).message})`); }

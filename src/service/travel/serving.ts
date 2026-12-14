@@ -70,6 +70,8 @@ export interface TravelChromes {
   quietFor(travel: string): number;
   chrome(travel: string): TravelChrome | null;
   capFull(): boolean;
+  /** The cap's refusal of the service (C12, the programs: with that feature it names programs); CAP_TEXT with none. */
+  capText?(): string;
 }
 
 /** The serving box's own request, the one that a `pay_card` is opened against (C12, the card's seal): never a card value. */
@@ -261,7 +263,7 @@ export class ServingTravels implements TravelRole {
     if (this.starting.has(scope)) return refuse(SERVING_TEXT.gettingReady);
     const held = this.o.held();
     if (held !== null) return { text: held.text, retryAfter: held.retryAfter };
-    if (this.o.chromes.capFull()) return { text: CAP_TEXT, retryAfter: CAP_RETRY_AFTER_S };
+    if (this.o.chromes.capFull()) return { text: this.o.chromes.capText?.() ?? CAP_TEXT, retryAfter: CAP_RETRY_AFTER_S };
     let cause: string | null;
     try { cause = await this.o.folder.ensure(); } catch (e) { this.o.log(`travel serving: the folder of the travels cannot be checked (${errorName(e)})`); return refuse(SERVING_TEXT.gettingReady); }
     if (cause !== null) return refuse(cause);

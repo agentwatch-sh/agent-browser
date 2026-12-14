@@ -41,7 +41,7 @@ import { admitConnection, admitRequest, McpSnapshot, WWW_AUTHENTICATE, type Admi
 import { macPortClosed, procReader, walkReader, type McpReader } from "./proc.ts";
 import { NOT_READY } from "../../relay/model.ts";
 import { BLANKET_NOT_READY } from "../../relay/endpoint.ts";
-import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../profiles/registry.ts";
+import { CAP_RETRY_AFTER_S, isCapText } from "../profiles/registry.ts";
 import type { HeldAnswer } from "../starts-held.ts";
 
 /** The texts of step 8 for which a request waits for the service's start at a use (board ab-v16.94.11). */
@@ -330,7 +330,7 @@ export class McpPort {
     conn.refused = true;
     if (res.destroyed) return;
     // C11, the cap's refusal and the 503 of starts_held: also on the MCP path.
-    const retry = r.status !== 503 ? null : r.body === CAP_TEXT ? CAP_RETRY_AFTER_S : retryAfter;
+    const retry = r.status !== 503 ? null : isCapText(r.body) ? CAP_RETRY_AFTER_S : retryAfter;
     res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
       ...(retry !== null ? { "Retry-After": String(retry) } : {}), Connection: "close" }).end(r.body);
     this.o.log(`mcp: connection ${conn.n} (scope ${conn.scope}): a ${req.method} request refused at step ${r.step} (${r.status})`);

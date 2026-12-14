@@ -29,7 +29,7 @@ import { carrierAdmission, daemonAdmission, loadPidfdOpen, systemdMainPid } from
 import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
 import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
 import { BlanketTemplate } from "./blanket/template.ts";
-import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, REPO_PROFILES_FEATURE, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
+import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
 import { moveActivity } from "./unit/updates.ts";
 import { McpPart, type McpPartOptions } from "./mcp/part.ts";
@@ -96,9 +96,9 @@ import { signalGroup, type UnitDeps } from "./unit/unit.ts";
 import { offFields, receiverOff } from "./unit/access.ts";
 import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
-import { isProfileKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
+import { isProfileKey, isProgramKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
-import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
+import { CAP_RETRY_AFTER_S, isCapText, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
 import { KeepAwake, macTravelClock } from "./travel/mac-clock.ts";
 import { byRoute, removeTravelMark, sweepTravelMarks, travelItemsPart, travelScope } from "./travel/routing.ts";
@@ -117,6 +117,7 @@ import type { MacProfileChrome } from "./profiles/mac-chrome.ts";
 import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
 import { ProfileOrigins } from "./travel/origins.ts";
 import { ProgramsPart } from "./programs/part.ts";
+import { progScope } from "./programs/item.ts";
 
 export { serviceHello };
 
@@ -947,7 +948,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (gated) return [503, gated.text, gated.retryAfter];
     const registry = profiles;
     const why = await waiting(() => registry.wake(key, { agent: true }));
-    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : why === CAP_TEXT ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
+    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : isCapText(why) ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
   };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no
   // confirm can name gets the no-list 503 at once; else a request that needs no browser passes with no start, and only a
@@ -1052,6 +1053,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
   const macRepo = darwin && macProcs && blanketTemplate && packageFolder && giveBack ? { macProcs, template: blanketTemplate, pkg: packageFolder, giveBack } : null;
+  // C12, the programs: the part exists only beside repo_profiles (the hello's feature); null with no repo profiles.
+  let programsPart: ProgramsPart | null = null;
+  const repoFeature = o.profiles?.repoScopes ?? AGENT_REPO_SCOPES;
   if (L && o.unit && part && stage1c && (process.platform === "linux" || macRepo)) {
     const unitPart = part, lists = stage1c, state0 = o.unit.paths.state;
     const jobsFiles = jobsSessions = sessionFiles({ key: JOBS, paths: profilePaths(state0, JOBS, L.socket), procs, log: o.log });
@@ -1116,7 +1120,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
     }) : null;
     profiles = new Profiles({
-      log: o.log,
+      log: o.log, programs: repoFeature,
       seed: (key) => seeds.result(key),
       boxCause: () => boxCause(state0, dirname(L.socket), procs.uid) ?? macFolder?.cause() ?? null, takes: () => repoPart?.takes() ?? false,
       ...(macFolder ? { boxCheck: () => macFolder.ensure() } : {}),
@@ -1170,7 +1174,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...(o.profiles?.scopesRetryMs !== undefined ? { scopesRetryMs: o.profiles.scopesRetryMs } : {}), ...(o.profiles?.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.profiles.firstUseWaitMs } : {}),
       ...(o.profiles?.useWaitMs !== undefined ? { useWaitMs: o.profiles.useWaitMs } : {}),
       repo: (key) => {
-        if (isTravelKey(key)) return null;
+        if (isTravelKey(key) || isProgramKey(key)) return null;
         try { if (lists.files.exists(key)) { const r = lists.files.read(key).repo; if (r) return r; } } catch {}
         const s = lists.localScopes().find((x) => x.key === key);
         const repo = s ? state.repoOf(s.scope) : null;
@@ -1187,8 +1191,18 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       if (ev.kind === "ready") guardOf(ev.profile)?.started();
       if (ev.kind === "stopped") profileOrigins.get(ev.profile)?.flush();
     });
+    // C12, the programs: only beside repo_profiles; its set_sessions comes before the repo profiles' push.
+    programsPart = repoFeature ? new ProgramsPart({
+      feature: true, log: o.log, repoOn, listFile: (name) => lists.files.exists(name),
+      ended: (item) => {
+        const k = registry.has(item.key) ? profileKits.get(item.key) : undefined;
+        try { k?.link.port.endScope(item.scope); } catch (e) { o.log(`programs: end_scope of the program ${item.name} failed (${errorKind(e)})`); }
+        void registry.has(item.key)?.stopFor("program");
+      },
+    }) : null;
+    const programs = programsPart;
     repoPart = new RepoProfilesPart({
-      profiles: registry, feature: o.profiles?.repoScopes ?? AGENT_REPO_SCOPES, log: o.log,
+      profiles: registry, feature: repoFeature, log: o.log, programScopes: () => programs?.profileScopes() ?? [],
       scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
       ...(travelFolder ? { travelScopes: () => serving?.scopes().map((t) => ({ key: t.key, scopes: t.scopes.map((scope) => ({ scope, roots: [] })) })) ?? [] } : {}),
       stopShared: async () => { blanketPart?.stopFor("off"); await unitPart.stopForSwitch(); },
@@ -1269,6 +1283,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     }
   }
   const profileOf = (scope: string): string | null => {
+    // C12, the programs: a program's scope has its own profile only, never a session's, the shared or the blanket one.
+    if (programsPart && progScope(scope)) return programsPart.keyOf(scope);
     if (serving !== null && travelRouted(scope)) return repoOn() ? serving.travelOf(scope) : null;
     return repoOn() && stage1c ? stage1c.profileOfScope(scope) : null;
   };
@@ -1490,7 +1506,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ready: () => (repoOn() ? boxRefusal() === null && (jobsPart()?.ready() ?? false) : browserUp()),
       canStart: () => (repoOn() ? jobsMayStart() : browserMayStart()),
       start: () => (repoOn() ? profiles!.wake(JOBS) : part!.wake(browserUp)),
-      held: (why: string) => repoOn() && (why === CAP_TEXT || why === FIRST_USE_TEXT),
+      held: (why: string) => repoOn() && (isCapText(why) || why === FIRST_USE_TEXT),
       holding: () => { if (repoOn()) profiles!.noteCap(JOBS); },
       // C13's extension_update and incognito_access on the Chrome that runs the jobs: its receiver's hello, and the
       // shared profile's access check (the profile jobs gets the incognito write before each start of its Chrome).
@@ -1513,8 +1529,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     ...jobsSeams,
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
-  // C12, the programs: only beside repo_profiles; its set_sessions comes before the repo profiles' push.
-  const programs = repoPart && repoPart.features().includes(REPO_PROFILES_FEATURE) ? new ProgramsPart({ feature: true, log: o.log }) : null;
+  const programs = programsPart;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
   const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving, feature: travelOn, pay: () => travelPay !== null || originPay !== null, log: o.log });
   // C12: a lease on disk holds its profile away from the service's start; the part's events go after it exists.
@@ -1547,10 +1562,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const kit = profileKits.get(key);
     if (!kit || !o.unit) throw new Error("the profile has no kit");
     profileModels.set(key, m);
-    // C13: the profile jobs never travels. A travel's Chrome records its origins in its folder (ServingTravels), not here.
+    // C13 and C12: the profile jobs and a program's profile never travel. A travel's Chrome records its origins in its folder (ServingTravels), not here.
     const travel = isTravelKey(key);
     if (travel) m.onCommitted((url) => serving?.committed(key, url));
-    else if (key !== JOBS) {
+    else if (key !== JOBS && !isProgramKey(key)) {
       const origins = new ProfileOrigins({ dir: kit.paths.dir, log: (l) => o.log(`profile ${key}: ${l}`) });
       profileOrigins.set(key, origins);
       m.onCommitted((url) => origins.committed(url));
