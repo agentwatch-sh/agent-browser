@@ -26,7 +26,7 @@ import { NO_SCOPE, PEER_UNREAD, PeerGate, RootState, sessionRefusal, type Peer, 
 import { agentDoorPeerCheck, agentDoorUrl, endpointState, openAgentDoor, type AgentDoor, type EndpointState } from "./agent-door.ts";
 import type { Relay } from "../relay/endpoint.ts";
 import { carrierAdmission, daemonAdmission, loadPidfdOpen, systemdMainPid } from "./admission.ts";
-import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
+import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, MAC_SERVICE_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
 import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
 import { BlanketTemplate } from "./blanket/template.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
@@ -118,6 +118,8 @@ import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
 import { ProfileOrigins } from "./travel/origins.ts";
 import { ProgramsPart } from "./programs/part.ts";
 import { progScope } from "./programs/item.ts";
+import { launchdProgramQuery, programCheck, systemdProgramQuery, type ProgramCheckDeps } from "./programs/check.ts";
+import { SERVICE_UNIT } from "./unit/owner.ts";
 
 export { serviceHello };
 
@@ -644,6 +646,14 @@ export type ServiceOptions = {
   profiles?: { repoScopes?: boolean; chrome?: Partial<Omit<ProfileChromeDeps, "key" | "paths">>; proxy?: Partial<Omit<AddressProxyOptions, "log">>; peerReader?: PeerReader;
     addressCheck?: (host: string) => Promise<string | null>; idleEveryMs?: number; scopesRetryMs?: number; firstUseWaitMs?: number; useWaitMs?: number; jobReadyMs?: number };
   leaseClock?: Clock;
+  /** The service's own unit or launchd label (--service-unit), and the gateway's label (--gateway-label): C12's reserved rule by name. */
+  serviceUnit?: string;
+  gatewayLabel?: string;
+  /**
+   * C12, the programs: tests only. `query`: rule 1's query in place of the service manager's; `ownPids`: the pids of
+   * --daemon-unit and --service-unit in place of their queries; `linux`: the reads of a process's command in place of /proc.
+   */
+  programs?: { query?: ProgramCheckDeps["query"]; ownPids?: ProgramCheckDeps["ownPids"]; linux?: ProgramCheckDeps["linux"] };
 };
 /** The Chrome unit of stage 1b part 1 (src/service/unit/): its folders, the reader of the service's own unit state, and the test seams. */
 export type UnitOptions = {
@@ -916,6 +926,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     return p === null || (!p.counts() && p.held() === null);
   };
   const doorWake = async (scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | [503, string, number] | null> => {
+    // C11, a program's scope: its check ran at the accept, in place of the session check; then the cap and the start.
+    if (programsPart && progScope(scope)) return programWake(scope);
     if (!mayWake(scope)) return null;
     const own = !!mcp && peer?.pid === process.pid;
     const waiting = <T>(run: () => Promise<T>): Promise<T> => (own ? run() : scopeWaits.wait(scope, "cdp", run));
@@ -948,6 +960,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (gated) return [503, gated.text, gated.retryAfter];
     const registry = profiles;
     const why = await waiting(() => registry.wake(key, { agent: true }));
+    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : isCapText(why) ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
+  };
+  // C12, the order: the start at a use of a program's scope that passed its check and its own 503s.
+  const programWake = async (scope: string): Promise<[number, string] | [503, string, number] | null> => {
+    if (!part || state.config?.control === false) return null;
+    const key = profileOf(scope), registry = profiles;
+    if (key === null || !registry) return [503, NOT_READY.noList];
+    if (state.config?.enabled !== true) return null;
+    const gated = heldStart(profileStarts(key));
+    if (gated) return [503, gated.text, gated.retryAfter];
+    const why = await registry.wake(key, { agent: true });
     return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : isCapText(why) ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
   };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no
@@ -1192,8 +1215,22 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       if (ev.kind === "stopped") profileOrigins.get(ev.profile)?.flush();
     });
     // C12, the programs: only beside repo_profiles; its set_sessions comes before the repo profiles' push.
+    // C12, who connects to a program's scope: the control door's reads, with the item's unit or label for rule 1.
+    const daemonUnit = o.daemonUnit ?? (darwin ? MAC_DAEMON_LABEL : "agentwatch.service");
+    const daemonPid = o.mainPid ?? (darwin ? launchdMainPid(daemonUnit) : () => systemdMainPid(daemonUnit));
+    const servicePid = async () => (await o.unit!.owner().catch(() => null))?.mainPid ?? null;
+    const check = programCheck({
+      kind: darwin ? "label" : "unit", reader: "failed" in t ? { failed: t.failed } : t.reader, pidfd,
+      query: o.programs?.query ?? ((item) => (darwin ? launchdProgramQuery(item.label!) : systemdProgramQuery(item.unit!))),
+      ownPids: o.programs?.ownPids ?? (async () => { const [a, b] = await Promise.all([daemonPid(), servicePid()]); return a === null || b === null ? null : [a, b]; }),
+      ownNames: [daemonUnit, o.serviceUnit ?? (darwin ? MAC_SERVICE_LABEL : SERVICE_UNIT), ...(o.gatewayLabel ? [o.gatewayLabel] : [])],
+      ...(macLib ? { mac: macProcs ? { argv: (pid: number) => macProcs.procArgs(pid)?.argv ?? null, exe: (pid: number) => macProcs.exeBytes(pid) } : { failed: (macLib as { failed: string }).failed } } : {}),
+      ...(o.programs?.linux ? { linux: o.programs.linux } : {}),
+    });
     programsPart = repoFeature ? new ProgramsPart({
-      feature: true, log: o.log, repoOn, listFile: (name) => lists.files.exists(name),
+      feature: true, log: o.log, repoOn, listFile: (name) => lists.files.exists(name), check,
+      lease: (scope) => leaseRefusal(lease, scope),
+      held: (key) => heldStart(profileStarts(key)),
       ended: (item) => {
         const k = registry.has(item.key) ? profileKits.get(item.key) : undefined;
         try { k?.link.port.endScope(item.scope); } catch (e) { o.log(`programs: end_scope of the program ${item.name} failed (${errorKind(e)})`); }
@@ -1799,7 +1836,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const blanketDoor = blanketPart && blanketCarrier ? { transport: { send: (line: string, msg: Parameters<Carrier["fromModel"]>[1]) => blanketCarrier.fromModel(line, msg), bind: (to: Parameters<Carrier["bind"]>[0]) => blanketCarrier.bind(to) }, scope: () => (repoOn() ? null : blanketPart!.holder()), addressCheck } : undefined;
     const registry = profiles;
     const profileDoor = registry ? {
-      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : repoScope(scope) || (travelRouted(scope) && repoOn()) ? boxRefusal() : null),
+      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : repoScope(scope) || (travelRouted(scope) && repoOn()) || (programsPart !== null && progScope(scope)) ? boxRefusal() : null),
       travelOnly: travelRouted,
       transport: (key: string) => { registry.of(key); const k = profileKits.get(key); if (!k) throw new Error("the profile has no link"); return k.link.transport; },
     } : undefined;
@@ -1808,6 +1845,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // and each model's line still admits only its own scopes.
     const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(profileDoor ? { profiles: profileDoor } : {}),
+      // C12, who connects to a program's scope: only beside the feature programs.
+      ...(programsPart ? { programs: { is: progScope, check: (scope: string, peer: Peer) => programsPart!.admit(scope, peer), done: (scope: string, answer: [number, string] | null) => programsPart!.done(scope, answer) } } : {}),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}), ...(o.lists ? { watchFile: new TypeSecretTabs(o.lists.stateFolder) } : {}) });
     agent = opened;

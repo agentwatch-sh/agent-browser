@@ -7,9 +7,18 @@
 import type { Answer, Req } from "../control.ts";
 import type { ServicePart } from "../part.ts";
 import type { ProfileScope } from "../profiles/part.ts";
+import { isCapText } from "../profiles/registry.ts";
 import { listNameFor, normalizeRepo, UNREAD_LIST } from "../lists/hosts.ts";
+import { STARTS_HELD_TEXT, type HeldAnswer } from "../starts-held.ts";
+import { isoOf } from "../unit/part.ts";
+import { NOT_READY } from "../../relay/model.ts";
+import type { Peer } from "../../relay/peer.ts";
+import type { ProgramVerdict } from "./check.ts";
 import { programKind, programsBreak, PROGRAMS_FEATURE, REMOVE_STILL_LISTED, type ProgramItem, type ProgramKind, type ProgramRow } from "./item.ts";
-import { PROGRAM_SENTENCE, type ProgramWord } from "./texts.ts";
+import { PROGRAM_SENTENCE, PROGRAM_TEXT, type ProgramWord } from "./texts.ts";
+
+/** A relay's answer: a status and its text, with a Retry-After in seconds for some 503s. */
+export type DoorAnswer = [number, string] | [503, string, number];
 
 export type ProgramsPartOptions = {
   /** The hello lists `repo_profiles` (C12, the feature: `programs` comes only beside it). */
@@ -26,10 +35,32 @@ export type ProgramsPartOptions = {
    * its connections, and its Chrome stops with the reason `program`; no folder goes and no ended scope is written.
    */
   ended?: (item: ProgramItem) => void;
+  /** C12's check of a connection (check.ts); with none, no connection passes. */
+  check?: (item: ProgramItem, peer: Peer) => Promise<ProgramVerdict>;
+  /** The recording lease's 503 for a scope that does not hold it, or null (C12, the recording lease). */
+  lease?: (scope: string) => { body: string; retryAfter: number } | null;
+  /** C12's starts_held: its 503 while a gate holds the start of the profile `key`'s Chrome, else null. */
+  held?: (key: string) => HeldAnswer | null;
+  /** The wall clock in ms (the rows' times). */
+  wall?: () => number;
 };
 
+/** The start of starts_held's text of a quiet window with an end (its time follows). */
+const HELD_UNTIL = STARTS_HELD_TEXT.quietUntil("").slice(0, STARTS_HELD_TEXT.quietUntil("").indexOf("try again"));
+
+/** The words of the answers that the relay gives after the program's own 503s (C11's steps 4 to 8, the start at a use). */
+function wordOf(status: number, text: string): ProgramWord | null {
+  if (status !== 503) return null;
+  if (text === NOT_READY.noList) return "no_list";
+  if (text.startsWith("The agent browser is held by another session's recording")) return "lease";
+  if (text === STARTS_HELD_TEXT.quiet || text === STARTS_HELD_TEXT.battery || text.startsWith(HELD_UNTIL)) return "held";
+  if (isCapText(text)) return "cap";
+  if (text === PROGRAM_TEXT.noProfiles) return "no_profiles";
+  return "not_ready";
+}
+
 /** What the service keeps of a program's scope for its row (C12, the status), from its start on. */
-type Seen = { runs: boolean | null; last_admit: string | null; last_refusal: { reason: ProgramWord; at: string } | null };
+type Seen = { runs: boolean | null; connections: number; last_admit: string | null; last_refusal: { reason: ProgramWord; at: string } | null };
 
 /** An item with only the fields that C12 names: the service ignores a field of an item that it does not know. */
 function own(x: ProgramItem, kind: ProgramKind): ProgramItem {
@@ -111,12 +142,72 @@ export class ProgramsPart implements ServicePart {
     return { data: {} };
   }
 
-  private seenOf(scope: string): Seen { return this.seen.get(scope) ?? { runs: null, last_admit: null, last_refusal: null }; }
+  private seenOf(scope: string): Seen {
+    let s = this.seen.get(scope);
+    if (!s) this.seen.set(scope, s = { runs: null, connections: 0, last_admit: null, last_refusal: null });
+    return s;
+  }
+
+  private now(): string { return isoOf((this.o.wall ?? Date.now)()); }
+
+  /** A refused connection of the item's scope: its row's word and the log line (never the item's exe or argv, never a URL). */
+  private refused(x: ProgramItem, word: ProgramWord, why: string): void {
+    this.seenOf(x.scope).last_refusal = { reason: word, at: this.now() };
+    this.o.log(`programs: a connection to the scope of the program ${x.name} is refused: ${word} (${why})`);
+  }
+
+  /**
+   * C12, the order, from C11's step 3 on, of a connection whose scope has the prefix `prog.`: a scope that no item has gets
+   * the no-list 503 at once, with no check and no row; then the check's 403s; then, only for a peer that passed it, the
+   * program's 503s of no repo profiles, a removal that is not complete, no list, the recording lease and starts_held.
+   * Null: the peer passed, and the relay goes on with its model's steps (a relay or a profile that is not ready, the cap
+   * and the start at a use).
+   */
+  async admit(scope: string, peer: Peer): Promise<DoorAnswer | null> {
+    const x = this.items.find((i) => i.scope === scope);
+    if (!x || !this.o.feature) return [503, NOT_READY.noList];
+    let v: ProgramVerdict;
+    try { v = this.o.check ? await this.o.check(own(x, this.kind), peer) : { ok: false, word: "cannot_read", text: PROGRAM_TEXT.cannotRead(x.name, "the service has no check of a program"), reason: "no check" }; }
+    catch (e) { v = { ok: false, word: "cannot_read", text: PROGRAM_TEXT.cannotRead(x.name, "the check failed"), reason: `the check failed (${(e as Error).name})` }; }
+    const s = this.seenOf(x.scope);
+    if (v.runs !== undefined) s.runs = v.runs;
+    if (!v.ok) { this.refused(x, v.word, v.reason); return [403, v.text]; }
+    s.last_admit = this.now();
+    const stop = (word: ProgramWord, a: DoorAnswer): DoorAnswer => { this.refused(x, word, a[1]); return a; };
+    if (this.o.repoOn?.() !== true) return stop("no_profiles", [503, PROGRAM_TEXT.noProfiles]);
+    if (this.taken(x) !== null) return stop("no_list", [503, NOT_READY.noList]);
+    const lease = this.o.lease?.(x.scope) ?? null;
+    if (lease) return stop("lease", [503, lease.body, lease.retryAfter]);
+    const held = this.o.held?.(x.key) ?? null;
+    if (held) return stop("held", [503, held.text, held.retryAfter]);
+    return null;
+  }
+
+  /**
+   * The relay's answer of a connection of a program's scope that passed the check (null: its upgrade). An upgrade ends the
+   * row's last refusal and counts as an open connection until the returned hook runs at its close.
+   */
+  done(scope: string, answer: [number, string] | null): (() => void) | undefined {
+    const x = this.items.find((i) => i.scope === scope);
+    const s = this.seenOf(scope);
+    if (answer === null) {
+      s.last_refusal = null;
+      s.connections++;
+      let open = true;
+      return () => { if (open) { open = false; s.connections--; } };
+    }
+    const word = wordOf(answer[0], answer[1]);
+    if (word !== null) {
+      s.last_refusal = { reason: word, at: this.now() };
+      this.o.log(`programs: a connection to the scope of the program ${x?.name ?? scope.slice(5)} is refused: ${word}`);
+    }
+    return undefined;
+  }
 
   rows(): ProgramRow[] {
     return this.items.map((x) => {
       const s = this.seenOf(x.scope);
-      return { name: x.name, scope: x.scope, key: x.key, runs: s.runs, connections: 0, last_admit: s.last_admit, last_refusal: s.last_refusal ? { ...s.last_refusal } : null, removing: false };
+      return { name: x.name, scope: x.scope, key: x.key, runs: s.runs, connections: s.connections, last_admit: s.last_admit, last_refusal: s.last_refusal ? { ...s.last_refusal } : null, removing: false };
     });
   }
 

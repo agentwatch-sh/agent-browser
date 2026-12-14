@@ -3,19 +3,25 @@
 // profile Chrome a shim on its own link (link-<key>.sock), each shim with a fake receiver behind it. No real Chrome or
 // Xvfb runs.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
-import { startService } from "../src/service/service.ts";
+import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_PROGRAMS_TEXT } from "../src/service/profiles/registry.ts";
 import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { programKey, PROGRAMS_FEATURE } from "../src/service/programs/item.ts";
-import { PROGRAM_SENTENCE } from "../src/service/programs/texts.ts";
+import { PROGRAM_SENTENCE, PROGRAM_TEXT, PROGRAM_WHY } from "../src/service/programs/texts.ts";
+import { NOT_READY } from "../src/relay/model.ts";
+import { STARTS_HELD_TEXT } from "../src/service/starts-held.ts";
+import { raw } from "./fake-bridge.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
 import { FakeReceiver, until } from "./fake-bridge.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
@@ -68,7 +74,7 @@ function shimOn(path: string, features: string[]) {
 }
 type Shim = ReturnType<typeof shimOn>;
 
-export type SvcOptions = { repoScopes?: boolean; features?: string[]; before?: (w: World, dir: string) => void };
+export type SvcOptions = { repoScopes?: boolean; features?: string[]; programs?: ServiceOptions["programs"]; before?: (w: World, dir: string) => void };
 
 async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: SvcOptions = {}) {
   const w = new World();
@@ -91,6 +97,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: Svc
     link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
+    ...(o.programs ? { programs: o.programs } : {}),
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -212,4 +219,132 @@ test("no travel takes a program's profile: the origin's start of a program's sco
   await x.sessions([], [p]);
   const a = x.travel!.origin!.take({ t: "req", id: "r1", op: "travel_take", by: DAEMON, box: "mac1", kind: "start", session: p.scope, scope: "m1", peer_key: "A".repeat(43) + "=" } as any) as any;
   assert.deepEqual([a.error, a.refusal], ["travel_refused", { reason: "no_session" }]);
+});
+
+// ------------------------------------------------------------------ the check at each accept, through the agent door
+
+const NODE = realpathSync(process.execPath);
+const END = `process.stdin.on("end", () => process.exit(0)); process.stdin.resume(); setInterval(() => {}, 1000);`;
+/** The program and its child: each prints its pid and starts the next script with the rest of its arguments. */
+const HOP = (name: string) => `const { spawn } = require("node:child_process"); console.log(JSON.stringify({ ${name}: process.pid })); spawn(process.execPath, ["-e", ...process.argv.slice(1)], { stdio: "inherit" }); ${END}`;
+const PROGRAM = HOP("program"), MIDDLE = HOP("middle");
+/** The driver: one WebSocket upgrade of the agent door's scope; it prints the answer's status and body, and holds a 101's connection. */
+const DRIVER = `const [sock, scope] = process.argv.slice(1); const s = require("node:net").connect(sock); let buf = "", told = false;
+s.on("connect", () => s.write("GET /devtools/browser/" + scope + " HTTP/1.1\\r\\nHost: x\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n"));
+const tell = () => { const i = buf.indexOf("\\r\\n\\r\\n"); if (told || i < 0) return; const head = buf.slice(0, i), status = Number(head.split(" ")[1]), body = buf.slice(i + 4), len = /Content-Length: (\\d+)/i.exec(head);
+  if (status !== 101 && len && Buffer.byteLength(body) < Number(len[1])) return; told = true; console.log(JSON.stringify({ driver: process.pid, status, body: status === 101 ? "" : body })); };
+s.on("data", (d) => { buf += d; tell(); }); s.on("end", tell); s.on("error", () => {}); ${END}`;
+
+const trees: ChildProcess[] = [];
+const treePids: number[] = [];
+after(() => {
+  for (const c of trees) c.stdin?.end();
+  for (const pid of treePids) try { process.kill(pid, "SIGKILL"); } catch {}
+});
+/** A program's tree (program, a child with another command, the driver) that connects to `scope`; its item's argv is `argvOf(...)`. */
+function connectTree(sock: string, scope: string, named?: { pids: Map<string, number>; name: string }): Promise<{ child: ChildProcess; program: number; driver: number; status: number; body: string }> {
+  const child = spawn(NODE, ["-e", PROGRAM, MIDDLE, DRIVER, sock, scope], { stdio: ["pipe", "pipe", "inherit"] });
+  trees.push(child);
+  // The service manager names the program (this child) before its driver connects.
+  if (named) named.pids.set(named.name, child.pid!);
+  const got: Record<string, any> = {};
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`no answer in 60 s: ${JSON.stringify(got)}`)), 60_000);
+    createInterface({ input: child.stdout! }).on("line", (l) => {
+      const o = JSON.parse(l);
+      for (const k of ["program", "middle", "driver"]) if (typeof o[k] === "number") treePids.push(o[k]);
+      Object.assign(got, o);
+      if (got.status !== undefined && got.program !== undefined) { clearTimeout(t); resolve({ child, program: got.program, driver: got.driver, status: got.status, body: got.body }); }
+    });
+  });
+}
+const argvOf = (sock: string, scope: string) => [NODE, "-e", PROGRAM, MIDDLE, DRIVER, sock, scope];
+/** The program's item whose command is the tree's, and the query's pid of its unit: the program of the last tree. */
+function bound(x: { dir: string }, name: string, o: { sign_in?: "seed" | "send" | "none"; unit?: string } = {}) {
+  const sock = join(x.dir, "cdp.sock"), p = prog(name, o);
+  return { ...p, exe: NODE, argv: argvOf(sock, p.scope) };
+}
+const query = (pids: Map<string, number>): NonNullable<ServiceOptions["programs"]>["query"] => async (item) => ({ ok: true, pid: pids.get(item.name) ?? 0, id: item.unit ?? null });
+
+test("a program connects through its child's child (another command): the check passes, its Chrome starts at the use, the upgrade gets 101, and its row counts the connection; the service itself gets rule 2's 403; a prog. scope with no item gets the no-list 503 with no row; no log line holds the item's command", { skip: linux, timeout: 120_000 }, async (t) => {
+  const pids = new Map<string, number>();
+  const x = await svc(t, { programs: { query: query(pids), ownPids: async () => [0, 0] } });
+  const p = bound(x, "mj-worker");
+  x.watch(p.key);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p]);
+  const row = () => (x.state.status() as any).programs.find((r: any) => r.scope === p.scope);
+  assert.deepEqual(row(), { name: p.name, scope: p.scope, key: p.key, runs: null, connections: 0, last_admit: null, last_refusal: null, removing: false });
+  // The service itself: the walk starts at its own pid.
+  const own = await raw(x.url(p.scope));
+  assert.deepEqual([own.status, own.body], [403, PROGRAM_TEXT.rule(p.name, 1, PROGRAM_WHY.notRunning(p.name))], "no pid yet: rule 1");
+  assert.deepEqual([row().runs, row().last_refusal.reason], [false, "not_running"]);
+  // The program's tree: the query names its program's pid once it runs.
+  const start = Date.now();
+  const r = await connectTree(join(x.dir, "cdp.sock"), p.scope, { pids, name: p.name });
+  assert.deepEqual([r.status, r.body], [101, ""], "the upgrade");
+  assert.ok(x.onProfile(x.profileOf(p.key)), "the program's Chrome started at the use");
+  const after1 = row();
+  assert.deepEqual([after1.runs, after1.connections, after1.last_refusal], [true, 1, null]);
+  assert.ok(typeof after1.last_admit === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(after1.last_admit) && Date.parse(after1.last_admit) >= Math.floor(start / 1000) * 1000);
+  const self = await raw(x.url(p.scope));
+  assert.deepEqual([self.status, self.body], [403, PROGRAM_TEXT.rule(p.name, 2, PROGRAM_WHY.service)], "the service's own process");
+  assert.equal(row().last_refusal.reason, "service");
+  r.child.stdin!.end();
+  await until(() => row().connections === 0, "the connection's close", 20_000);
+  // A prog. scope with no item: the no-list 503 at once, with no check and no row.
+  const none = await raw(x.url("prog.other"));
+  assert.deepEqual([none.status, none.body], [503, NOT_READY.noList]);
+  assert.deepEqual((x.state.status() as any).programs.map((r: any) => r.scope), [p.scope]);
+  const progLines = x.logs.filter((l) => l.startsWith("programs:"));
+  assert.ok(progLines.some((l) => l.includes("rule 2") && l.includes("service")), progLines.join("\n"));
+  for (const l of x.logs) for (const a of [PROGRAM, DRIVER]) assert.ok(!l.includes(a.slice(0, 60)), `no command in the log: ${l}`);
+  for (const l of progLines) assert.ok(!l.includes(NODE), `no exe in the programs' log: ${l}`);
+});
+
+test("the order after the check: a peer that passed gets the program's 503s in C12's order, each with its row's word: no repo profiles (no start), no list, the recording lease, starts_held, then the cap; a refusal before rule 1's query (a reserved unit) leaves runs as it was", { skip: linux, timeout: 180_000 }, async (t) => {
+  const pids = new Map<string, number>();
+  const x = await svc(t, { programs: { query: query(pids), ownPids: async () => [0, 0] } });
+  const p = bound(x, "mj-worker");
+  x.watch(p.key);
+  writeFileSync(join(x.dir, "lists", `${A}.json`), JSON.stringify({ allow: [], repo: "acme/web" }));
+  const sock = join(x.dir, "cdp.sock");
+  const row = () => (x.state.status() as any).programs.find((r: any) => r.scope === p.scope);
+  const tryOnce = async () => { const r = await connectTree(sock, p.scope, { pids, name: p.name }); r.child.stdin!.end(); return [r.status, r.body]; };
+  // The shared way: no repo profiles, and no start.
+  await x.config();
+  await x.sessions([], [p]);
+  assert.deepEqual(await tryOnce(), [503, PROGRAM_TEXT.noProfiles]);
+  assert.deepEqual([row().runs, row().last_refusal.reason, typeof row().last_admit], [true, "no_profiles", "string"], "the check passed first");
+  assert.deepEqual(x.w.named("chromium"), [], "no Chrome starts");
+  // No list: a list file of the key's name.
+  await x.config({ max_profiles: 4 });
+  writeFileSync(join(x.dir, "lists", `${p.key}.json`), JSON.stringify({ allow: [] }));
+  await x.sessions([], [p]);
+  assert.deepEqual(await tryOnce(), [503, NOT_READY.noList]);
+  assert.equal(row().last_refusal.reason, "no_list");
+  rmSync(join(x.dir, "lists", `${p.key}.json`));
+  // The recording lease of a session.
+  await x.sessions([item("a1", "acme/web")], [p]);
+  assert.deepEqual(await x.state.handle({ t: "req", id: "l1", op: "set_lease", by: DAEMON, scope: "a1", until_ms: Date.now() + 60_000 } as any), { data: {} });
+  const leased = await tryOnce();
+  assert.ok(leased[0] === 503 && String(leased[1]).startsWith("The agent browser is held by another session's recording until"), JSON.stringify(leased));
+  assert.equal(row().last_refusal.reason, "lease");
+  assert.deepEqual(await x.state.handle({ t: "req", id: "l2", op: "set_lease", by: DAEMON, scope: null } as any), { data: {} });
+  // starts_held: the gate holds the start of the program's Chrome.
+  await x.config({ max_profiles: 4, starts_held: { gate: "battery", until_ms: null } });
+  assert.deepEqual(await tryOnce(), [503, STARTS_HELD_TEXT.battery]);
+  assert.equal(row().last_refusal.reason, "held");
+  assert.equal(x.onProfile(x.profileOf(p.key)), undefined);
+  // The cap: one profile, in use by a session's connection.
+  await x.config({ max_profiles: 1 });
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  try {
+    assert.deepEqual(await tryOnce(), [503, CAP_PROGRAMS_TEXT]);
+    assert.equal(row().last_refusal.reason, "cap");
+  } finally { await a1.close(); }
+  // A reserved unit: the refusal comes before rule 1's query, so runs stays.
+  await x.sessions([item("a1", "acme/web")], [{ ...p, unit: "agentwatch-extra.service" }]);
+  assert.deepEqual(await tryOnce(), [403, PROGRAM_TEXT.reservedName(p.name, "agentwatch-extra.service")]);
+  assert.deepEqual([row().runs, row().last_refusal.reason], [true, "reserved"]);
 });
