@@ -153,7 +153,7 @@ type Box = { x: number; y: number; w: number; h: number };
 
 /** Keep the first element that matches (globalThis.__abEl) and give its box, or null. */
 function pick(selector: string): Box | null {
-  const el = document.querySelector(selector) as HTMLElement | null;
+  const el = __abDeep.query(selector);
   (globalThis as any).__abEl = el;
   if (!el) return null;
   const r = el.getBoundingClientRect();
@@ -162,12 +162,12 @@ function pick(selector: string): Box | null {
 
 /** Keep the smallest visible element whose text matches exactly (case-insensitive, trimmed), as Tab.clickText finds it. */
 function pickText(t: string, within: string | null): Box | null {
-  const root = within ? document.querySelector(within) : document.body;
+  const root = within ? __abDeep.query(within) : document.body;
   (globalThis as any).__abEl = null;
   if (!root) return null;
-  const want = t.trim().toLowerCase();
-  const cands = [...root.querySelectorAll<HTMLElement>("button, a, [role=button], [role=menuitem], [role=tab], label, span, div")]
-    .filter((el) => (el.innerText ?? "").trim().toLowerCase() === want && el.getClientRects().length > 0);
+  const want = t.trim().toLowerCase(), text = __abDeep.texter(root);
+  const cands = __abDeep.queryAll("button, a, [role=button], [role=menuitem], [role=tab], label, span, div", root)
+    .filter((el) => (text(el) ?? "").trim().toLowerCase() === want && el.getClientRects().length > 0);
   cands.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height);
   const el = cands[0];
   (globalThis as any).__abEl = el ?? null;
@@ -192,14 +192,14 @@ function view(px: number, py: number): { box: Box; dx: number; dy: number; wheel
   const dy = inY || (cy > vh * 0.2 && cy < vh * 0.8 && r.bottom > 0 && r.top < vh) ? 0 : Math.round(cy - vh / 2);
   const dx = inX || (cx > vw * 0.1 && cx < vw * 0.9 && r.right > 0 && r.left < vw) ? 0 : Math.round(cx - vw / 2);
   const scrollerOf = (n: Element | null): Element | null => {
-    for (let p = n?.parentElement ?? null; p; p = p.parentElement) {
+    for (let p = n ? __abDeep.up(n) : null; p; p = __abDeep.up(p)) {
       const st = getComputedStyle(p);
       if (/(auto|scroll|overlay)/.test(`${st.overflowY} ${st.overflowX}`) && (p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1)) return p;
     }
     return null; // the page
   };
   const own = scrollerOf(el);
-  const over = (x: number, y: number) => x >= 0 && y >= 0 && x < vw && y < vh && scrollerOf(document.elementFromPoint(x, y)) === own;
+  const over = (x: number, y: number) => x >= 0 && y >= 0 && x < vw && y < vh && scrollerOf(__abDeep.at(x, y)) === own;
   let wheelAt: Point | null = null;
   if (dx || dy) {
     if (over(px, py)) wheelAt = { x: px, y: py };
@@ -226,12 +226,12 @@ type FieldKind = "input" | "textarea" | "editable" | "other";
  * test/live/anti-detect/extra.ts --exp caret), and the start of an editable element.
  */
 function pickField(selector: string): { found: boolean; focused: boolean; kind: FieldKind; len: number; want: [number, number]; box: Box | null } {
-  const el = document.querySelector(selector) as (HTMLElement & { value?: string; selectionStart?: number | null; selectionEnd?: number | null }) | null;
+  const el = __abDeep.query(selector) as (HTMLElement & { value?: string; selectionStart?: number | null; selectionEnd?: number | null }) | null;
   (globalThis as any).__abEl = el;
   if (!el) return { found: false, focused: false, kind: "other", len: 0, want: [0, 0], box: null };
-  const active = document.activeElement;
-  const focused = active === el || (!!active && active !== document.body && el.contains(active));
-  const kind: FieldKind = el.tagName === "TEXTAREA" ? "textarea" : typeof el.value === "string" ? "input" : el.isContentEditable ? "editable" : "other";
+  const active = __abDeep.active();
+  const focused = active === el || (!!active && active !== document.body && __abDeep.inside(el, active));
+  const kind: FieldKind = el.tagName === "TEXTAREA" ? "textarea" : typeof el.value === "string" ? "input" : __abDeep.editable(el) ? "editable" : "other";
   const len = typeof el.value === "string" ? el.value.length : (el.innerText ?? "").length;
   const want: [number, number] = typeof el.selectionStart === "number" && typeof el.selectionEnd === "number" ? [el.selectionStart, el.selectionEnd] : [0, 0];
   const r = el.getBoundingClientRect();
@@ -241,8 +241,8 @@ function pickField(selector: string): { found: boolean; focused: boolean; kind: 
 function fieldState(): { focused: boolean; caret: [number, number] | null } {
   const el = (globalThis as any).__abEl as (HTMLElement & { selectionStart?: number | null; selectionEnd?: number | null }) | null;
   if (!el) return { focused: false, caret: null };
-  const active = document.activeElement;
-  const focused = active === el || (!!active && active !== document.body && el.contains(active));
+  const active = __abDeep.active();
+  const focused = active === el || (!!active && active !== document.body && __abDeep.inside(el, active));
   return { focused, caret: typeof el.selectionStart === "number" && typeof el.selectionEnd === "number" ? [el.selectionStart, el.selectionEnd] : null };
 }
 function scriptFocus(): void { ((globalThis as any).__abEl as HTMLElement | null)?.focus(); }
@@ -250,18 +250,18 @@ function scriptCaret(a: number, b: number): void { ((globalThis as any).__abEl a
 
 /** The element at the point is the kept one (the file input or its label), or inside it: no other element covers it. */
 function hits(x: number, y: number): boolean {
-  const el = (globalThis as any).__abEl as Element | null, at = document.elementFromPoint(x, y);
-  return !!el && !!at && (at === el || el.contains(at));
+  const el = (globalThis as any).__abEl as Element | null, at = __abDeep.at(x, y);
+  return !!el && !!at && __abDeep.inside(el, at);
 }
 
 /** A file input to click (kept as the element), or a visible label of it: the input's box, else the label's (kept instead). */
 function pickFile(selector: string): { found: boolean; box: Box | null; via: "input" | "label" | null } {
-  const el = document.querySelector(selector) as HTMLInputElement | null;
+  const el = __abDeep.query(selector) as HTMLInputElement | null;
   (globalThis as any).__abEl = el;
   if (!el) return { found: false, box: null, via: null };
   const shown = (e: Element) => { const r = e.getBoundingClientRect(); return e.getClientRects().length > 0 && r.width > 0 && r.height > 0; };
   if (shown(el)) { const r = el.getBoundingClientRect(); return { found: true, box: { x: r.left, y: r.top, w: r.width, h: r.height }, via: "input" }; }
-  const label = (el.id ? document.querySelector(`label[for="${el.id}"]`) : null) ?? el.closest("label");
+  const label = (el.id ? (el.getRootNode() as Document | ShadowRoot).querySelector(`label[for="${el.id}"]`) : null) ?? el.closest("label");
   if (label && shown(label)) {
     (globalThis as any).__abEl = label;
     const r = label.getBoundingClientRect();
@@ -726,9 +726,7 @@ export class Hands {
       await this.tab.assertAllowed();
       try {
         // The chooser must be the named input's, never another input's (an off-list frame's input over this one).
-        const { root } = await this.tab.send("DOM.getDocument", { depth: 0 });
-        const { nodeId } = await this.tab.send("DOM.querySelector", { nodeId: root.nodeId, selector });
-        const own = nodeId ? (await this.tab.send("DOM.describeNode", { nodeId })).node.backendNodeId : undefined;
+        const own = await this.tab.nodeOf(selector);
         if (own !== ev.backendNodeId) {
           this.log(`agent-browser setFiles: the click on ${selector} opened another input's file chooser; the files go to ${selector} with no chooser (a site can see that)`);
           return false;

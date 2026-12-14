@@ -492,7 +492,7 @@ function overlayRemove(): boolean {
 
 /** The box of the first element that matches, scrolled into view; null if none. */
 function elementBox(selector: string): { x: number; y: number; width: number; height: number } | null {
-  const el = document.querySelector(selector);
+  const el = __abDeep.query(selector);
   if (!el) return null;
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
   const r = el.getBoundingClientRect();
@@ -501,11 +501,11 @@ function elementBox(selector: string): { x: number; y: number; width: number; he
 
 /** waitFor: the element is there, has a box, and (with `text`) its text or value contains it. */
 function elementReady(selector: string, text: string | null): boolean {
-  const el = document.querySelector(selector) as HTMLElement | null;
+  const el = __abDeep.query(selector);
   if (!el || !el.getClientRects().length) return false;
   if (text === null) return true;
   const value = (el as HTMLInputElement).value;
-  return (typeof value === "string" ? value : el.innerText ?? el.textContent ?? "").includes(text);
+  return (typeof value === "string" ? value : __abDeep.texter(el)(el) ?? el.textContent ?? "").includes(text);
 }
 
 // ---------- waitIdle: the network of the tab and its workers ----------
@@ -829,7 +829,7 @@ class Driver {
     let box = w.box ? stillBox(w.box as Record<string, unknown>)! : undefined;
     if (!box) {
       const r = await this.tab.evaluate((s: string) => {
-        const el = document.querySelector(s);
+        const el = __abDeep.query(s);
         if (!el) return null;
         const b = el.getBoundingClientRect();
         return { x: b.x, y: b.y, width: b.width, height: b.height };
@@ -928,7 +928,7 @@ class Driver {
       const ms = step.duration ?? 900;
       if (typeof step.scroll === "string") {
         const found = await this.tab.evaluate((s: string) => {
-          const el = document.querySelector(s);
+          const el = __abDeep.query(s);
           el?.scrollIntoView({ behavior: "smooth", block: "center" });
           return !!el;
         }, idx(step.scroll));

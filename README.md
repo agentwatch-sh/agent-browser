@@ -503,6 +503,20 @@ keyboard model of board ab-t30.4; with it, about 0.2 to 0.3 s for the first 12 s
   always among allowlisted tabs only. With a tab scope, among the scope's tabs only (see **Tab scopes**).
 - **Cheap reading:** `outline` numbers the interactive elements on screen; `click <tab> #N` clicks one.
   Read with `outline` and `text`; take a screenshot last.
+- **Selectors and open shadow roots:** a selector (`click`, `hover`, `type --into`, `text`, `record`'s targets, and
+  the library's `waitForSelector` and `setFiles`) is `#N` from `outline` or a CSS selector, and it also reaches inside
+  open shadow roots, as Playwright's CSS engine does. The element that `document.querySelector` finds wins, as before;
+  else the first match inside an open shadow root, in composed order (a shadow root's content at its host, a slot's
+  assigned elements at the slot). A space or `>` after a host's part goes into its shadow root (`deep-chat
+  #text-input`, `deep-chat > div`); `+` and `~` stay in one tree, and `:is()`, `:not()` and `:has()` match inside one
+  tree. A selector that `document.querySelector` refuses gives its error, as before. `outline` numbers the interactive
+  elements inside open shadow roots too, in that order (also an editable element with `contenteditable` empty or
+  `plaintext-only`), and `text` holds their text, with a slot's assigned text once, at the slot. On a page with an
+  open shadow root or a slot, `text` (and `outline`'s labels and `click --text`) reads a close copy of `innerText`,
+  not Chrome's own: `text-transform`, the values of form fields and list markers are left out, and spaces and line
+  breaks can differ a little; a page with neither keeps `innerText` as it is. `type` with no
+  `--into` types into the focused field inside an open shadow root too. A closed shadow root stays out of reach: a
+  page script cannot see it. The search stops after 50,000 elements and 16 nested shadow roots.
 - **Isolated world:** every `evaluate` (and so `outline`, `text`, `click`, `fetch` and the rest) runs
   in a private isolated world created with `Page.createIsolatedWorld`, not in the page's main world.
   Our functions and temporaries never touch the page's own `window`, and the page cannot replace the
@@ -1240,8 +1254,8 @@ checked before the tab is touched: the steps, the paths and ffmpeg.
 | `{"waitChange": {"box": {...} \| "selector": "...", "timeoutMs": 60000}}` | wait until the pixels of the box differ from their look at the start of this step (the cursor masked out, as in `waitStill`); it fails at `timeoutMs`. Its event has `changed`. For a value that shows a placeholder first, chain them: an add-on's cell shows "Loading..." and then its values, so `press Enter`, `waitChange` ("Loading..." appears), `waitChange` (the values replace it), `waitStill` (they settle). |
 | `{"eval": "js"}` | escape hatch: runs in agent-browser's isolated world (the page's own globals are not visible there) |
 
-A target is a CSS selector, `#N` from `outline`, or `{"x": .., "y": ..}` in CSS pixels of the recorded
-size. The Sheets grid is a canvas without selectors: go to a cell with the Name Box
+A target is a CSS selector (open shadow roots too: **Selectors and open shadow roots**), `#N` from
+`outline`, or `{"x": .., "y": ..}` in CSS pixels of the recorded size. The Sheets grid is a canvas without selectors: go to a cell with the Name Box
 (`{"click": "#t-name-box"}`, `{"type": "C5"}`, `{"press": "Enter"}`), then type into the grid and use
 the arrow keys. A missing element fails the run with the step's number in the message.
 
@@ -2242,6 +2256,7 @@ discovery also stayed out: the `.vp` paths, the main-checkout lookup, `VP_*` var
 | `src/notify.ts` | the notify hook of `status --notify` |
 | `src/allowlist.ts` | the allowlist: entry checks and host matching |
 | `src/outline.ts` | `outline`, `redact`, `net` |
+| `src/deep.ts` | the page side of the selectors, the focused field and `text` across open shadow roots |
 | `src/record.ts` | `record`: steps, keys, cursor paths, overlay, screencast, encoder |
 | `src/options.ts` | consumer options and their checks |
 | `src/lock.ts` | the lock file of the tab record and of the input |
