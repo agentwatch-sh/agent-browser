@@ -4,13 +4,14 @@
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ControlDoor, type Admit, type Handler } from "../src/service/control.ts";
 import { Stage1a } from "../src/service/service.ts";
 import { Stage1c } from "../src/service/stage1c.ts";
 import { ProgramsPart } from "../src/service/programs/part.ts";
 import type { ProgramKind } from "../src/service/programs/item.ts";
+import { PROGRAM_TEXT, PROGRAM_WHY } from "../src/service/programs/texts.ts";
 import { DAEMON_HELLO, daemonClient } from "./fake-daemon.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -94,4 +95,63 @@ test("a bad programs keeps the old snapshot: the items, the sessions and the end
   assert.deepEqual(st.data.programs.map((r: any) => r.scope), [good.programs[0].scope]);
   assert.deepEqual(st.data.sessions.map((r: any) => r.scope), ["a1"], "the old sessions stay");
   assert.equal(((await s.handle({ t: "req", id: "ep", op: "endpoint", by: DAEMON, scope: good.programs[0].scope } as any)) as any).data.url, `ws+unix://${AGENT_DOOR}:/devtools/browser/${good.programs[0].scope}`);
+});
+
+// ------------------------------------------------------------------ the item at the check's end; the removal's record
+
+const ITEM = V.linux.find((l: any) => l.req.op === "set_sessions" && l.res.ok && l.req.programs?.length === 1).req;
+const snapshot = (programs: unknown[]) => ({ ...ITEM, id: "s", programs }) as any;
+const fakePeer = () => ({ pid: 4321 }) as any;
+
+test("rule 4's item: an item that a set_sessions changes during the check's queries refuses the peer (changed), with no admit; at the upgrade, recheck refuses a peer whose item changed since its check and passes the same item", async () => {
+  const p = ITEM.programs[0];
+  let release!: () => void;
+  const part = new ProgramsPart({ feature: true, log: () => {}, kind: "unit", repoOn: () => true,
+    check: () => new Promise((r) => { release = () => r({ ok: true, runs: true }); }) });
+  part.setSessions(snapshot([p]));
+  const peer = fakePeer();
+  const pending = part.admit(p.scope, peer);
+  part.setSessions(snapshot([{ ...p, argv: [...p.argv, "--other"] }]));
+  release();
+  assert.deepEqual(await pending, [403, PROGRAM_TEXT.rule(p.name, 4, PROGRAM_WHY.item)]);
+  const row = () => part.rows()[0];
+  assert.deepEqual([row().last_refusal?.reason, row().last_admit], ["changed", null]);
+  // The same item: the peer passes, and recheck at its upgrade passes; a change after the check refuses it there.
+  const again = part.admit(p.scope, peer);
+  release();
+  assert.equal(await again, null);
+  assert.equal(part.recheck(p.scope, peer), null);
+  const later = fakePeer();
+  const third = part.admit(p.scope, later);
+  release();
+  assert.equal(await third, null);
+  part.setSessions(snapshot([{ ...p, unit: "other.service" }]));
+  assert.deepEqual(part.recheck(p.scope, later), [403, PROGRAM_TEXT.rule(p.name, 4, PROGRAM_WHY.item)]);
+  assert.equal(row().last_refusal?.reason, "changed");
+  assert.deepEqual(part.recheck(p.scope, fakePeer()), [403, PROGRAM_TEXT.rule(p.name, 4, PROGRAM_WHY.item)], "a peer with no check");
+});
+
+test("the removal's record: a record that cannot be written after the folder went answers \"not all removed\" and keeps the key; a record of another form counts as empty, with a log line", async () => {
+  const dir = tempDir("ab-prog-rm-");
+  mkdirSync(join(dir, "profiles", "x"), { recursive: true });
+  const key = ITEM.programs[0].key;
+  const record = join(dir, "programs-removing.json");
+  const logs: string[] = [];
+  const part = new ProgramsPart({ feature: true, log: (l) => logs.push(l), kind: "unit", state: dir,
+    // The folder goes, and a folder takes the record's place, so the next write of the record fails.
+    removeFolder: async () => { rmSync(record, { force: true }); mkdirSync(join(record, "in-the-way"), { recursive: true }); return null; } });
+  const a = await part.ops.program_remove({ t: "req", id: "r", op: "program_remove", by: OPERATOR, program: key } as any) as any;
+  assert.match(a.error, new RegExp(`^The profile ${key} of the program was not all removed: the record of the removals cannot be written \\(E[A-Z]+\\); its key stays reserved`));
+  part.setSessions(snapshot([ITEM.programs[0]]));
+  assert.equal(part.rows()[0].removing, true, "the key stays reserved");
+  assert.equal(part.byKey(key), null, "no profile, so a send gets no profile of that name");
+  // A record of another form at the start: empty, and a log line.
+  const other = tempDir("ab-prog-rec-");
+  writeFileSync(join(other, "programs-removing.json"), JSON.stringify({ keys: [key, "not a key"] }));
+  const logs2: string[] = [];
+  const second = new ProgramsPart({ feature: true, log: (l) => logs2.push(l), kind: "unit", state: other, removeFolder: async () => { throw new Error("no delete at all"); } });
+  await second.start();
+  second.setSessions(snapshot([ITEM.programs[0]]));
+  assert.equal(second.rows()[0].removing, false, "no key from a record of another form");
+  assert.ok(logs2.some((l) => l.includes("it counts as empty")), logs2.join("\n"));
 });

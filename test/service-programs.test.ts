@@ -15,11 +15,15 @@ import { CDPConnection } from "../src/cdp.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { CAP_PROGRAMS_TEXT } from "../src/service/profiles/registry.ts";
+import { CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { programKey, PROGRAMS_FEATURE } from "../src/service/programs/item.ts";
 import { PROGRAM_SENTENCE, PROGRAM_TEXT, PROGRAM_WHY, REMOVE_TEXT } from "../src/service/programs/texts.ts";
 import { NOT_READY } from "../src/relay/model.ts";
+import { REMOTE_ONLY_MCP } from "../src/relay/endpoint.ts";
+import { sessionRefusal } from "../src/relay/peer.ts";
+import { systemdProgramQuery } from "../src/service/programs/check.ts";
+import { request as httpRequest } from "node:http";
 import { STARTS_HELD_TEXT } from "../src/service/starts-held.ts";
 import { raw } from "./fake-bridge.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -74,7 +78,7 @@ function shimOn(path: string, features: string[]) {
 }
 type Shim = ReturnType<typeof shimOn>;
 
-export type SvcOptions = { repoScopes?: boolean; features?: string[]; programs?: ServiceOptions["programs"]; before?: (w: World, dir: string) => void };
+export type SvcOptions = { repoScopes?: boolean; features?: string[]; programs?: ServiceOptions["programs"]; before?: (w: World, dir: string) => void; extra?: Partial<ServiceOptions> };
 
 async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: SvcOptions = {}) {
   const w = new World();
@@ -98,6 +102,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: Svc
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
     ...(o.programs ? { programs: o.programs } : {}),
+    ...o.extra,
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -192,7 +197,7 @@ test("the cap counts a program's Chrome as a repo profile's: a program's Chrome 
   try {
     await until(() => !x.onProfile(x.profileOf(p.key)) && x.events.slice(mark).some((e) => e.ev === "stopped"), "the program's Chrome stops for the cap", 20_000);
     assert.deepEqual(x.events.slice(mark).filter((e) => e.ev === "stopped"), [{ t: "ev", ev: "stopped", reason: "cap", profile: p.key }]);
-    assert.equal(await x.profiles!.registry.wake(p.key, { agent: true }), CAP_PROGRAMS_TEXT);
+    assert.equal(await x.profiles!.registry.wake(p.key, { agent: true }), CAP_TEXT);
   } finally { await a1.close(); }
 });
 
@@ -228,12 +233,18 @@ const END = `process.stdin.on("end", () => process.exit(0)); process.stdin.resum
 /** The program and its child: each prints its pid and starts the next script with the rest of its arguments. */
 const HOP = (name: string) => `const { spawn } = require("node:child_process"); console.log(JSON.stringify({ ${name}: process.pid })); spawn(process.execPath, ["-e", ...process.argv.slice(1)], { stdio: "inherit" }); ${END}`;
 const PROGRAM = HOP("program"), MIDDLE = HOP("middle");
+/** A double fork: the driver starts detached, and its parent exits at once, so the driver's parent is a subreaper. */
+const ORPHAN = `const { spawn } = require("node:child_process"); spawn(process.execPath, ["-e", ...process.argv.slice(1)], { stdio: "inherit", detached: true }).unref(); process.exit(0);`;
 /** The driver: one WebSocket upgrade of the agent door's scope; it prints the answer's status and body, and holds a 101's connection. */
-const DRIVER = `const [sock, scope] = process.argv.slice(1); const s = require("node:net").connect(sock); let buf = "", told = false;
-s.on("connect", () => s.write("GET /devtools/browser/" + scope + " HTTP/1.1\\r\\nHost: x\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n"));
-const tell = () => { const i = buf.indexOf("\\r\\n\\r\\n"); if (told || i < 0) return; const head = buf.slice(0, i), status = Number(head.split(" ")[1]), body = buf.slice(i + 4), len = /Content-Length: (\\d+)/i.exec(head);
-  if (status !== 101 && len && Buffer.byteLength(body) < Number(len[1])) return; told = true; console.log(JSON.stringify({ driver: process.pid, status, body: status === 101 ? "" : body })); };
-s.on("data", (d) => { buf += d; tell(); }); s.on("end", tell); s.on("error", () => {}); ${END}`;
+const DRIVER = `const [sock, scope, mode] = process.argv.slice(1); const s = require("node:net").connect(sock); let buf = "", told = false;
+s.on("connect", () => s.write("GET /devtools/browser/" + scope + " HTTP/1.1\\r\\nHost: x\\r\\n" + (mode === "plain" ? "Connection: close\\r\\n\\r\\n" : "Upgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n")));
+let closed = false;
+const dechunk = (b) => { let out = "", i = 0; for (;;) { const j = b.indexOf("\\r\\n", i); if (j < 0) return out; const n = parseInt(b.slice(i, j), 16); if (!n) return out; out += b.slice(j + 2, j + 2 + n); i = j + 4 + n; } };
+const tell = () => { const i = buf.indexOf("\\r\\n\\r\\n"); if (told || i < 0) return; const head = buf.slice(0, i), status = Number(head.split(" ")[1]), len = /Content-Length: (\\d+)/i.exec(head), chunked = /Transfer-Encoding: chunked/i.test(head);
+  let body = buf.slice(i + 4); if (status !== 101 && ((len && Buffer.byteLength(body) < Number(len[1])) || (chunked && !closed))) return; if (chunked) body = dechunk(body);
+  told = true; console.log(JSON.stringify({ driver: process.pid, status, body: status === 101 ? "" : body })); };
+s.on("data", (d) => { buf += d; tell(); }); s.on("end", () => { closed = true; tell(); }); s.on("error", () => {});
+let ended = false; process.stdin.on("end", () => { ended = true; if (told) process.exit(0); }); process.stdin.resume(); setInterval(() => { if (ended && told) process.exit(0); }, 100);`;
 
 const trees: ChildProcess[] = [];
 const treePids: number[] = [];
@@ -242,8 +253,9 @@ after(() => {
   for (const pid of treePids) try { process.kill(pid, "SIGKILL"); } catch {}
 });
 /** A program's tree (program, a child with another command, the driver) that connects to `scope`; its item's argv is `argvOf(...)`. */
-function connectTree(sock: string, scope: string, named?: { pids: Map<string, number>; name: string }): Promise<{ child: ChildProcess; program: number; driver: number; status: number; body: string }> {
-  const child = spawn(NODE, ["-e", PROGRAM, MIDDLE, DRIVER, sock, scope], { stdio: ["pipe", "pipe", "inherit"] });
+function connectTree(sock: string, scope: string, named?: { pids: Map<string, number>; name: string }, o: { mode?: "plain"; orphan?: boolean } = {}): Promise<{ child: ChildProcess; program: number; driver: number; status: number; body: string }> {
+  const args = o.orphan ? ["-e", ORPHAN, DRIVER, sock, scope] : ["-e", PROGRAM, MIDDLE, DRIVER, sock, scope, ...(o.mode ? [o.mode] : [])];
+  const child = spawn(NODE, args, { stdio: ["pipe", "pipe", "inherit"] });
   trees.push(child);
   // The service manager names the program (this child) before its driver connects.
   if (named) named.pids.set(named.name, child.pid!);
@@ -251,18 +263,18 @@ function connectTree(sock: string, scope: string, named?: { pids: Map<string, nu
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`no answer in 60 s: ${JSON.stringify(got)}`)), 60_000);
     createInterface({ input: child.stdout! }).on("line", (l) => {
-      const o = JSON.parse(l);
-      for (const k of ["program", "middle", "driver"]) if (typeof o[k] === "number") treePids.push(o[k]);
-      Object.assign(got, o);
-      if (got.status !== undefined && got.program !== undefined) { clearTimeout(t); resolve({ child, program: got.program, driver: got.driver, status: got.status, body: got.body }); }
+      const line = JSON.parse(l);
+      for (const k of ["program", "middle", "driver"]) if (typeof line[k] === "number") treePids.push(line[k]);
+      Object.assign(got, line);
+      if (got.status !== undefined && (o.orphan || got.program !== undefined)) { clearTimeout(t); resolve({ child, program: got.program, driver: got.driver, status: got.status, body: got.body }); }
     });
   });
 }
-const argvOf = (sock: string, scope: string) => [NODE, "-e", PROGRAM, MIDDLE, DRIVER, sock, scope];
+const argvOf = (sock: string, scope: string, mode?: "plain") => [NODE, "-e", PROGRAM, MIDDLE, DRIVER, sock, scope, ...(mode ? [mode] : [])];
 /** The program's item whose command is the tree's, and the query's pid of its unit: the program of the last tree. */
-function bound(x: { dir: string }, name: string, o: { sign_in?: "seed" | "send" | "none"; unit?: string } = {}) {
+function bound(x: { dir: string }, name: string, o: { sign_in?: "seed" | "send" | "none"; unit?: string; mode?: "plain" } = {}) {
   const sock = join(x.dir, "cdp.sock"), p = prog(name, o);
-  return { ...p, exe: NODE, argv: argvOf(sock, p.scope) };
+  return { ...p, exe: NODE, argv: argvOf(sock, p.scope, o.mode) };
 }
 const query = (pids: Map<string, number>): NonNullable<NonNullable<ServiceOptions["programs"]>["query"]> => async (item) => ({ ok: true, pid: pids.get(item.name) ?? 0, id: item.unit ?? null });
 
@@ -340,7 +352,7 @@ test("the order after the check: a peer that passed gets the program's 503s in C
   await x.config({ max_profiles: 1 });
   const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
   try {
-    assert.deepEqual(await tryOnce(), [503, CAP_PROGRAMS_TEXT]);
+    assert.deepEqual(await tryOnce(), [503, CAP_TEXT]);
     assert.equal(row().last_refusal.reason, "cap");
   } finally { await a1.close(); }
   // A reserved unit: the refusal comes before rule 1's query, so runs stays.
@@ -533,4 +545,105 @@ test("the rows of status: one for each item in the items' order, with no URL, pa
   assert.equal(rows()[1].last_refusal.reason, "not_ready");
   const text = JSON.stringify(rows());
   for (const s of [NODE, sock, "ws+unix", "/devtools/"]) assert.ok(!text.includes(s), `no ${s} in a row`);
+});
+
+// ------------------------------------------------------------------ the review's round: the item at the check's end, the real accept path
+
+test("rule 4's item through the agent door: a set_sessions that changes the item while the check's query waits refuses the peer with rule 4's item text (changed), and no Chrome starts", { skip: linux, timeout: 120_000 }, async (t) => {
+  const pids = new Map<string, number>();
+  const q = query(pids);
+  let hold: Promise<void> | null = null;
+  const x = await svc(t, { programs: { query: async (item) => { if (hold) { const h = hold; hold = null; await h; } return q(item); }, ownPids: async () => [0, 0] } });
+  const p = bound(x, "mj-worker");
+  x.watch(p.key);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p]);
+  let release!: () => void;
+  hold = new Promise((r) => { release = r; });
+  const tree = connectTree(join(x.dir, "cdp.sock"), p.scope, { pids, name: p.name });
+  await until(() => hold === null, "the check's query waits", 20_000);
+  await x.sessions([], [{ ...p, argv: [...p.argv, "--new"] }]);
+  release();
+  const r = await tree;
+  r.child.stdin!.end();
+  assert.deepEqual([r.status, r.body], [403, PROGRAM_TEXT.rule(p.name, 4, PROGRAM_WHY.item)]);
+  const row = (x.state.status() as any).programs[0];
+  assert.deepEqual([row.last_refusal.reason, row.last_admit], ["changed", null]);
+  assert.deepEqual(x.w.named("chromium"), [], "no Chrome starts");
+});
+
+/** A plain GET of the agent door's `path` from this process (the service itself): its status and body. */
+function plainGet(sock: string, path: string): Promise<[number, string]> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ socketPath: sock, path, method: "GET" }, (res) => { let b = ""; res.on("data", (d) => { b += d; }); res.on("end", () => resolve([res.statusCode!, b])); });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+test("the real accept path refuses each peer with its text and its word, and starts no Chrome: a stranger of this user outside the tree, a changed command, a unit whose Id (a fake systemctl's) is reserved, a plain request (the program's after its check, and the service's own), and the remote shape of a prog. scope", { skip: linux, timeout: 180_000 }, async (t) => {
+  const pids = new Map<string, number>();
+  const q = query(pids);
+  const dir = tempDir("programs-systemctl-");
+  const systemctl = join(dir, "systemctl");
+  writeFileSync(systemctl, "#!/bin/sh\nprintf 'Id=agent-browser.service\\nMainPID=4242\\n'\n");
+  chmodSync(systemctl, 0o700);
+  const x = await svc(t, { programs: { query: (item) => (item.name === "aliased" ? systemdProgramQuery(item.unit!, { systemctl }) : q(item)), ownPids: async () => [0, 0] } });
+  const sock = join(x.dir, "cdp.sock");
+  const p = bound(x, "mj-worker"), changed = bound(x, "changed"), aliased = bound(x, "aliased"), plain = bound(x, "plainer", { mode: "plain" });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p, { ...changed, argv: [...changed.argv, "--more"] }, aliased, plain]);
+  const word = (scope: string) => (x.state.status() as any).programs.find((r: any) => r.scope === scope).last_refusal?.reason ?? null;
+  const once = async (scope: string, name?: string, o: { mode?: "plain"; orphan?: boolean } = {}) => {
+    const r = await connectTree(sock, scope, name ? { pids, name } : undefined, o);
+    r.child.stdin!.end();
+    return [r.status, r.body];
+  };
+  // The program of p runs (its tree's program), and a stranger outside every tree connects.
+  const holder = await connectTree(sock, "prog.nothing", { pids, name: p.name });
+  assert.deepEqual([holder.status, holder.body], [503, NOT_READY.noList], "a prog. scope with no item");
+  assert.deepEqual(await once(p.scope, undefined, { orphan: true }), [403, PROGRAM_TEXT.rule(p.name, 2, PROGRAM_WHY.notInTree)]);
+  assert.equal(word(p.scope), "not_in_tree");
+  holder.child.stdin!.end();
+  assert.deepEqual(await once(changed.scope, changed.name), [403, PROGRAM_TEXT.rule(changed.name, 3, PROGRAM_WHY.argv)]);
+  assert.equal(word(changed.scope), "command_changed");
+  assert.deepEqual(await once(aliased.scope, aliased.name), [403, PROGRAM_TEXT.reservedName(aliased.name, "agent-browser.service")]);
+  assert.equal(word(aliased.scope), "reserved");
+  // A plain request: the program's passes the check, then gets the relay's answer (no start at a use); the service's own fails rule 2.
+  assert.deepEqual(await once(plain.scope, plain.name, { mode: "plain" }), [503, NOT_READY.link]);
+  assert.equal(word(plain.scope), "not_ready");
+  assert.equal(typeof (x.state.status() as any).programs.find((r: any) => r.scope === plain.scope).last_admit, "string", "the check passed");
+  assert.deepEqual(await plainGet(sock, `/devtools/browser/${plain.scope}`), [403, PROGRAM_TEXT.rule(plain.name, 2, PROGRAM_WHY.service)]);
+  assert.equal(word(plain.scope), "service");
+  // The remote shape: C11's step 3 gives the remote scope's 403 before the program's steps, so no check runs.
+  assert.deepEqual(await once(`${p.scope}/s1`, p.name), [403, REMOTE_ONLY_MCP]);
+  assert.equal(word(p.scope), "not_in_tree", "no check of the program ran");
+  assert.deepEqual(x.w.named("chromium"), [], "no Chrome starts");
+});
+
+test("the carrier of the remote MCP path gets C11's step 2 answers for a prog. scope (the session's 403 with its pid, the remote scope's 403 for the remote shape), with no check of the program and no Chrome", { skip: linux, timeout: 120_000 }, async (t) => {
+  const dir = tempDir("programs-carrier-");
+  const commandFile = join(dir, "gateway-command.json");
+  const gw = { pid: 0 };
+  const x = await svc(t, { programs: { query: async () => ({ ok: true, pid: 0, id: null }), ownPids: async () => [0, 0] },
+    extra: { mcp: { listen: { port: 0 } }, gateway: { mainPid: async () => gw.pid, commandFile } } });
+  assert.ok(x.logs.some((l) => l.includes("the agent door has the carrier rule of the remote MCP path")), x.logs.filter((l) => l.includes("carrier")).join("\n"));
+  const p = prog("mj-worker");
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p]);
+  const sock = join(x.dir, "cdp.sock");
+  const asGateway = (scope: string): Promise<[number, string, number]> => {
+    writeFileSync(commandFile, JSON.stringify({ v: 1, interpreter: NODE, args: ["-e", DRIVER, sock, scope] }), { mode: 0o600 });
+    const child = spawn(NODE, ["-e", DRIVER, sock, scope], { stdio: ["pipe", "pipe", "inherit"] });
+    trees.push(child);
+    gw.pid = child.pid!;
+    treePids.push(child.pid!);
+    return new Promise((resolve) => createInterface({ input: child.stdout! }).once("line", (l) => { const o = JSON.parse(l); child.stdin!.end(); resolve([o.status, o.body, child.pid!]); }));
+  };
+  const [status, body, pid] = await asGateway(p.scope);
+  assert.deepEqual([status, body], [403, sessionRefusal(pid)]);
+  const remote = await asGateway(`${p.scope}/s1`);
+  assert.deepEqual([remote[0], remote[1]], [403, REMOTE_ONLY_MCP]);
+  assert.equal((x.state.status() as any).programs[0].last_refusal, null, "no check of the program ran");
+  assert.deepEqual(x.w.named("chromium"), [], "no Chrome starts");
 });

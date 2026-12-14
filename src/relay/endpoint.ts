@@ -149,6 +149,8 @@ export type RelayPrograms = {
   check(scope: string, peer: Peer): Promise<[number, string] | [503, string, number] | null>;
   /** The answer of a request that passed the check, null for its upgrade: then the hook that its connection's close calls, if any. */
   done(scope: string, answer: [number, string] | null): (() => void) | undefined;
+  /** Right before the upgrade of a peer that passed the check: its refusal when the scope's item changed since, else null. */
+  recheck?(scope: string, peer: Peer): [number, string] | null;
 };
 /** admit's mark of a program's scope after step 3: the check runs, then admit again with the program's flag. */
 type ProgramMark = { program: string; peer: Peer };
@@ -253,11 +255,15 @@ function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, g
   // is not ready; once it passed, the scope takes steps 4, 5, 7 and 8 with no session check.
   const prog = program !== undefined && program.is(scope);
   if (prog && !program.passed) {
-    if (carrier !== undefined) return [403, sessionRefusal(carrier)];
-    if (!gate) return [503, NOT_READY.noList];
+    // Steps 2 and 3 as for each scope: a scope of the remote shape gets the remote scope's 403 there.
+    const remote = REMOTE_SCOPE.test(scope);
+    if (carrier !== undefined) return [403, remote ? REMOTE_ONLY_MCP : sessionRefusal(carrier)];
+    if (!gate) return remote ? [403, REMOTE_ONLY_MCP] : [503, NOT_READY.noList];
     if (gate.failed !== null) return [503, NOT_READY.cannotRead];
     const peer = gate.peerOf(req.socket);
-    return peer ? { program: scope, peer } : [403, PEER_UNREAD];
+    if (!peer) return [403, PEER_UNREAD];
+    if (remote && (!tickets || peer.pid !== tickets.pid)) return [403, REMOTE_ONLY_MCP];
+    return { program: scope, peer };
   }
   // The model of the scope (board ab-4wh.3): the blanket scope's is the blanket Chrome's, each other scope's the main one.
   // With repo profiles, a scope of a profile gets that profile's model (C11, the repo profiles).
@@ -483,6 +489,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     function upgrade(a: Exclude<ReturnType<typeof admit>, ProgramMark> | [503, string, number]): void {
       // The check runs once, at the upgrade: the peer's pidfd closes now, in every path.
       waiting.delete(socket);
+      const peer = gate?.peerOf(req.socket) ?? null;
       gate?.release(socket);
       if (ended || socket.destroyed) { socket.destroy(); return; }
       const refuse = (status: number, body: string, extra = "") => {
@@ -492,6 +499,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       if (Array.isArray(a)) { refuse(a[0], a[1], typeof a[2] === "number" ? `Retry-After: ${a[2]}\r\n` : ""); return; }
       const held = leaseRefusal(o.lease, a.scope);
       if (held) { refuse(503, held.body, `Retry-After: ${held.retryAfter}\r\n`); return; }
+      const changed = program !== undefined && peer !== null ? programs!.recheck?.(program, peer) ?? null : null;
+      if (changed) { refuse(changed[0], changed[1]); return; }
       wss.handleUpgrade(req, socket, head, (ws) => {
         const closed = program !== undefined ? programs!.done(program, null) : undefined;
         if (closed) ws.once("close", closed);

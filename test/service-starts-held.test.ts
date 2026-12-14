@@ -20,7 +20,7 @@ import { Owner, type UnitState } from "../src/service/unit/owner.ts";
 import { STATE_TEXTS, UnitPart } from "../src/service/unit/part.ts";
 import { writeJsonDurable } from "../src/service/unit/record.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { CAP_PROGRAMS_TEXT, CAP_RETRY_AFTER_S } from "../src/service/profiles/registry.ts";
+import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
 import { RemoteMcp } from "../src/service/mcp/remote.ts";
 import type { McpHandler } from "../src/service/mcp/port.ts";
@@ -537,8 +537,7 @@ test("repo mode: when a gate holds and every profile is in use at the cap, a use
   await x.config({ max_profiles: 1, starts_held: null });
   const cap = await raw(x.url("b1"));
   cap.ws?.close();
-  // The hello lists programs beside repo_profiles, so the cap's refusal names programs (C12, the programs: the cap).
-  assert.deepEqual([cap.status, cap.body, retryOf(cap)], [503, CAP_PROGRAMS_TEXT, CAP_RETRY_AFTER_S]);
+  assert.deepEqual([cap.status, cap.body, retryOf(cap)], [503, CAP_TEXT, CAP_RETRY_AFTER_S]);
   assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome of B");
   assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome runs on");
 });

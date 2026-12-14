@@ -19,7 +19,7 @@ import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { CAP_PROGRAMS_TEXT } from "../src/service/profiles/registry.ts";
+import { CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import { markSessions, SESSIONS_RETRY_MS, sessionsMark } from "../src/service/unit/sessions.ts";
 import { boxCause, START_NONE_TEXT, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
@@ -584,8 +584,7 @@ test("the cap: with every running profile in use, another repo's use gets C11's 
   try {
     await x.sessions([item("a1", "acme/web", GONE), item("b1", "other/tool")]);
     const b1 = await raw(x.url("b1"));
-    // The hello lists programs beside repo_profiles, so the cap's refusal names programs (C12, the programs: the cap).
-    assert.deepEqual([b1.status, b1.body, b1.headers?.["retry-after"]], [503, CAP_PROGRAMS_TEXT, "60"]);
+      assert.deepEqual([b1.status, b1.body, b1.headers?.["retry-after"]], [503, CAP_TEXT, "60"]);
     assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome of B");
     assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome runs on");
     assert.ok((x.state.status() as any).operator_text.includes(V.texts.operatorCap.replace("<key>", B).replace("<count>", "1").replace("<max>", "1")));

@@ -26,6 +26,7 @@ export const PROGRAM_WHY = {
   peer: "the peer changed during the check",
   peerRead: "the service cannot read the peer and hold its pidfd",
   pid: "the program's pid changed during the check",
+  item: "the program's item changed during the check",
 } as const;
 
 /** The operator's sentences (C12, the list; the removal). */

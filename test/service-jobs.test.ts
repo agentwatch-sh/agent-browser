@@ -32,7 +32,7 @@ import { tempDir } from "./temp-dirs.ts";
 import { CDPConnection } from "../src/cdp.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
 import { FIRST_USE_TEXT, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { CAP_PROGRAMS_TEXT } from "../src/service/profiles/registry.ts";
+import { CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { HISTORY_FILE } from "../src/service/unit/unit.ts";
 import { sessionsMark } from "../src/service/unit/sessions.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
@@ -1516,8 +1516,7 @@ test("the cap and the jobs profile: no cap sentence of jobs while no job is queu
   await until(() => x.gate.opened === 1, "the job's run once acme.web is idle", 30_000);
   assert.equal(x.onProfile(x.profileOf(ACME)), undefined, "the idle profile stopped for the start of jobs");
   const refused = await raw(x.url("a1"));
-  // The hello lists programs beside repo_profiles, so the cap's refusal names programs (C12, the programs: the cap).
-  assert.deepEqual([refused.status, refused.body, refused.headers?.["retry-after"]], [503, CAP_PROGRAMS_TEXT, "60"]);
+  assert.deepEqual([refused.status, refused.body, refused.headers?.["retry-after"]], [503, CAP_TEXT, "60"]);
   assert.ok(x.onProfile(x.profileOf("jobs")), "the jobs Chrome runs on during its job");
   x.gate.open();
   await until(() => x.job(id).state === "done", "the job's end", 30_000);
@@ -1586,7 +1585,7 @@ test("a job is a use of jobs from its start, also before its tab opens: the cap 
   await until(() => x.job(id).state === "running", "the job's run", 30_000);
   assert.equal(x.profiles!.registry.has("jobs")!.inUse(), true, "a use before the job's tab");
   const refused = await raw(x.url("a1"));
-  assert.deepEqual([refused.status, refused.body], [503, CAP_PROGRAMS_TEXT]);
+  assert.deepEqual([refused.status, refused.body], [503, CAP_TEXT]);
   assert.ok(x.onProfile(x.profileOf("jobs")), "the jobs Chrome runs on");
   go();
   await until(() => x.gate.opened === 1, "the job's tab", 30_000);

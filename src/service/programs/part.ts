@@ -12,15 +12,15 @@ import { errorKind, writeJson } from "../lists/files.ts";
 import { profilesDir } from "../unit/paths.ts";
 import type { ServicePart } from "../part.ts";
 import type { ProfileScope } from "../profiles/part.ts";
-import { isCapText } from "../profiles/registry.ts";
+import { CAP_TEXT } from "../profiles/registry.ts";
 import { listNameFor, normalizeRepo, UNREAD_LIST } from "../lists/hosts.ts";
 import { STARTS_HELD_TEXT, type HeldAnswer } from "../starts-held.ts";
 import { isoOf } from "../unit/part.ts";
 import { NOT_READY } from "../../relay/model.ts";
 import type { Peer } from "../../relay/peer.ts";
 import type { ProgramVerdict } from "./check.ts";
-import { PROGRAM_KEY, programKind, programsBreak, PROGRAMS_FEATURE, REMOVE_STILL_LISTED, type ProgramItem, type ProgramKind, type ProgramRow } from "./item.ts";
-import { PROGRAM_SENTENCE, PROGRAM_TEXT, REMOVE_TEXT, type ProgramWord } from "./texts.ts";
+import { PROGRAM_KEY, PROGRAM_PREFIX, programKind, programsBreak, PROGRAMS_FEATURE, REMOVE_STILL_LISTED, type ProgramItem, type ProgramKind, type ProgramRow } from "./item.ts";
+import { PROGRAM_SENTENCE, PROGRAM_TEXT, PROGRAM_WHY, REMOVE_TEXT, type ProgramWord } from "./texts.ts";
 
 /** C12, the removal: the record of the keys whose removal runs or failed, in the state folder (mode 0600). */
 export const REMOVING_FILE = "programs-removing.json";
@@ -82,13 +82,16 @@ function wordOf(status: number, text: string): ProgramWord | null {
   if (text === NOT_READY.noList) return "no_list";
   if (text.startsWith("The agent browser is held by another session's recording")) return "lease";
   if (text === STARTS_HELD_TEXT.quiet || text === STARTS_HELD_TEXT.battery || text.startsWith(HELD_UNTIL)) return "held";
-  if (isCapText(text)) return "cap";
+  if (text === CAP_TEXT) return "cap";
   if (text === PROGRAM_TEXT.noProfiles) return "no_profiles";
   return "not_ready";
 }
 
 /** What the service keeps of a program's scope for its row (C12, the status), from its start on. */
 type Seen = { runs: boolean | null; connections: number; last_admit: string | null; last_refusal: { reason: ProgramWord; at: string } | null };
+
+/** What the check binds of an item (C12, rule 4: the scope's item is the same at the check's end): its key, unit or label, exe and argv. */
+const bindingOf = (x: ProgramItem) => JSON.stringify([x.key, x.unit ?? null, x.label ?? null, x.exe, x.argv]);
 
 /** An item with only the fields that C12 names: the service ignores a field of an item that it does not know. */
 function own(x: ProgramItem, kind: ProgramKind): ProgramItem {
@@ -108,6 +111,8 @@ export class ProgramsPart implements ServicePart {
   /** The scope of the last item of each key (the removal closes its tabs). */
   private readonly scopes = new Map<string, string>();
   private chain: Promise<unknown> = Promise.resolve();
+  /** The binding of the item that each peer passed the check with, until its upgrade (recheck). */
+  private readonly passed = new WeakMap<Peer, string>();
 
   constructor(o: ProgramsPartOptions) {
     this.o = o;
@@ -157,9 +162,11 @@ export class ProgramsPart implements ServicePart {
     let keys: string[] = [];
     try {
       const v = JSON.parse(readFileSync(this.recordPath(), "utf8"));
-      keys = Array.isArray(v?.keys) ? v.keys.filter((k: unknown): k is string => typeof k === "string" && PROGRAM_KEY.test(k)) : [];
+      const form = v !== null && typeof v === "object" && Array.isArray(v.keys) && v.keys.every((k: unknown) => typeof k === "string" && PROGRAM_KEY.test(k));
+      if (form) keys = [...new Set<string>(v.keys)];
+      else this.o.log("programs: the record of the removals is not {\"keys\":[...]} of programs' keys; it counts as empty");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.o.log(`programs: the record of the removals cannot be read (${errorKind(e)})`);
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.o.log(`programs: the record of the removals cannot be read (${errorKind(e)}); it counts as empty`);
     }
     for (const k of keys) this.removing.set(k, null);
     if (keys.length > 0) { this.o.changed?.(); await this.serial(() => this.deleteEach(keys)); }
@@ -191,7 +198,7 @@ export class ProgramsPart implements ServicePart {
       const w = `the record of the removals cannot be written (${errorKind(e)})`;
       this.removing.set(key, w);
       this.o.log(`programs: the profile ${key} is deleted, but ${w}; its key stays reserved`);
-      return null;
+      return w;
     }
     this.removing.delete(key);
     this.o.log(`programs: the profile ${key} of a removed program is deleted`);
@@ -298,7 +305,11 @@ export class ProgramsPart implements ServicePart {
     const s = this.seenOf(x.scope);
     if (v.runs !== undefined) s.runs = v.runs;
     if (!v.ok) { this.refused(x, v.word, v.reason); return [403, v.text]; }
+    // A set_sessions during the check's queries can have changed the item: the peer passed the old one's check only.
+    const changed = this.changedSince(x);
+    if (changed) return changed;
     s.last_admit = this.now();
+    this.passed.set(peer, bindingOf(x));
     const stop = (word: ProgramWord, a: DoorAnswer): DoorAnswer => { this.refused(x, word, a[1]); return a; };
     if (this.o.repoOn?.() !== true) return stop("no_profiles", [503, PROGRAM_TEXT.noProfiles]);
     if (this.removing.has(x.key)) return stop("removing", [503, PROGRAM_TEXT.removing(x.name)]);
@@ -308,6 +319,29 @@ export class ProgramsPart implements ServicePart {
     const held = this.o.held?.(x.key) ?? null;
     if (held) return stop("held", [503, held.text, held.retryAfter]);
     return null;
+  }
+
+  /** The refusal (rule 4) when the scope's item now is not `x` as the check bound it, else null. */
+  private changedSince(x: ProgramItem): DoorAnswer | null {
+    const now = this.items.find((i) => i.scope === x.scope);
+    if (now && bindingOf(now) === bindingOf(x)) return null;
+    this.refused(x, "changed", `rule 4: ${PROGRAM_WHY.item}`);
+    return [403, PROGRAM_TEXT.rule(x.name, 4, PROGRAM_WHY.item)];
+  }
+
+  /**
+   * Right before the upgrade of a peer that passed the check (after the start at a use, which can wait): the refusal when
+   * the scope's item is no longer the one that the peer passed with, else null.
+   */
+  recheck(scope: string, peer: Peer): [number, string] | null {
+    const bound = this.passed.get(peer);
+    this.passed.delete(peer);
+    const now = this.items.find((i) => i.scope === scope);
+    if (now && bound !== undefined && bindingOf(now) === bound) return null;
+    const name = now?.name ?? scope.slice(PROGRAM_PREFIX.length);
+    this.seenOf(scope).last_refusal = { reason: "changed", at: this.now() };
+    this.o.log(`programs: a connection to the scope of the program ${name} is refused: changed (rule 4: ${PROGRAM_WHY.item})`);
+    return [403, PROGRAM_TEXT.rule(name, 4, PROGRAM_WHY.item)];
   }
 
   /**

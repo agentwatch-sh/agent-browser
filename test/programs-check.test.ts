@@ -151,6 +151,9 @@ test("rule 1 and the reserved rule: a program that does not run, a failed query,
   assert.deepEqual([stat.word, stat.text], ["cannot_read", PROGRAM_TEXT.cannotRead("mj-worker", "this kernel gives no pidfd of a peer (SO_PEERPIDFD)")]);
   assert.equal((await run(base, ok(a.pids.program), { pidfd: { failed: "no pidfd_open" } })).word, "cannot_read");
   assert.equal((await run(base, ok(a.pids.program), { ownPids: async () => null })).word, "cannot_read", "a failed query of the daemon's or the service's unit");
+  // That query comes before rule 1 (C12's order: the reserved rule by pid, then rules 1 to 4), also for a program that does not run.
+  const notRunning = await run(base, ok(0), { ownPids: async () => null });
+  assert.deepEqual([notRunning.word, notRunning.text, notRunning.runs], ["cannot_read", PROGRAM_TEXT.cannotRead("mj-worker", "the service manager's query of the daemon's or the service's own unit failed"), false]);
   // The reserved rule by name: the item's unit, before the query (runs stays).
   const unit = await run({ ...base, unit: "agentwatch-gateway.service" }, ok(a.pids.program));
   assert.deepEqual([unit.word, unit.text, Object.hasOwn(unit, "runs")], ["reserved", PROGRAM_TEXT.reservedName("mj-worker", "agentwatch-gateway.service"), false]);

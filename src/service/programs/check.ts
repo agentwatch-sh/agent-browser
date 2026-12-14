@@ -121,11 +121,10 @@ export function programCheck(d: ProgramCheckDeps): (item: ProgramItem, peer: Pee
     const runs = q.pid > 0;
     if (q.id !== null && reservedName(d.kind, q.id, d.ownNames)) return no("reserved", PROGRAM_TEXT.reservedName(name, q.id), `the reserved rule by name (${q.id})`, runs);
     const main = q.pid;
-    if (runs) {
-      const pids = await d.ownPids();
-      if (pids === null) return cannot("the service manager's query of the daemon's or the service's own unit failed", runs);
-      if (pids.includes(main) || main === self || ancestors(reader, self).has(main)) return no("reserved", PROGRAM_TEXT.reservedPid(name), "the reserved rule by pid", runs);
-    }
+    // The reserved rule by pid comes before rules 1 to 4, so its query runs also for a program that does not run.
+    const pids = await d.ownPids();
+    if (pids === null) return cannot("the service manager's query of the daemon's or the service's own unit failed", runs);
+    if (runs && (pids.includes(main) || main === self || ancestors(reader, self).has(main))) return no("reserved", PROGRAM_TEXT.reservedPid(name), "the reserved rule by pid", runs);
     // Rule 1: a pid, and on Linux a pidfd of it; its start time (on the Mac with its p_uniqueid).
     if (!runs) return rule(1, "not_running", PROGRAM_WHY.notRunning(name), false);
     let mainFd = -1;

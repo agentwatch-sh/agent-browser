@@ -98,7 +98,7 @@ import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
 import { isProfileKey, isProgramKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
-import { CAP_RETRY_AFTER_S, isCapText, Profiles } from "./profiles/registry.ts";
+import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
 import { KeepAwake, macTravelClock } from "./travel/mac-clock.ts";
 import { byRoute, removeTravelMark, sweepTravelMarks, travelItemsPart, travelScope } from "./travel/routing.ts";
@@ -960,7 +960,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (gated) return [503, gated.text, gated.retryAfter];
     const registry = profiles;
     const why = await waiting(() => registry.wake(key, { agent: true }));
-    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : isCapText(why) ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
+    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : why === CAP_TEXT ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
   };
   // C12, the order: the start at a use of a program's scope that passed its check and its own 503s.
   const programWake = async (scope: string): Promise<[number, string] | [503, string, number] | null> => {
@@ -971,7 +971,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const gated = heldStart(profileStarts(key));
     if (gated) return [503, gated.text, gated.retryAfter];
     const why = await registry.wake(key, { agent: true });
-    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : isCapText(why) ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
+    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : why === CAP_TEXT ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
   };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no
   // confirm can name gets the no-list 503 at once; else a request that needs no browser passes with no start, and only a
@@ -1148,7 +1148,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
     }) : null;
     profiles = new Profiles({
-      log: o.log, programs: repoFeature,
+      log: o.log,
       seed: (key) => seeds.result(key),
       boxCause: () => boxCause(state0, dirname(L.socket), procs.uid) ?? macFolder?.cause() ?? null, takes: () => repoPart?.takes() ?? false,
       ...(macFolder ? { boxCheck: () => macFolder.ensure() } : {}),
@@ -1568,7 +1568,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ready: () => (repoOn() ? boxRefusal() === null && (jobsPart()?.ready() ?? false) : browserUp()),
       canStart: () => (repoOn() ? jobsMayStart() : browserMayStart()),
       start: () => (repoOn() ? profiles!.wake(JOBS) : part!.wake(browserUp)),
-      held: (why: string) => repoOn() && (isCapText(why) || why === FIRST_USE_TEXT),
+      held: (why: string) => repoOn() && (why === CAP_TEXT || why === FIRST_USE_TEXT),
       holding: () => { if (repoOn()) profiles!.noteCap(JOBS); },
       // C13's extension_update and incognito_access on the Chrome that runs the jobs: its receiver's hello, and the
       // shared profile's access check (the profile jobs gets the incognito write before each start of its Chrome).
@@ -1873,7 +1873,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(profileDoor ? { profiles: profileDoor } : {}),
       // C12, who connects to a program's scope: only beside the feature programs.
-      ...(programsPart ? { programs: { is: progScope, check: (scope: string, peer: Peer) => programsPart!.admit(scope, peer), done: (scope: string, answer: [number, string] | null) => programsPart!.done(scope, answer) } } : {}),
+      ...(programsPart ? { programs: { is: progScope, check: (scope: string, peer: Peer) => programsPart!.admit(scope, peer), done: (scope: string, answer: [number, string] | null) => programsPart!.done(scope, answer), recheck: (scope: string, peer: Peer) => programsPart!.recheck(scope, peer) } } : {}),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}), ...(o.lists ? { watchFile: new TypeSecretTabs(o.lists.stateFolder) } : {}) });
     agent = opened;
