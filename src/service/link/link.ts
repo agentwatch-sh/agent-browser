@@ -47,7 +47,7 @@ export type LinkPeerCheck = (socket: Socket) => Promise<{ ok: true; pid: number 
 
 type Msg = { lines: string[]; next: number; done: boolean };
 type Conn = {
-  socket: Socket; bridge: boolean; features: ReadonlySet<string>; scopesUp: boolean; version: string | null; staleLogged: boolean;
+  socket: Socket; pid: number; bridge: boolean; features: ReadonlySet<string>; scopesUp: boolean; version: string | null; staleLogged: boolean;
   mainOut: Msg[]; bridgeOut: Msg[]; wake: (() => void) | null; closed: boolean;
 };
 type Pending = { id: string; op: string; conn: Conn; resolve: (d: Record<string, unknown>) => void; reject: (e: ReceiverError) => void; settled: boolean };
@@ -123,7 +123,7 @@ export class NativeLink {
   async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
-    if (this.conn) this.drop(this.conn);
+    if (this.conn) this.drop(this.conn, null);
     for (const s of this.accepted) s.destroy();
     if (server) await new Promise<void>((r) => server.close(() => r()));
     if (this.inode !== null && statSync(this.o.path, { throwIfNoEntry: false })?.ino === this.inode) rmSync(this.o.path, { force: true });
@@ -135,7 +135,7 @@ export class NativeLink {
    * and ab-b84.34). A shim of the stopped Chrome that connects again gets the peer check's refusal (peer.ts: no Chrome of
    * the service runs, or its parent is not the service's Chrome), so the link stays down.
    */
-  dropConnection(): void { if (this.conn) this.drop(this.conn); }
+  dropConnection(): void { if (this.conn) this.drop(this.conn, "its Chrome stopped or ended"); }
 
   /** Wait at most `ms` until the writer has sent every queued part (the service's stop, before the link closes). */
   async flush(ms: number): Promise<void> {
@@ -217,7 +217,7 @@ export class NativeLink {
         const sent = msg.done;
         p.reject(new ReceiverError("timeout", "timeout"));
         // The receiver would otherwise hold a half-sent request: a timeout before the last part drops the connection.
-        if (!sent) this.drop(conn);
+        if (!sent) this.drop(conn, "a request was not sent within its wait");
       }, waitMs);
     });
   }
@@ -251,16 +251,18 @@ export class NativeLink {
         }
         if (!wrote && !c.closed) await new Promise<void>((r) => { c.wake = () => { c.wake = null; r(); }; });
       }
-    } catch { this.drop(c); }
+    } catch { this.drop(c, "a write to it failed"); }
   }
 
   // ------------------------------------------------------------------ connections
 
-  private drop(c: Conn): void {
+  /** `why`: the log line's reason for the current connection, or null when another line already says it. */
+  private drop(c: Conn, why: string | null): void {
     if (c.closed) return;
     c.closed = true;
     const wasCurrent = this.conn === c;
     if (wasCurrent) this.conn = null;
+    if (wasCurrent && why !== null) this.o.log(`link: the host shim's connection (pid ${c.pid}) closed: ${why}`);
     c.socket.destroy();
     c.mainOut.length = 0; c.bridgeOut.length = 0;
     c.wake?.();
@@ -290,14 +292,14 @@ export class NativeLink {
     this.accepted.delete(socket);
     if (!this.server || socket.destroyed) { socket.destroy(); return; }
     if (!verdict.ok) { this.noteRefused(verdict.reason); socket.destroy(); return; }
-    const c: Conn = { socket, bridge: false, features: new Set(), scopesUp: false, version: null, staleLogged: false, mainOut: [], bridgeOut: [], wake: null, closed: false };
-    if (this.conn) this.drop(this.conn);
+    const c: Conn = { socket, pid: verdict.pid, bridge: false, features: new Set(), scopesUp: false, version: null, staleLogged: false, mainOut: [], bridgeOut: [], wake: null, closed: false };
+    if (this.conn) this.drop(this.conn, "a new connection of the host shim replaces it");
     this.conn = c;
     this.o.log(`link: the host shim connected (pid ${verdict.pid})`);
     void this.writeLoop(c);
     // The chunks of the line that has no end yet: they are joined once, when its newline comes.
     let chunks: Buffer[] = [], have = 0;
-    const tooLong = () => { this.o.log(`link: a receiver line above ${MAX_TO_DAEMON} bytes; the link drops`); this.drop(c); };
+    const tooLong = () => { this.o.log(`link: a receiver line above ${MAX_TO_DAEMON} bytes; the link drops`); this.drop(c, null); };
     socket.on("data", (d: Buffer) => {
       for (let at = 0; !c.closed;) {
         const i = d.indexOf(10, at);
@@ -313,11 +315,11 @@ export class NativeLink {
         if (raw.length > MAX_TO_DAEMON) { tooLong(); return; }
         let msg: unknown = null;
         try { msg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)); } catch {}
-        if (msg === null || typeof msg !== "object" || Array.isArray(msg)) { this.o.log(`link: a receiver line of ${raw.length} bytes is not a JSON object; the link drops`); this.drop(c); return; }
+        if (msg === null || typeof msg !== "object" || Array.isArray(msg)) { this.o.log(`link: a receiver line of ${raw.length} bytes is not a JSON object; the link drops`); this.drop(c, null); return; }
         this.handle(c, msg as Record<string, unknown>);
       }
     });
-    socket.once("close", () => this.drop(c));
+    socket.once("close", () => this.drop(c, "the host shim closed it"));
     socket.resume();
   }
 
