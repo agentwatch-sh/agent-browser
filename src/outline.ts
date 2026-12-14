@@ -14,23 +14,23 @@ export function idx(sel: string): string {
 
 export type OutlineElement = { index: number; role: string; type: string | null; label: string; href: string | null };
 
-/** Number the interactive elements on screen (all of them with `all`), in document order. */
+/** Number the interactive elements on screen (all of them with `all`), in composed document order: open shadow roots too (src/deep.ts). */
 export async function outline(tab: Tab, all: boolean): Promise<OutlineElement[]> {
   await tab.assertAllowed();
   return tab.evaluate((all: boolean, attr: string) => {
-    document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr));
-    const sel = "a[href], button, input, textarea, select, [role=button], [role=link], [role=menuitem], [role=tab], [role=checkbox], [role=switch], [role=option], [contenteditable=true]";
-    const vw = innerWidth, vh = innerHeight;
+    __abDeep.queryAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr));
+    const sel = "a[href], button, input, textarea, select, [role=button], [role=link], [role=menuitem], [role=tab], [role=checkbox], [role=switch], [role=option], [contenteditable=true i], [contenteditable=\"\"], [contenteditable=plaintext-only i]";
+    const vw = innerWidth, vh = innerHeight, text = __abDeep.texter();
     const out: { index: number; role: string; type: string | null; label: string; href: string | null }[] = [];
     let n = 0;
-    for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+    for (const el of __abDeep.queryAll(sel) as HTMLElement[]) {
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) continue;
       if (!all && (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw)) continue;
       const st = getComputedStyle(el);
       if (st.visibility === "hidden" || st.display === "none") continue;
       el.setAttribute(attr, String(++n));
-      const label = (el.getAttribute("aria-label") || el.innerText || (el as HTMLInputElement).placeholder
+      const label = (el.getAttribute("aria-label") || text(el) || (el as HTMLInputElement).placeholder
         || el.getAttribute("title") || (el as HTMLInputElement).value || "").trim().replace(/\s+/g, " ").slice(0, 80);
       out.push({
         index: n,

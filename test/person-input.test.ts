@@ -1063,7 +1063,7 @@ test("the generator's start: a page with no last point and no X pointer starts i
 async function pressOnB(page: FakePage, name: string): Promise<{ drawn: { x: number; y: number }; press: { x: number; y: number } }> {
   page.title = "input";
   const calls = await callsOf(page, () => commands.click(linux(), { tab: name, target: "#b" }));
-  const tests = calls.filter((x) => x.method === "Runtime.evaluate" && /^\(function hits\(/.test(x.params.expression));
+  const tests = calls.filter((x) => x.method === "Runtime.evaluate" && /\(function hits\(/.test(x.params.expression));
   assert.equal(tests.length, 1, "one hit test for each click");
   const [x, y] = JSON.parse(/\(\.\.\.(\[[^\]]*\])\)$/.exec(tests[0].params.expression)![1]) as [number, number];
   const p = mouse(calls).find((c) => c.params.type === "mousePressed")!.params;

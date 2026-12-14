@@ -201,7 +201,12 @@ export class FakeElement {
   setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }
   contains(n: unknown) { return n === this; }
   closest(sel: string) { return this.page.select(sel).includes(this) ? this : null; }
+  matches(sel: string) { return compile(sel)(this); }
   get parentElement() { return null; }
+  /** The selector engine's walk (src/deep.ts): a flat page, the body's children are its elements, and no shadow root. */
+  readonly nodeType = 1;
+  get children(): FakeElement[] { return this.tagName === "BODY" ? this.page.elements : []; }
+  getRootNode() { return { nodeType: 9, querySelector: (s: string) => this.page.select(s)[0] ?? null }; }
   getAttribute(n: string): string | null { return n === "id" ? (this.id || null) : this.attrs.get(n) ?? null; }
   setAttribute(n: string, v: string) { if (n === "id") this.id = String(v); else this.attrs.set(n, String(v)); }
   removeAttribute(n: string) { this.attrs.delete(n); }
@@ -245,18 +250,19 @@ export class FakeAnchorElement extends FakeElement {}
 function compile(selector: string): (el: FakeElement) => boolean {
   const compound = (s: string) => {
     const tests: ((el: FakeElement) => boolean)[] = [];
-    const re = /([a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+)))?\s*\]/y;
+    const re = /([a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+))(\s+i)?)?\s*\]/y;
     for (let i = 0; i < s.length;) {
       re.lastIndex = i;
       const m = re.exec(s);
       if (!m) throw new SyntaxError(`fake DOM: unsupported selector '${selector}'`);
       i = re.lastIndex;
-      const [, tag, id, cls, attr, v1, v2, v3] = m;
+      const [, tag, id, cls, attr, v1, v2, v3, fold] = m;
       const value = v1 ?? v2 ?? v3;
       if (tag) tests.push((el) => el.tagName === tag.toUpperCase());
       else if (id) tests.push((el) => el.id === id);
       else if (cls) tests.push((el) => (el.getAttribute("class") ?? "").split(/\s+/).includes(cls));
       else if (value === undefined) tests.push((el) => el.hasAttribute(attr));
+      else if (fold) tests.push((el) => el.getAttribute(attr)?.toLowerCase() === value.toLowerCase());
       else tests.push((el) => el.getAttribute(attr) === value);
     }
     return (el: FakeElement) => tests.every((t) => t(el));
@@ -639,6 +645,8 @@ export class FakePage {
     this.body = body;
     Object.defineProperty(body, "innerText", { get: () => [page.text, ...page.elements.map((e) => e.innerText)].filter(Boolean).join("\n") });
     const document = {
+      nodeType: 9,
+      children: [body],
       body,
       documentElement: body,
       get title() { return page.title; },

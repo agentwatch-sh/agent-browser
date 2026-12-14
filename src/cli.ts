@@ -126,6 +126,11 @@ scope's tabs, and tabs lists them and counts the others. Names are kept per scop
 tabs, window and every command that takes <tab>) reaches the tabs outside the scope. In a scope,
 window pin and window unpin need --any-scope: the pin confines every scope.
 
+A selector (click, hover, type --into, text, and record's targets) is #N from outline or a CSS selector. It also
+reaches inside open shadow roots: an element that document.querySelector finds wins; else the first match in a
+shadow root, where a space or > after a host's part goes into its shadow root (deep-chat #text-input). outline,
+text, and type's focused field reach open shadow roots too. A closed shadow root stays out of reach.
+
 A JavaScript dialog (alert, confirm, prompt, beforeunload) blocks its page: Chrome answers no call of the page
 while it is open, and only the session that saw it open can answer it. So a command stops at once at a dialog
 that opens during it, dismisses it, and fails with code "dialog"; --dialog accept or --dialog dismiss (with

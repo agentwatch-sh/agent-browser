@@ -16,6 +16,7 @@ import { assertTestStateIsolated, recordDir, recordPath, resolveOptions, windowP
 import { withFileLock } from "./lock.ts";
 import type { Hands } from "./input.ts";
 import { displayOf, noticeNotOwn, type DisplayInfo } from "./display.ts";
+import { DEEP_INSTALL } from "./deep.ts";
 
 export type TargetInfo = { targetId: string; type: string; url: string; title: string; attached: boolean; openerId?: string; openerFrameId?: string };
 /** A JavaScript dialog that opened on a tab during a command (Page.javascriptDialogOpening), and the answer it got. */
@@ -1406,7 +1407,8 @@ export class Tab {
 
   /**
    * Run a function in the page, in our isolated world, and return its (JSON-serialisable) result.
-   * The function is serialised, so it cannot close over Node variables; pass them as args. In a window of its own
+   * The function is serialised, so it cannot close over Node variables; pass them as args. A function that names
+   * __abDeep gets the selector engine of src/deep.ts (open shadow roots) there. In a window of its own
    * (Tab.drive "window", ab-v16.26) it does not run as a user gesture: a gesture gives the page a user activation
    * (navigator.userActivation) with no press and no key, which a site can see (measured on the Linux server: each read made the
    * page active). evaluateAsUser runs it as one. Elsewhere it runs as one, as before.
@@ -1438,12 +1440,17 @@ export class Tab {
   }
 
   private async evaluateIn<R, A extends unknown[]>(fn: ((...args: A) => R) | string, args: A, userGesture: boolean): Promise<Awaited<R>> {
-    const expression = typeof fn === "string" ? fn : `(${fn.toString()})(...${JSON.stringify(args)})`;
+    const src = typeof fn === "string" ? fn : fn.toString();
+    const expression = typeof fn === "string" ? fn : `${src.includes("__abDeep") ? DEEP_INSTALL : ""}(${src})(...${JSON.stringify(args)})`;
+    return (await this.runInWorld(expression, userGesture, true)).value as Awaited<R>;
+  }
+
+  private async runInWorld(expression: string, userGesture: boolean, byValue: boolean): Promise<{ value?: unknown; objectId?: string }> {
     for (let attempt = 0; ; attempt++) {
       const contextId = await this.isolatedWorld();
-      let res: { exceptionDetails?: { exception?: { description?: string }; text?: string }; result: { value: Awaited<R> } };
+      let res: { exceptionDetails?: { exception?: { description?: string }; text?: string }; result: { value?: unknown; objectId?: string } };
       try {
-        res = await this.send("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true, ...(userGesture ? { userGesture: true } : {}) });
+        res = await this.send("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: byValue, ...(userGesture ? { userGesture: true } : {}) });
       } catch (e) {
         // A navigation destroys the isolated world; make a new one and retry once.
         if (attempt === 0 && e instanceof CDPError && /context/i.test(e.message)) { this.isolatedContextId = undefined; continue; }
@@ -1453,8 +1460,27 @@ export class Tab {
         const d = res.exceptionDetails;
         throw new Error(`page error: ${d.exception?.description ?? d.text}`);
       }
-      return res.result.value;
+      return res.result;
     }
+  }
+
+  /**
+   * The backendNodeId of the element that `selector` names, for the DOM domain's calls: CDP's DOM.querySelector first
+   * (today's element, and its error for a selector that it refuses), else the selector engine's element (src/deep.ts:
+   * inside an open shadow root), resolved as an object of our isolated world. undefined: none.
+   */
+  async nodeOf(selector: string): Promise<number | undefined> {
+    const { root } = await this.send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await this.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+    if (nodeId) return (await this.send("DOM.describeNode", { nodeId })).node.backendNodeId;
+    return this.deepNodeOf(selector);
+  }
+
+  private async deepNodeOf(selector: string): Promise<number | undefined> {
+    const { objectId } = await this.runInWorld(`${DEEP_INSTALL}__abDeep.query(${JSON.stringify(selector)})`, this.drive !== "window", false);
+    if (!objectId) return undefined;
+    try { return (await this.send("DOM.describeNode", { objectId })).node.backendNodeId; }
+    finally { await this.send("Runtime.releaseObject", { objectId }).catch(() => {}); }
   }
 
   /**
@@ -1492,7 +1518,7 @@ export class Tab {
 
   waitForSelector(selector: string, timeoutMs?: number) {
     return this.waitFor((s: string) => {
-      const el = document.querySelector(s) as HTMLElement | null;
+      const el = __abDeep.query(s);
       return !!el && el.getClientRects().length > 0;
     }, { args: [selector], timeoutMs, what: selector });
   }
@@ -1583,7 +1609,7 @@ export class Tab {
   private async centerOf(selector: string): Promise<{ x: number; y: number }> {
     await this.assertAllowed();
     const pt = await this.evaluate((s: string) => {
-      const el = document.querySelector(s) as HTMLElement | null;
+      const el = __abDeep.query(s);
       if (!el) return null;
       el.scrollIntoView({ block: "center", inline: "center" });
       const r = el.getBoundingClientRect();
@@ -1603,11 +1629,11 @@ export class Tab {
 
   private async clickTextNow(text: string, opts: { within?: string }): Promise<void> {
     const pt = await this.evaluate((t: string, within: string | null) => {
-      const root = within ? document.querySelector(within) : document.body;
+      const root = within ? __abDeep.query(within) : document.body;
       if (!root) return null;
-      const want = t.trim().toLowerCase();
-      const cands = [...root.querySelectorAll<HTMLElement>("button, a, [role=button], [role=menuitem], [role=tab], label, span, div")]
-        .filter((el) => (el.innerText ?? "").trim().toLowerCase() === want && el.getClientRects().length > 0);
+      const want = t.trim().toLowerCase(), text = __abDeep.texter(root);
+      const cands = __abDeep.queryAll("button, a, [role=button], [role=menuitem], [role=tab], label, span, div", root)
+        .filter((el) => (text(el) ?? "").trim().toLowerCase() === want && el.getClientRects().length > 0);
       cands.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height
         - b.getBoundingClientRect().width * b.getBoundingClientRect().height);
       const el = cands[0];
@@ -1669,7 +1695,7 @@ export class Tab {
     if (h) await h.check(); // the field's click can take the page off the allowlist
     else if (selector) {
       const ok = await this.evaluate((s: string) => {
-        const el = document.querySelector(s) as HTMLElement | null;
+        const el = __abDeep.query(s) as HTMLElement | null;
         el?.focus();
         return !!el;
       }, selector);
@@ -1677,10 +1703,10 @@ export class Tab {
     }
     // The focused field's text and kind, or null when no text field (an input, a textarea, an editable element) has the focus.
     const field = () => this.evaluate(() => {
-      const el = document.activeElement as (HTMLElement & { value?: unknown }) | null;
+      const el = __abDeep.active() as (HTMLElement & { value?: unknown }) | null;
       if (!el || el === document.body) return null;
       if (typeof el.value === "string") return { text: el.value, editable: false };
-      return el.isContentEditable ? { text: el.innerText ?? el.textContent ?? "", editable: true } : null;
+      return __abDeep.editable(el) ? { text: el.innerText ?? el.textContent ?? "", editable: true } : null;
     });
     const before = await field();
     if (before === null) throw new Error("type: no text field has the focus; click one first, or name it with --into");
@@ -1737,8 +1763,10 @@ export class Tab {
     // The document whose input gets the files is on the allowlist (review-47c: the page can go to a new page meanwhile).
     if (typeof root.documentURL === "string" && !isAllowedUrl(root.documentURL, this.browser.allow)) throw new NotAllowedError(root.documentURL);
     const { nodeId } = await this.send("DOM.querySelector", { nodeId: root.nodeId, selector });
-    if (!nodeId) throw new Error(`no element matches ${selector}`);
-    await this.send("DOM.setFileInputFiles", { nodeId, files });
+    if (nodeId) return void await this.send("DOM.setFileInputFiles", { nodeId, files });
+    const backendNodeId = await this.deepNodeOf(selector);
+    if (!backendNodeId) throw new Error(`no element matches ${selector}`);
+    await this.send("DOM.setFileInputFiles", { backendNodeId, files });
   }
 
   /**
@@ -1827,8 +1855,8 @@ export class Tab {
     await this.assertAllowed();
     await this.toFront();
     return this.evaluate((s: string | null) => {
-      const el = (s ? document.querySelector(s) : document.body) as HTMLElement | null;
-      return el?.innerText ?? "";
+      const el = s ? __abDeep.query(s) : document.body;
+      return el ? __abDeep.texter(el)(el) ?? "" : "";
     }, selector ?? null);
   }
 
