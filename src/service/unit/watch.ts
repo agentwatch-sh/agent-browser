@@ -33,6 +33,8 @@ export const LOAD_HOLD_MS = 5 * 60_000;
 export const LOAD_NOTE_MS = 15_000;
 /** While confirmed, the count on disk is renewed at most this often (a lost renewal only shortens the next count). */
 export const RENEW_MS = 10_000;
+/** The Mac's wait for a first receiver has its own note (LOAD_NOTE_MS): this one comes only once a receiver linked. */
+export const UNCONFIRMED_NOTE_MS = 10_000;
 
 /** What the watch needs of the native link (part 2 gives the real one). */
 export type LinkPort = {
@@ -92,6 +94,7 @@ export class FailClosedWatch {
   /** The moment of the first link on `linked`'s Chrome in this run (the Mac's 60 s count starts no earlier); 0 when `linked` came from disk. */
   private linkedAt = 0;
   private noted = "";
+  private unconfirmedNoted = "";
   private stoppedUnlinked = false;
 
   constructor(d: WatchDeps) { this.d = d; }
@@ -156,6 +159,14 @@ export class FailClosedWatch {
     return Math.max(0, this.d.clock() - this.count.since);
   }
 
+  private unconfirmedState(): string {
+    const link = this.d.link;
+    if (!link.ready()) return "no receiver holds a linked connection";
+    if (!link.scopesReady()) return "the receiver does not take set_scopes";
+    if (!this.d.sessionsComplete()) return "no complete set_sessions came, so no list could go";
+    return "the receiver has not confirmed the current lists";
+  }
+
   /** One check (each second). */
   async tick(): Promise<void> {
     const now = this.d.clock();
@@ -177,6 +188,7 @@ export class FailClosedWatch {
     }
     if (link.ready() && link.confirmed()) {
       c.since = now;
+      this.unconfirmedNoted = "";
       // The first confirm writes `linked` at once, with this `since`: a restart then keeps the 60 s rule from here, never
       // from the first time that a watch saw this Chrome (review-151 B1).
       if (!c.linked || now - this.lastWrite >= RENEW_MS) { c.linked = true; this.write(c, now); }
@@ -186,7 +198,12 @@ export class FailClosedWatch {
     if (link.ready() && link.busy() && last !== null) { c.since = Math.min(now, c.since + (now - last)); return; }
     // With the hold, the 60 s of a Chrome whose first link came late count from that link, not from before it (review-151 note 1).
     const from = hold && this.linked === key ? Math.max(c.since, this.linkedAt) : c.since;
-    if (now - from < this.limitOf(chrome) || this.stopping) return;
+    const limit = this.limitOf(chrome);
+    if (now - from >= UNCONFIRMED_NOTE_MS && this.unconfirmedNoted !== key && (!hold || this.linked === key)) {
+      this.unconfirmedNoted = key;
+      this.d.log(`watch: Chrome pid ${chrome.pid} has run ${Math.round((now - from) / 1000)} s with no receiver that confirmed the lists (${this.unconfirmedState()}); the watch stops it at ${Math.round(limit / 1000)} s`);
+    }
+    if (now - from < limit || this.stopping) return;
     const reason: WatchStop = link.ready() && link.scopesReady() && !this.d.sessionsComplete() ? "sessions_unread" : "receiver_missing";
     this.stopping = true;
     try {
