@@ -264,7 +264,7 @@ function bound(x: { dir: string }, name: string, o: { sign_in?: "seed" | "send" 
   const sock = join(x.dir, "cdp.sock"), p = prog(name, o);
   return { ...p, exe: NODE, argv: argvOf(sock, p.scope) };
 }
-const query = (pids: Map<string, number>): NonNullable<ServiceOptions["programs"]>["query"] => async (item) => ({ ok: true, pid: pids.get(item.name) ?? 0, id: item.unit ?? null });
+const query = (pids: Map<string, number>): NonNullable<NonNullable<ServiceOptions["programs"]>["query"]> => async (item) => ({ ok: true, pid: pids.get(item.name) ?? 0, id: item.unit ?? null });
 
 test("a program connects through its child's child (another command): the check passes, its Chrome starts at the use, the upgrade gets 101, and its row counts the connection; the service itself gets rule 2's 403; a prog. scope with no item gets the no-list 503 with no row; no log line holds the item's command", { skip: linux, timeout: 120_000 }, async (t) => {
   const pids = new Map<string, number>();
@@ -474,4 +474,63 @@ test("the service's start deletes each key of the record again; a record that ca
   const a = await remove(x, p.key) as any;
   assert.match(a.error, new RegExp(`^The profile ${p.key} of the program was not removed: E[A-Z]+\\.$`));
   assert.ok(existsSync(join(x.w.paths.state, "profiles", p.key)), "nothing changed");
+});
+
+// ------------------------------------------------------------------ the status's rows and the endpoint
+
+test("the endpoint of a program's scope: its URL on the agent door, the same while the program does not run and at each read, for the scope of an item of the last set_sessions only (no such session for another case, a scope with no item and an item that left)", { skip: linux, timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  const p = prog("mj-worker");
+  const endpoint = (scope: string) => x.state.handle({ t: "req", id: "ep", op: "endpoint", by: DAEMON, scope } as any);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p]);
+  const url = `ws+unix://${join(x.dir, "cdp.sock")}:/devtools/browser/${p.scope}`;
+  assert.deepEqual(await endpoint(p.scope), { data: { url } }, "no Chrome runs");
+  assert.deepEqual(await endpoint(p.scope), { data: { url } }, "the same URL again");
+  assert.equal(x.w.named("chromium").length, 0, "the read starts nothing");
+  for (const other of ["Prog.mj-worker", "prog.other"]) assert.deepEqual(await endpoint(other), { error: "no such session" }, other);
+  await x.sessions([], []);
+  assert.deepEqual(await endpoint(p.scope), { error: "no such session" }, "the item left");
+});
+
+test("the rows of status: one for each item in the items' order, with no URL, path or command; connections counts the open connections; a failed query is cannot_read, another command is command_changed, and control off after the check is not_ready", { skip: linux, timeout: 120_000 }, async (t) => {
+  const pids = new Map<string, number>();
+  let fail = false;
+  const q = query(pids);
+  const x = await svc(t, { programs: { query: async (item) => (fail ? { ok: false, why: "the service manager's query failed" } : q(item)), ownPids: async () => [0, 0] } });
+  const p = bound(x, "mj-worker"), other = prog("other-one");
+  x.watch(p.key);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [other, p]);
+  const sock = join(x.dir, "cdp.sock");
+  const rows = () => (x.state.status() as any).programs;
+  assert.deepEqual(rows().map((r: any) => r.name), [other.name, p.name], "the items' order");
+  for (const r of rows()) assert.deepEqual(Object.keys(r), ["name", "scope", "key", "runs", "connections", "last_admit", "last_refusal", "removing"]);
+  const one = await connectTree(sock, p.scope, { pids, name: p.name });
+  const two = await connectTree(sock, p.scope, { pids, name: p.name });
+  assert.deepEqual([one.status, two.status], [101, 101]);
+  assert.equal(rows()[1].connections, 2);
+  one.child.stdin!.end();
+  await until(() => rows()[1].connections === 1, "one connection closed", 20_000);
+  two.child.stdin!.end();
+  await until(() => rows()[1].connections === 0, "both closed", 20_000);
+  fail = true;
+  const f = await connectTree(sock, p.scope);
+  f.child.stdin!.end();
+  assert.deepEqual([f.status, f.body], [403, PROGRAM_TEXT.cannotRead(p.name, "the service manager's query failed")]);
+  assert.deepEqual([rows()[1].last_refusal.reason, rows()[1].runs], ["cannot_read", true], "a failed query leaves runs as it was");
+  fail = false;
+  await x.sessions([], [other, { ...p, argv: [...p.argv, "--more"] }]);
+  const c = await connectTree(sock, p.scope, { pids, name: p.name });
+  c.child.stdin!.end();
+  assert.deepEqual([c.status, c.body], [403, PROGRAM_TEXT.rule(p.name, 3, PROGRAM_WHY.argv)]);
+  assert.equal(rows()[1].last_refusal.reason, "command_changed");
+  await x.sessions([], [other, p]);
+  await x.config({ max_profiles: 4, control: false });
+  const off = await connectTree(sock, p.scope, { pids, name: p.name });
+  off.child.stdin!.end();
+  assert.equal(off.status, 503);
+  assert.equal(rows()[1].last_refusal.reason, "not_ready");
+  const text = JSON.stringify(rows());
+  for (const s of [NODE, sock, "ws+unix", "/devtools/"]) assert.ok(!text.includes(s), `no ${s} in a row`);
 });
