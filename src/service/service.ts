@@ -634,7 +634,7 @@ export type ServiceOptions = {
    * unless `off`. Tests only: the blanket Chrome's and the part's seams, and the address proxy's (board ab-4wh.6: the
    * blanket live check's resolver and its local stand-in of a public host; no CLI flag sets them).
    */
-  blanket?: { off?: boolean; chrome?: Partial<Omit<BlanketChromeDeps, "paths">>; part?: Partial<Omit<BlanketPartOptions, "chrome" | "port" | "model" | "removeCopy">>; addressCheck?: (host: string) => Promise<string | null>; peerReader?: PeerReader; proxy?: Partial<Omit<AddressProxyOptions, "log">> };
+  blanket?: { off?: boolean; chrome?: Partial<Omit<BlanketChromeDeps, "paths">>; part?: Partial<Omit<BlanketPartOptions, "chrome" | "port" | "model" | "removeCopy">>; addressCheck?: (host: string) => Promise<string | null>; peerReader?: PeerReader; proxy?: Partial<Omit<AddressProxyOptions, "log" | "prefix">> };
   /** Tests only: the seams of the guard of the sent sign-ins' cookies (board ab-dbm; signin/cookie-guard.ts). */
   cookieGuard?: Pick<CookieGuardOptions, "delayMs" | "wall" | "count">;
   /**
@@ -643,7 +643,7 @@ export type ServiceOptions = {
    * proxy, the profile links' peer reader, the address rule, the period of the idle check, and the waits of a part's
    * resend, of a first use and of a job's scope.
    */
-  profiles?: { repoScopes?: boolean; chrome?: Partial<Omit<ProfileChromeDeps, "key" | "paths">>; proxy?: Partial<Omit<AddressProxyOptions, "log">>; peerReader?: PeerReader;
+  profiles?: { repoScopes?: boolean; chrome?: Partial<Omit<ProfileChromeDeps, "key" | "paths">>; proxy?: Partial<Omit<AddressProxyOptions, "log" | "prefix">>; peerReader?: PeerReader;
     addressCheck?: (host: string) => Promise<string | null>; idleEveryMs?: number; scopesRetryMs?: number; firstUseWaitMs?: number; useWaitMs?: number; jobReadyMs?: number };
   leaseClock?: Clock;
   /** The service's own unit or launchd label (--service-unit), and the gateway's label (--gateway-label): C12's reserved rule by name. */
@@ -754,13 +754,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     launch: (profile, extra) => part?.unit.macBlanketLaunch(profile, extra) ?? null,
     open: (bundle, args, how) => macOpen().open(bundle, args, how),
     pkg: packageFolder,
-    proxy: new AddressProxy({ log: o.log, closed: true }),
+    proxy: new AddressProxy({ log: o.log, prefix: "blanket", closed: true }),
   }) : null;
   const blanketChrome: BlanketChrome | null = B ? new BlanketChrome({
     paths: B, procs, log: o.log,
     launch: (extra) => part?.unit.blanketLaunch(B.profile, B.home, extra) ?? null,
     // The address proxy (board ab-4wh.6): the blanket Chrome reaches the network only through it.
-    proxy: new AddressProxy({ log: o.log, ...(darwin && macProcs ? { tcp: macTreeTcpReader(macProcs, () => blanketHeld?.() ?? null), system: "mac" as const } : {}), ...o.blanket?.proxy }),
+    proxy: new AddressProxy({ log: o.log, prefix: "blanket", ...(darwin && macProcs ? { tcp: macTreeTcpReader(macProcs, () => blanketHeld?.() ?? null), system: "mac" as const } : {}), ...o.blanket?.proxy }),
     hostFiles: () => { writeHostFiles({ state: o.unit!.paths.state, profile: B.profile, socket: B.socket, wrapper: B.wrapper, ...L!.shim }); },
     // Board ab-4wh.8: after each stop of the blanket Chrome, the unit's Xvfb stops when no Chrome runs on it (Linux), the
     // owner rule first (the review's M1).
@@ -1165,7 +1165,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         const chrome = new ProfileChrome({
           key, paths, procs, log: o.log,
           plan: () => unitPart.unit.profilePlan(), display: (xauth) => unitPart.unit.startOwnedXvfb(xauth), launch: (plan, x) => unitPart.unit.profileLaunch(plan, x),
-          proxy: new AddressProxy({ log: o.log, ...o.profiles?.proxy }),
+          proxy: new AddressProxy({ log: o.log, prefix: `profile ${key}`, ...o.profiles?.proxy }),
           hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
           ...(key === JOBS ? { sessions: jobsFiles } : {}),
           ...o.profiles?.chrome,

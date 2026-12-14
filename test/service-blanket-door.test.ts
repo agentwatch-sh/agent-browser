@@ -196,6 +196,19 @@ test("the blanket scope through the real service: its use starts the blanket Chr
   } finally { for (const c of conns) await c.close().catch(() => {}); }
 });
 
+test("the blanket Chrome's address proxy through the real service keeps blanket: in each log line, from its listen to its stop", { skip: process.platform !== "linux", timeout: 90_000 }, async (t) => {
+  const x = await svc(t);
+  await x.sessions([session("bl", { blanket: true })]);
+  const bl = await CDPConnection.connect(x.url("bl"), 60_000);
+  await bl.close();
+  const flag = x.onProfile(x.blanketProfile)!.argv.find((a) => a.startsWith("--proxy-server=socks5://127.0.0.1:"))!;
+  assert.ok(x.logs.includes(`blanket: the address proxy listens on 127.0.0.1:${flag.slice(flag.lastIndexOf(":") + 1)}`), x.logs.join("\n"));
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "bl" } as any);
+  await until(() => x.logs.some((l) => /^blanket: the address proxy stopped \(\d+ connection\(s\) passed, \d+ refused\)$/.test(l)), "the proxy's stop line", 20_000);
+  const proxyLines = x.logs.filter((l) => l.includes("the address proxy"));
+  assert.deepEqual(proxyLines.filter((l) => !l.startsWith("blanket: ")), [], proxyLines.join("\n"));
+});
+
 test("a blanket receiver with no feature blanket: the use gets the too-old 503, no \"*\" goes, and the blanket Chrome stops", { skip: process.platform !== "linux", timeout: 90_000 }, async (t) => {
   const x = await svc(t, { blanketFeatures: ["scopes"] });
   await x.sessions([session("bl", { blanket: true })]);

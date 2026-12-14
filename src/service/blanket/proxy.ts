@@ -59,11 +59,13 @@ export const PEER_WAIT_MS = 250;
 export const PEER_WAITING = 64;
 /**
  * The texts of the peer check's refusals: a stranger's names the read of its system (Linux's /proc/net/tcp; the Mac's
- * read of the blanket Chrome's own processes); a client that ended before the decision has its own.
+ * read of its owner Chrome's own processes: the blanket Chrome's, or a repo profile's Chrome's); a client that ended
+ * before the decision has its own.
  */
 export const PEER_TEXT = {
   linux: "a client: it is not a process of the service's user, or /proc/net/tcp does not show it",
   mac: "a client: it is not a process of the service's user, or the blanket Chrome's processes do not hold it",
+  macProfile: "a client: it is not a process of the service's user, or the processes of the profile's Chrome do not hold it",
   closed: "a client: it closed before its peer check",
 } as const;
 /** The greeting and the request together hold at most this many bytes (a greeting has at most 257, a request at most 262). */
@@ -183,6 +185,8 @@ export const boxAddresses = (): string[] => Object.values(networkInterfaces()).f
 
 export type AddressProxyOptions = {
   log: (line: string) => void;
+  /** The owner at the start of each log line: `blanket` or `profile <key>`. The blanket live checks count only `blanket:` lines. */
+  prefix: string;
   /** The box's resolver (getaddrinfo, as Chrome's own on Linux). */
   resolve?: Resolve;
   /**
@@ -260,7 +264,7 @@ export class AddressProxy {
     this.resolve = o.resolve ?? systemResolve;
     this.tcp = o.tcp ?? procReader().tcp;
     this.system = o.system ?? (process.platform === "darwin" ? "mac" : "linux");
-    this.stranger = PEER_TEXT[this.system];
+    this.stranger = this.system === "mac" && o.prefix !== "blanket" ? PEER_TEXT.macProfile : PEER_TEXT[this.system];
     this.uid = o.uid ?? process.getuid?.() ?? -1;
     this.own = o.ownAddresses ?? boxAddresses;
     this.clock = o.clock ?? (() => performance.now());
@@ -289,11 +293,11 @@ export class AddressProxy {
       server.listen({ host: "127.0.0.1", port: 0, exclusive: true }, () => { server.off("error", reject); resolve(); });
     });
     server.unref();
-    server.on("error", (e) => this.o.log(`blanket: the address proxy's listener failed (${(e as NodeJS.ErrnoException).code ?? "error"})`));
+    server.on("error", (e) => this.o.log(`${this.o.prefix}: the address proxy's listener failed (${(e as NodeJS.ErrnoException).code ?? "error"})`));
     if (run !== this.run) { server.close(); throw new Error("the address proxy was stopped during its start"); }
     this.server = server;
     this.portNow = (server.address() as AddressInfo).port;
-    this.o.log(`blanket: the address proxy listens on 127.0.0.1:${this.portNow}`);
+    this.o.log(`${this.o.prefix}: the address proxy listens on 127.0.0.1:${this.portNow}`);
     return this.portNow;
   }
 
@@ -316,13 +320,13 @@ export class AddressProxy {
     this.flushLog();
     if (!server) return;
     await new Promise<void>((r) => server.close(() => r()));
-    this.o.log(`blanket: the address proxy stopped (${this.passedN} connection(s) passed, ${this.refusedN} refused)`);
+    this.o.log(`${this.o.prefix}: the address proxy stopped (${this.passedN} connection(s) passed, ${this.refusedN} refused)`);
   }
 
   // ------------------------------------------------------------------ the log
 
   private flushLog(): void {
-    if (this.logDropped > 0) this.o.log(`blanket: the address proxy refused ${this.logDropped} more connection(s) (at most ${LOG_LINES} log lines in ${LOG_WINDOW_MS / 1000} s)`);
+    if (this.logDropped > 0) this.o.log(`${this.o.prefix}: the address proxy refused ${this.logDropped} more connection(s) (at most ${LOG_LINES} log lines in ${LOG_WINDOW_MS / 1000} s)`);
     this.logDropped = 0;
   }
 
@@ -331,7 +335,7 @@ export class AddressProxy {
     this.refusedN++;
     const now = this.clock();
     if (now - this.logAt >= LOG_WINDOW_MS) { this.flushLog(); this.logAt = now; this.logLines = 0; }
-    if (this.logLines < LOG_LINES) { this.logLines++; this.o.log(`blanket: the address proxy refused ${text}`); }
+    if (this.logLines < LOG_LINES) { this.logLines++; this.o.log(`${this.o.prefix}: the address proxy refused ${text}`); }
     else this.logDropped++;
   }
 

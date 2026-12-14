@@ -332,6 +332,21 @@ test("two repos' scopes start two Chromes through open -n -g, each on its own pr
   assert.ok(existsSync(join(r.state, "profiles", A, "profile", "Default", "Secure Preferences")));
 });
 
+test("each profile's address proxy on the Mac names its own profile in its log lines (profile <key>: the address proxy ...), never blanket:", async (t) => {
+  const r = await rig(t);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(JOBS), null, r.logs.join("\n"));
+  const portOf = (args: string[]) => { const f = args.find((x) => x.startsWith("--proxy-server=socks5://127.0.0.1:"))!; return Number(f.slice(f.lastIndexOf(":") + 1)); };
+  for (const [i, key] of [[0, A], [1, JOBS]] as const) assert.ok(r.logs.includes(`profile ${key}: the address proxy listens on 127.0.0.1:${portOf(r.opens[i].args)}`), r.logs.join("\n"));
+  await r.registry.of(A).stopFor("idle");
+  await r.registry.of(JOBS).stopFor("idle");
+  for (const key of [A, JOBS]) assert.ok(r.logs.includes(`profile ${key}: the address proxy stopped (0 connection(s) passed, 0 refused)`), r.logs.join("\n"));
+  const proxyLines = r.logs.filter((l) => l.includes("the address proxy"));
+  assert.deepEqual(proxyLines.filter((l) => !l.startsWith(`profile ${A}: `) && !l.startsWith(`profile ${JOBS}: `)), [], proxyLines.join("\n"));
+});
+
 test("the cap of 3: a fourth repo's use stops the profile idle the longest (cap); with three in use it gets the cap's text and Retry-After 60", async (t) => {
   const r = await rig(t);
   await r.config({ enabled: true, control: true, max_profiles: 3 });

@@ -241,6 +241,27 @@ test("a repo profile's row: an agent's later use through the agent door on the r
   assert.equal(rowA().last_use, used, "a status read moves nothing");
 });
 
+test("a repo profile's address proxy names its profile in each log line (profile <key>: the address proxy ...), never blanket:, from its listen through a refusal to its stop", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  await a1.close();
+  const flag = x.onProfile(x.profileOf(A))!.argv.find((a) => a.startsWith("--proxy-server=socks5://127.0.0.1:"))!;
+  const port = Number(flag.slice(flag.lastIndexOf(":") + 1));
+  assert.ok(x.logs.includes(`profile ${A}: the address proxy listens on 127.0.0.1:${port}`), x.logs.join("\n"));
+  // A client of the service's uid with no SOCKS5 greeting: one refusal.
+  const s = connect(port, "127.0.0.1");
+  s.on("error", () => {});
+  s.once("connect", () => s.write(Buffer.from([4, 1, 0])));
+  try { await until(() => x.logs.includes(`profile ${A}: the address proxy refused a malformed request: it is no SOCKS5 greeting`), "the refusal's line", 10_000); }
+  finally { s.destroy(); }
+  assert.deepEqual(await x.state.handle({ t: "req", id: "sp", op: "stop", by: TOKEN_BY } as any), { data: {} });
+  await until(() => x.logs.includes(`profile ${A}: the address proxy stopped (0 connection(s) passed, 1 refused)`), "the proxy's stop line", 20_000);
+  const proxyLines = x.logs.filter((l) => l.includes("the address proxy"));
+  assert.deepEqual(proxyLines.filter((l) => !l.startsWith(`profile ${A}: `)), [], proxyLines.join("\n"));
+});
+
 // C11, the start at a use: the upgrade waits at most the use's bound in all (here a seam of 400 ms in place of 60 s).
 test("an upgrade whose repo profile's start is no first start and whose receiver never says hello gets the 503 of that moment at the bound of the use's wait; the start goes on", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
   const x = await svc(t, { noShim: new Set([A]), useWaitMs: 400, before: (w) => {

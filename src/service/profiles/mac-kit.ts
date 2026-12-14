@@ -63,7 +63,7 @@ export type MacKitOptions = {
   log: (line: string) => void;
   /** The app's version on disk (mac-chrome.ts, appVersion). */
   disk?: (bundle: string) => string | null;
-  proxy?: Partial<Omit<AddressProxyOptions, "log" | "tcp" | "system">>;
+  proxy?: Partial<Omit<AddressProxyOptions, "log" | "prefix" | "tcp" | "system">>;
   chrome?: Partial<Omit<MacProfileChromeDeps, "key" | "paths">>;
 };
 
@@ -74,7 +74,7 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
     const guard = travel ? o.travelFolder ?? o.folder : o.folder;
     let chrome: MacProfileChrome | null = null;
     const id = () => chrome?.chromeId() ?? null;
-    const proxy = new AddressProxy({ log: o.log, tcp: o.tcp(id), system: "mac", ...o.proxy });
+    const proxy = new AddressProxy({ log: o.log, prefix: `profile ${key}`, tcp: o.tcp(id), system: "mac", ...o.proxy });
     const c = chrome = new MacProfileChrome({
       key, paths, procs: o.procs, launch: o.launch, open: o.open, ...(o.guard ? { guard: o.guard } : {}),
       template: o.template, pkg: o.pkg, proxy,

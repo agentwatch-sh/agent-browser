@@ -309,7 +309,7 @@ test("the address proxy with the Mac's reader: an exact socket of the blanket Ch
   const logs: string[] = [];
   const tree = macTreeTcpReader(reads, () => ({ pid: 100, start: 5 }));
   // The client's port is known only after its connect: the reader sees it at the accept.
-  const proxy = new AddressProxy({ log: (l) => logs.push(l), uid: UID, system: "mac", tcp: () => { const l = tree(); return l; }, resolve: async () => { throw new Error("no lookup"); } });
+  const proxy = new AddressProxy({ log: (l) => logs.push(l), prefix: "blanket", uid: UID, system: "mac", tcp: () => { const l = tree(); return l; }, resolve: async () => { throw new Error("no lookup"); } });
   portNow = await proxy.start();
   // Each client binds a port picked before its connect, so the fake socket names it at the proxy's accept.
   const freePort = () => new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)); }); });
@@ -338,7 +338,7 @@ test("the address proxy with the Mac's reader: an exact socket of the blanket Ch
   } finally { await proxy.stop(); }
   // The closed mode (the set-up Chrome): the greeting passes, each CONNECT gets 02, and no lookup runs.
   let lookups = 0;
-  const closed = new AddressProxy({ log: () => {}, closed: true, tcp: () => null, resolve: async () => { lookups++; return ["93.184.216.34"]; } });
+  const closed = new AddressProxy({ log: () => {}, prefix: "blanket", closed: true, tcp: () => null, resolve: async () => { lookups++; return ["93.184.216.34"]; } });
   const port = await closed.start();
   try {
     const host = Buffer.from("example.com");
@@ -361,7 +361,7 @@ test("the address proxy with the Mac's reader (board ab-4wh.22): a socket that C
     102: { ppid: 100, ruid: 502, start: 7, sockets: [() => (holder === "helper502" ? { local: `127.0.0.1:${clientPort}`, remote: `127.0.0.1:${portNow}`, uid: 0, handle: 9n } : null as unknown as MacSocket)] },
   });
   const logs: string[] = [];
-  const proxy = new AddressProxy({ log: (l) => logs.push(l), uid: UID, system: "mac", tcp: macTreeTcpReader(reads, () => ({ pid: 100, start: 5 })), resolve: async () => { throw new Error("no lookup"); }, limits: { peerMs: 5_000 } });
+  const proxy = new AddressProxy({ log: (l) => logs.push(l), prefix: "blanket", uid: UID, system: "mac", tcp: macTreeTcpReader(reads, () => ({ pid: 100, start: 5 })), resolve: async () => { throw new Error("no lookup"); }, limits: { peerMs: 5_000 } });
   portNow = await proxy.start();
   const freePort = () => new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)); }); });
   const open: Socket[] = [];
@@ -1324,6 +1324,7 @@ test("the live check's proxy count before the first use is strict", () => {
   assert.equal(run(1, 0, false), false, "no set-up: a proxy still listening");
   assert.equal(proxyCountBeforeUse("blanket: the address proxy listening soon\nblanket: the address proxy stops\n", false).ok, true, "lines that only start alike do not count");
   assert.equal(proxyCountBeforeUse("note: blanket: the address proxy listens on 127.0.0.1:1\nnote: blanket: the address proxy stopped (0)\n", false).ok, true, "a quoted line does not count");
+  assert.equal(proxyCountBeforeUse(`${listens(1)}profile jobs: the address proxy listens on 127.0.0.1:2\nprofile jobs: the address proxy stopped (0 connection(s) passed, 0 refused)\n${stopped(1)}`, true).ok, true, "a repo profile's proxy is no blanket proxy: its lines do not count");
   assert.match(proxyCountBeforeUse(listens(1), true).detail, /1 listens, 0 stopped/);
 });
 
