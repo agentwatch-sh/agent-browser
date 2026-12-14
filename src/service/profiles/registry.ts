@@ -9,7 +9,7 @@ import type { HeldAnswer } from "../starts-held.ts";
 import type { TravelChrome } from "../travel/bundle.ts";
 import type { TravelChromes } from "../travel/serving.ts";
 import { SERVING_TEXT } from "../travel/texts.ts";
-import { isProfileKey } from "./key.ts";
+import { isProfileKey, isProgramKey } from "./key.ts";
 import { FIRST_USE_TEXT, ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, PROFILE_USE_WAIT_MS, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type ProfileUse, type WakeOptions } from "./part.ts";
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
@@ -338,9 +338,9 @@ export class Profiles {
     return [...new Set([...this.parts.keys(), ...folders].filter(isProfileKey))].sort();
   }
 
-  /** A travel's end: its part closes and goes (a travel key is never used again). */
+  /** A travel's end, or a program's removal (C12, the removal): its part closes and goes. */
   async forget(key: string): Promise<void> {
-    if (!isTravelKey(key)) return;
+    if (!isTravelKey(key) && !isProgramKey(key)) return;
     const part = this.parts.get(key);
     this.parts.delete(key);
     this.capNotes.delete(key);

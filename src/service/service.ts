@@ -1233,7 +1233,15 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...(o.programs?.linux ? { linux: o.programs.linux } : {}),
     });
     programsPart = repoFeature ? new ProgramsPart({
-      feature: true, log: o.log, repoOn, listFile: (name) => lists.files.exists(name), check,
+      feature: true, log: o.log, repoOn, listFile: (name) => lists.files.exists(name), check, state: state0,
+      // C12, the removal: the scope's tabs close and the Chrome stops when they are there; the part, its link and its model go.
+      stop: async (key, scope) => {
+        const k = registry.has(key) ? profileKits.get(key) : undefined;
+        if (k && scope !== null) try { k.link.port.endScope(scope); } catch (e) { o.log(`programs: end_scope of the profile ${key} failed (${errorKind(e)})`); }
+        await registry.has(key)?.stopFor("program");
+        await forgetProgram(key);
+      },
+      changed: () => repoPart?.programsChanged(),
       lease: (scope) => leaseRefusal(lease, scope),
       held: (key) => heldStart(profileStarts(key)),
       ended: (item) => {
@@ -1276,6 +1284,18 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         call: (op: string, args: unknown[], co?: unknown) => ap.call(op, args, co as never), hide: (tab: number) => ap.hide(tab), fetchEnd: (w: number) => k.link.port.fetchEnd({}, w),
         port: { isUp: () => k.link.port.isUp(), features: () => k.link.port.features(), request: (op: string, body: Record<string, unknown>, ms: number) => k.link.link.request(op, body, ms) },
       };
+    };
+    // C12, the removal of a program: its part, kit, model and guard go, so its row shows no folder that is gone.
+    const forgetProgram = async (key: string): Promise<void> => {
+      await registry.forget(key);
+      profileKits.get(key)?.chrome.close();
+      profileKits.delete(key);
+      relayNow()?.forgetProfile(key);
+      for (const m of [profileModels, profileFetches, profileLocks, profileActs, profileTypes, payProfiles] as Map<string, unknown>[]) m.delete(key);
+      profileClips.get(key)?.close();
+      profileClips.delete(key);
+      profileGuards.get(key)?.stop();
+      profileGuards.delete(key);
     };
     // A travel's end: its part, kit, model and left mark go (the key is never used again).
     const forgetTravel = (travel: string): void => {
@@ -1822,6 +1842,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const c = o.profiles?.chrome;
       await sweepProfiles({ state: o.unit.paths.state, procs, log: o.log, sessions: jobsSessions!, ...(c?.kill ? { kill: c.kill } : {}), ...(c?.clock ? { clock: c.clock } : {}), ...(c?.sleep ? { sleep: c.sleep } : {}) });
       await sweepRemovedShared(o.unit.paths.profile, o.log);
+      // C12, the removal: each key of the record is deleted again at each start of the service.
+      await programsPart?.start();
       // C12, the travel: a folder whose end is ahead on this boot stays (no Chrome runs on it after the sweep).
       await serving?.restore();
       if (serving) sweepTravelMarks(o.unit.paths.state, serving.rows().map((x) => x.travel), o.log);

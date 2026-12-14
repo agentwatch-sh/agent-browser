@@ -8,7 +8,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
@@ -18,7 +18,7 @@ import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_PROGRAMS_TEXT } from "../src/service/profiles/registry.ts";
 import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { programKey, PROGRAMS_FEATURE } from "../src/service/programs/item.ts";
-import { PROGRAM_SENTENCE, PROGRAM_TEXT, PROGRAM_WHY } from "../src/service/programs/texts.ts";
+import { PROGRAM_SENTENCE, PROGRAM_TEXT, PROGRAM_WHY, REMOVE_TEXT } from "../src/service/programs/texts.ts";
 import { NOT_READY } from "../src/relay/model.ts";
 import { STARTS_HELD_TEXT } from "../src/service/starts-held.ts";
 import { raw } from "./fake-bridge.ts";
@@ -393,4 +393,85 @@ test("the send to a program's profile: only a key of an item of the last set_ses
   assert.equal(x.onProfile(x.profileOf(n.key)), undefined, "no start for a refused key");
   const sendProfiles = await x.state.handle({ t: "req", id: "sp", op: "send_profiles", by: { kind: "daemon", user: "ann", via: "daemon" }, domain: "example.com" } as any) as any;
   assert.ok(!sendProfiles.data.profiles.some((k: string) => k.startsWith("prog-")), "send_profiles gives no program's key");
+});
+
+// ------------------------------------------------------------------ the removal
+
+const OPERATOR = { kind: "operator", user: "ann", via: "web" };
+const remove = (x: { state: { handle: (r: any) => any } }, key: string) => x.state.handle({ t: "req", id: "rm", op: "program_remove", by: OPERATOR, program: key });
+const recordOf = (x: { w: World }) => join(x.w.paths.state, "programs-removing.json");
+
+test("program_remove: refused while an item has the key; after the snapshot that leaves it out, the Chrome stops, the folder goes, the key leaves the record (0600) and the answer comes after that; the profile's row goes", { skip: linux, timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  const p = prog("mj-worker");
+  x.watch(p.key);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p]);
+  assert.equal(await x.profiles!.registry.wake(p.key, { agent: true }), null);
+  const dir = join(x.w.paths.state, "profiles", p.key);
+  assert.ok(existsSync(dir));
+  assert.deepEqual(await remove(x, p.key), { error: "this program is still in set_sessions" });
+  assert.ok(existsSync(dir) && x.onProfile(x.profileOf(p.key)), "nothing changed");
+  await x.sessions([], []);
+  assert.deepEqual(await remove(x, p.key), { data: {} });
+  assert.ok(!existsSync(dir), "the folder is gone at the answer");
+  assert.equal(x.onProfile(x.profileOf(p.key)), undefined);
+  assert.deepEqual(JSON.parse(readFileSync(recordOf(x), "utf8")), { keys: [] });
+  assert.equal(statSync(recordOf(x)).mode & 0o777, 0o600);
+  assert.ok(!(x.state.status() as any).profiles.some((r: any) => r.key === p.key), "no row of the removed profile");
+  assert.deepEqual(await remove(x, programKey("never")), { data: {} }, "a key with no folder");
+});
+
+test("a failed delete keeps the key in the record: the answer names it, the row says removing, operator_text names it, the program gets no profile and its connection the removal's 503; each set_sessions that names the key and each start of the service try again", { skip: linux || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+  const pids = new Map<string, number>();
+  const x = await svc(t, { programs: { query: query(pids), ownPids: async () => [0, 0] } });
+  const p = bound(x, "mj-worker");
+  x.watch(p.key);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p]);
+  assert.equal(await x.profiles!.registry.wake(p.key, { agent: true }), null);
+  const dir = join(x.w.paths.state, "profiles", p.key), locked = join(dir, "locked");
+  mkdirSync(locked);
+  writeFileSync(join(locked, "f"), "x");
+  chmodSync(locked, 0o500);
+  t.after(() => { try { chmodSync(locked, 0o700); } catch {} });
+  await x.sessions([], []);
+  const a = await remove(x, p.key);
+  assert.deepEqual(a, { error: REMOVE_TEXT.left(p.key, "EACCES") });
+  assert.deepEqual(JSON.parse(readFileSync(recordOf(x), "utf8")), { keys: [p.key] });
+  await x.sessions([], [p]);
+  const st = x.state.status() as any;
+  assert.equal(st.programs[0].removing, true);
+  assert.ok(st.operator_text.includes(PROGRAM_SENTENCE.removing(p.key, "EACCES")), st.operator_text);
+  assert.equal(x.profiles!.registry.has(p.key), null, "no profile while the key is in the record");
+  const r = await connectTree(join(x.dir, "cdp.sock"), p.scope, { pids, name: p.name });
+  r.child.stdin!.end();
+  assert.deepEqual([r.status, r.body], [503, PROGRAM_TEXT.removing(p.name)]);
+  assert.equal((x.state.status() as any).programs[0].last_refusal.reason, "removing");
+  // The next set_sessions that names the key tries the delete again, after its answer.
+  chmodSync(locked, 0o700);
+  assert.deepEqual(await x.sessions([], [p]), { data: {} });
+  await until(() => !existsSync(dir), "the delete after the answer", 20_000);
+  await until(() => (x.state.status() as any).programs[0].removing === false, "the key leaves the record", 20_000);
+  assert.ok(x.profiles!.registry.has(p.key), "the item has its profile again");
+  assert.ok(!(x.state.status() as any).operator_text.includes("is not all deleted"));
+});
+
+test("the service's start deletes each key of the record again; a record that cannot be written refuses the removal and changes nothing", { skip: linux, timeout: 60_000 }, async (t) => {
+  const key = programKey("left-over");
+  const x = await svc(t, { before: (w) => {
+    mkdirSync(join(w.paths.state, "profiles", key, "profile"), { recursive: true, mode: 0o700 });
+    chmodSync(join(w.paths.state, "profiles"), 0o700);
+    writeFileSync(join(w.paths.state, "programs-removing.json"), JSON.stringify({ keys: [key] }), { mode: 0o600 });
+  } });
+  assert.ok(!existsSync(join(x.w.paths.state, "profiles", key)), "the start deleted it");
+  assert.deepEqual(JSON.parse(readFileSync(recordOf(x), "utf8")), { keys: [] });
+  // A record that cannot be written: a folder in its place.
+  const p = prog("mj-worker");
+  mkdirSync(join(x.w.paths.state, "profiles", p.key), { recursive: true, mode: 0o700 });
+  rmSync(recordOf(x));
+  mkdirSync(join(recordOf(x), "in-the-way"), { recursive: true });
+  const a = await remove(x, p.key) as any;
+  assert.match(a.error, new RegExp(`^The profile ${p.key} of the program was not removed: E[A-Z]+\\.$`));
+  assert.ok(existsSync(join(x.w.paths.state, "profiles", p.key)), "nothing changed");
 });

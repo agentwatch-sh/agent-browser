@@ -4,7 +4,12 @@
 // `program_remove` and the status's key `programs`. A service whose hello has no such feature has no such part: it reads
 // no `programs`, and a scope `prog.<name>` is a scope as any other.
 
+import { lstatSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { Answer, Req } from "../control.ts";
+import { errorKind, writeJson } from "../lists/files.ts";
+import { profilesDir } from "../unit/paths.ts";
 import type { ServicePart } from "../part.ts";
 import type { ProfileScope } from "../profiles/part.ts";
 import { isCapText } from "../profiles/registry.ts";
@@ -14,8 +19,11 @@ import { isoOf } from "../unit/part.ts";
 import { NOT_READY } from "../../relay/model.ts";
 import type { Peer } from "../../relay/peer.ts";
 import type { ProgramVerdict } from "./check.ts";
-import { programKind, programsBreak, PROGRAMS_FEATURE, REMOVE_STILL_LISTED, type ProgramItem, type ProgramKind, type ProgramRow } from "./item.ts";
-import { PROGRAM_SENTENCE, PROGRAM_TEXT, type ProgramWord } from "./texts.ts";
+import { PROGRAM_KEY, programKind, programsBreak, PROGRAMS_FEATURE, REMOVE_STILL_LISTED, type ProgramItem, type ProgramKind, type ProgramRow } from "./item.ts";
+import { PROGRAM_SENTENCE, PROGRAM_TEXT, REMOVE_TEXT, type ProgramWord } from "./texts.ts";
+
+/** C12, the removal: the record of the keys whose removal runs or failed, in the state folder (mode 0600). */
+export const REMOVING_FILE = "programs-removing.json";
 
 /** A relay's answer: a status and its text, with a Retry-After in seconds for some 503s. */
 export type DoorAnswer = [number, string] | [503, string, number];
@@ -43,7 +51,27 @@ export type ProgramsPartOptions = {
   held?: (key: string) => HeldAnswer | null;
   /** The wall clock in ms (the rows' times). */
   wall?: () => number;
+  /** The state folder: the removal's record and the profiles' folders. With none, program_remove removes nothing. */
+  state?: string;
+  /** The removal's first acts (C12, the removal): the scope's tabs close and the profile's Chrome stops when they are there. */
+  stop?: (key: string, scope: string | null) => Promise<void>;
+  /** The keys with a profile changed (a key entered or left the record): the profiles' push. */
+  changed?: () => void;
+  /** Tests only: the delete of a profile's folder, in place of removeFolder. */
+  removeFolder?: (dir: string, profiles: string) => Promise<string | null>;
 };
+
+/**
+ * The delete of a program's folder `<state>/profiles/<key>/` with no link followed: the folder of the profiles must be a
+ * real folder, and a link in the key's place goes as a link. Null when the folder is gone (also when it was not there),
+ * else the reason.
+ */
+export async function removeFolder(dir: string, profiles: string): Promise<string | null> {
+  try { if (!lstatSync(profiles).isDirectory()) return "the folder of the profiles is no folder"; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : errorKind(e); }
+  try { await rm(dir, { recursive: true, force: true }); } catch (e) { return errorKind(e); }
+  try { lstatSync(dir); return "the folder is still there"; } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : errorKind(e); }
+}
 
 /** The start of starts_held's text of a quiet window with an end (its time follows). */
 const HELD_UNTIL = STARTS_HELD_TEXT.quietUntil("").slice(0, STARTS_HELD_TEXT.quietUntil("").indexOf("try again"));
@@ -75,6 +103,11 @@ export class ProgramsPart implements ServicePart {
   private readonly seen = new Map<string, Seen>();
   /** The list names of the sessions and the remote items of the last set_sessions (C12, the list: a name that they use). */
   private used = new Set<string>();
+  /** The keys of the removal's record, each with the reason of its last failed delete (null: none yet). */
+  private readonly removing = new Map<string, string | null>();
+  /** The scope of the last item of each key (the removal closes its tabs). */
+  private readonly scopes = new Map<string, string>();
+  private chain: Promise<unknown> = Promise.resolve();
 
   constructor(o: ProgramsPartOptions) {
     this.o = o;
@@ -90,6 +123,7 @@ export class ProgramsPart implements ServicePart {
     if (!this.o.feature) return;
     const before = this.items;
     this.items = Array.isArray(req.programs) ? (req.programs as ProgramItem[]).map((x) => own(x, this.kind)) : [];
+    for (const x of this.items) this.scopes.set(x.key, x.scope);
     const lists = (req.sessions as { repo: string | null }[]).map((s) => (s.repo === null ? listNameFor(null) : normalizeRepo(s.repo) === null ? UNREAD_LIST : listNameFor(normalizeRepo(s.repo))));
     this.used = new Set([...lists, ...((req.remote ?? []) as { list: string }[]).map((x) => x.list)]);
     for (const x of this.items) {
@@ -101,6 +135,68 @@ export class ProgramsPart implements ServicePart {
       this.o.log(`programs: the program ${x.name} left set_sessions: its tabs close and its Chrome stops; its folder stays`);
       try { this.o.ended?.(own(x, this.kind)); } catch (e) { this.o.log(`programs: the end of the program ${x.name} failed (${(e as Error).name})`); }
     }
+    // C12, the removal: after the answer, the delete of each key of the record that an item of this snapshot has.
+    const again = this.items.filter((x) => this.removing.has(x.key)).map((x) => x.key);
+    if (again.length > 0) setImmediate(() => { void this.serial(() => this.deleteEach(again)); });
+  }
+
+  /** One removal or retry at a time. */
+  private serial<T>(f: () => Promise<T>): Promise<T> {
+    const p = this.chain.then(f, f);
+    this.chain = p.catch(() => {});
+    return p;
+  }
+
+  private recordPath(): string { return join(this.o.state!, REMOVING_FILE); }
+
+  private writeRecord(keys: Iterable<string>): void { writeJson(this.recordPath(), { keys: [...new Set(keys)].sort() }); }
+
+  /** The service's start: the keys of the record, and the delete of each again (C12, the removal). */
+  async start(): Promise<void> {
+    if (!this.o.feature || !this.o.state) return;
+    let keys: string[] = [];
+    try {
+      const v = JSON.parse(readFileSync(this.recordPath(), "utf8"));
+      keys = Array.isArray(v?.keys) ? v.keys.filter((k: unknown): k is string => typeof k === "string" && PROGRAM_KEY.test(k)) : [];
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.o.log(`programs: the record of the removals cannot be read (${errorKind(e)})`);
+    }
+    for (const k of keys) this.removing.set(k, null);
+    if (keys.length > 0) { this.o.changed?.(); await this.serial(() => this.deleteEach(keys)); }
+  }
+
+  /** The delete of each key again, in turn: the reason of each that failed. */
+  private async deleteEach(keys: readonly string[]): Promise<Map<string, string>> {
+    const failed = new Map<string, string>();
+    for (const k of keys) {
+      if (!this.removing.has(k)) continue;
+      const why = await this.deleteOne(k);
+      if (why !== null) failed.set(k, why);
+    }
+    return failed;
+  }
+
+  /** The tabs close and the Chrome stops, the folder goes with no link followed, then the key leaves the record. */
+  private async deleteOne(key: string): Promise<string | null> {
+    try { await this.o.stop?.(key, this.scopes.get(key) ?? null); } catch (e) { this.o.log(`programs: the stop of the profile ${key} before its removal failed (${errorKind(e)})`); }
+    const profiles = profilesDir(this.o.state!);
+    const why = await (this.o.removeFolder ?? removeFolder)(join(profiles, key), profiles);
+    if (why !== null) {
+      this.removing.set(key, why);
+      this.o.log(`programs: the profile ${key} of a removed program is not all deleted (${why}); its key stays reserved`);
+      return why;
+    }
+    try { this.writeRecord([...this.removing.keys()].filter((k) => k !== key)); }
+    catch (e) {
+      const w = `the record of the removals cannot be written (${errorKind(e)})`;
+      this.removing.set(key, w);
+      this.o.log(`programs: the profile ${key} is deleted, but ${w}; its key stays reserved`);
+      return null;
+    }
+    this.removing.delete(key);
+    this.o.log(`programs: the profile ${key} of a removed program is deleted`);
+    this.o.changed?.();
+    return null;
   }
 
   /** Why the item's scope has no list (C12, the list: fail closed): a list file has its list name, or a session or a remote item uses it. */
@@ -139,8 +235,8 @@ export class ProgramsPart implements ServicePart {
     return entry.filter((h) => x.hosts.includes(h));
   }
 
-  /** The item has a profile now: its list is its own. */
-  private served(x: ProgramItem): boolean { return this.taken(x) === null; }
+  /** The item has a profile now: its list is its own, and no removal of its key runs or failed. */
+  private served(x: ProgramItem): boolean { return this.taken(x) === null && !this.removing.has(x.key); }
 
   /** The item of the last set_sessions whose scope is `scope`, as written, or null. */
   item(scope: string): ProgramItem | null {
@@ -153,9 +249,23 @@ export class ProgramsPart implements ServicePart {
 
   endpointScope(scope: string): boolean { return this.o.feature && this.items.some((x) => x.scope === scope); }
 
-  private remove(key: string): Answer {
+  /**
+   * C12, the removal (an operator act; the door checks the kind): refused while an item has the key; else the key goes
+   * into the record first, then the tabs close, the Chrome stops and the folder goes, and the key leaves the record; the
+   * answer comes after that. Each key of the record is tried again, also the others.
+   */
+  private remove(key: string): Answer | Promise<Answer> {
     if (this.items.some((x) => x.key === key)) return { error: REMOVE_STILL_LISTED };
-    return { data: {} };
+    if (!this.o.state) return { data: {} };
+    return this.serial(async (): Promise<Answer> => {
+      if (this.items.some((x) => x.key === key)) return { error: REMOVE_STILL_LISTED };
+      try { this.writeRecord([...this.removing.keys(), key]); }
+      catch (e) { return { error: REMOVE_TEXT.notWritten(key, errorKind(e)) }; }
+      if (!this.removing.has(key)) { this.removing.set(key, null); this.o.changed?.(); }
+      const failed = await this.deleteEach([key, ...[...this.removing.keys()].filter((k) => k !== key)]);
+      const why = failed.get(key);
+      return why === undefined ? { data: {} } : { error: REMOVE_TEXT.left(key, why) };
+    });
   }
 
   private seenOf(scope: string): Seen {
@@ -191,6 +301,7 @@ export class ProgramsPart implements ServicePart {
     s.last_admit = this.now();
     const stop = (word: ProgramWord, a: DoorAnswer): DoorAnswer => { this.refused(x, word, a[1]); return a; };
     if (this.o.repoOn?.() !== true) return stop("no_profiles", [503, PROGRAM_TEXT.noProfiles]);
+    if (this.removing.has(x.key)) return stop("removing", [503, PROGRAM_TEXT.removing(x.name)]);
     if (this.taken(x) !== null) return stop("no_list", [503, NOT_READY.noList]);
     const lease = this.o.lease?.(x.scope) ?? null;
     if (lease) return stop("lease", [503, lease.body, lease.retryAfter]);
@@ -223,7 +334,7 @@ export class ProgramsPart implements ServicePart {
   rows(): ProgramRow[] {
     return this.items.map((x) => {
       const s = this.seenOf(x.scope);
-      return { name: x.name, scope: x.scope, key: x.key, runs: s.runs, connections: s.connections, last_admit: s.last_admit, last_refusal: s.last_refusal ? { ...s.last_refusal } : null, removing: false };
+      return { name: x.name, scope: x.scope, key: x.key, runs: s.runs, connections: s.connections, last_admit: s.last_admit, last_refusal: s.last_refusal ? { ...s.last_refusal } : null, removing: this.removing.has(x.key) };
     });
   }
 
@@ -235,6 +346,7 @@ export class ProgramsPart implements ServicePart {
       const taken = this.taken(x);
       if (taken !== null) operator.push(taken === "file" ? PROGRAM_SENTENCE.listFile(x.name, x.key) : PROGRAM_SENTENCE.listUsed(x.name, x.key));
     }
+    for (const [key, why] of [...this.removing].sort(([a], [b]) => (a < b ? -1 : 1))) if (why !== null) operator.push(PROGRAM_SENTENCE.removing(key, why));
     return { agent: [], operator };
   }
 }
