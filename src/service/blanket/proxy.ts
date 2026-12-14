@@ -59,11 +59,13 @@ export const PEER_WAIT_MS = 250;
 export const PEER_WAITING = 64;
 /**
  * The texts of the peer check's refusals: a stranger's names the read of its system (Linux's /proc/net/tcp; the Mac's
- * read of the blanket Chrome's own processes); a client that ended before the decision has its own.
+ * read of its owner Chrome's own processes: the blanket Chrome's, or a repo profile's Chrome's); a client that ended
+ * before the decision has its own.
  */
 export const PEER_TEXT = {
   linux: "a client: it is not a process of the service's user, or /proc/net/tcp does not show it",
   mac: "a client: it is not a process of the service's user, or the blanket Chrome's processes do not hold it",
+  macProfile: "a client: it is not a process of the service's user, or the processes of the profile's Chrome do not hold it",
   closed: "a client: it closed before its peer check",
 } as const;
 /** The greeting and the request together hold at most this many bytes (a greeting has at most 257, a request at most 262). */
@@ -262,7 +264,7 @@ export class AddressProxy {
     this.resolve = o.resolve ?? systemResolve;
     this.tcp = o.tcp ?? procReader().tcp;
     this.system = o.system ?? (process.platform === "darwin" ? "mac" : "linux");
-    this.stranger = PEER_TEXT[this.system];
+    this.stranger = this.system === "mac" && o.prefix !== "blanket" ? PEER_TEXT.macProfile : PEER_TEXT[this.system];
     this.uid = o.uid ?? process.getuid?.() ?? -1;
     this.own = o.ownAddresses ?? boxAddresses;
     this.clock = o.clock ?? (() => performance.now());

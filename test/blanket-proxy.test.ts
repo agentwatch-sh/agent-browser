@@ -505,6 +505,19 @@ test("the peer check's wait on the Mac (board ab-4wh.27): with every wait place 
   } finally { await r.close(); }
 });
 
+test("on the Mac a repo profile's proxy refuses a stranger with the profile's text (its read is of the profile's Chrome, not the blanket's), under its own prefix", async () => {
+  const r = await rig({ names: { "example.com": ["93.184.216.34"] }, tcp: () => () => [], extra: { system: "mac", prefix: "profile jobs", limits: { peerMs: 5_000, peerWaiting: 2 } } });
+  try {
+    const held = await Promise.all([1, 2].map(() => opened(r, Buffer.alloc(0))));
+    assert.ok(await waitFor(() => r.proxy.counts().peer === 2), `two wait: ${r.proxy.counts().peer}`);
+    const t = await talk(r, Buffer.concat([GREET, byName("example.com")]), { ms: 3_000 });
+    assert.ok(t.closed && t.got.length === 0, "closed with no byte");
+    assert.deepEqual(r.logs.filter((l) => l.includes("a client")), [`profile jobs: the address proxy refused ${PEER_TEXT.macProfile}`]);
+    assert.ok(!PEER_TEXT.macProfile.includes("blanket"));
+    for (const h of held) h.sock.destroy();
+  } finally { await r.close(); }
+});
+
 test("the peer check's wait on the Mac (board ab-4wh.27): a first read that fails waits, and with every place full the next client is still refused at once", async () => {
   const r = await rig({ names: { "example.com": ["93.184.216.34"] }, tcp: () => () => null, extra: { system: "mac", limits: { peerMs: 5_000, peerWaiting: 2 } } });
   try {
