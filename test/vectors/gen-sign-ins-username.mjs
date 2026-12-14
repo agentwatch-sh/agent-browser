@@ -126,7 +126,7 @@ v.signInsUsername = {
 // The fake has the feature: its hello lists it.
 const fakeHello = v.hellos.find((h) => h.line.features.includes("fake"));
 if (!fakeHello.line.features.includes("sign_ins_username")) fakeHello.line.features.push("sign_ins_username");
-fakeHello.note = "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles, starts_held and sign_ins_username";
+fakeHello.note = "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles, starts_held, sign_ins_username and programs";
 
 const out = JSON.stringify(v, null, 1) + "\n";
 if (process.argv.includes("--print")) process.stdout.write(out);

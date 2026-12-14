@@ -20,6 +20,7 @@ import { socketAlive } from "../cdp.ts";
 import { isAnyScope, REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
 import { JOB_BOX, JOB_KIND_NAMES } from "./jobs/kinds.ts";
 import { hostOrNull } from "./lists/hosts.ts";
+import { PROGRAM_KEY } from "./programs/item.ts";
 import { isPayKind, PAY_BODY, PAY_KINDS, payFieldFits } from "./pay/wire.ts";
 import { CALLER_ID, JOB_ID, LIMITS as JOB_LIMITS, secondsOf, WAITING_REASONS } from "./jobs/vocab.ts";
 
@@ -99,6 +100,13 @@ export const BLANKET_OPS: Readonly<Record<string, { readonly fields: readonly st
 export const PROFILE_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] | null }>> = {
   send_profiles: { fields: ["domain"], kinds: null },
   shared_profile_remove: { fields: [], kinds: ACT },
+};
+/**
+ * The op of the programs (C12, the programs: the removal): only a service whose hello has the feature `programs` has it,
+ * so it is apart from C12's table of the requests (OPS). It is an operator act.
+ */
+export const PROGRAM_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] }>> = {
+  program_remove: { fields: ["program"], kinds: ACT },
 };
 /** C12, the repo profiles: the events that carry the field `profile` with repo profiles. */
 export const PROFILE_EVENTS: readonly string[] = ["ready", "stopped", "chrome", "receiver_off"];
@@ -446,6 +454,7 @@ export function fieldFits(f: string, v: unknown): boolean {
     case "until_ms": return Number.isSafeInteger(v) && (v as number) >= 0;
     // `domain` of send_profiles (C12, the repo profiles): C2's rule of a payload's domain.
     case "domain": return typeof v === "string" && hostOrNull(v) === v;
+    case "program": return typeof v === "string" && PROGRAM_KEY.test(v);
     default: return true;
   }
 }
@@ -480,7 +489,7 @@ export function checkRequest(req: Record<string, unknown>, has: (op: string) => 
   const travel = typeof req.op === "string" && Object.hasOwn(TRAVEL_OPS, req.op);
   const view = typeof req.op === "string" && Object.hasOwn(VIEW_OPS, req.op);
   const fake = typeof req.op === "string" && Object.hasOwn(FAKE_OPS, req.op);
-  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : travel ? TRAVEL_OPS[req.op] : view ? VIEW_OPS[req.op] : fake ? FAKE_OPS[req.op] : null) : null;
+  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : Object.hasOwn(PROGRAM_OPS, req.op) ? PROGRAM_OPS[req.op] : jobs ? JOBS_OPS[req.op] : travel ? TRAVEL_OPS[req.op] : view ? VIEW_OPS[req.op] : fake ? FAKE_OPS[req.op] : null) : null;
   const op = known && has(req.op as string) ? known : null;
   if (!op) return ERR.unsupported;
   const fits = jobs ? jobsFieldFits : travel ? travelFieldFits : view ? viewFieldFits : fake ? fakeFieldFits : fieldFits;

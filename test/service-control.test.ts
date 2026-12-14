@@ -75,7 +75,7 @@ test("the service's hello is its first line after the admission: v 1, side servi
     const hb = await b.next();
     const vector = control.hellos.find((h: any) => h.line.features.includes("fake")).line;
     assert.deepEqual(hb, { ...vector, version: VERSION }, "the fake's hello: the vector's, with this package's version");
-    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), repo_profiles (the repo profiles) and starts_held (the Mac profiles design, 5.6)");
+    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username", "programs"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), repo_profiles (the repo profiles) starts_held (the Mac profiles design, 5.6) and programs (the programs)");
     a.end(); b.end();
   } finally { await real.close(); await fake.close(); }
 });
@@ -280,6 +280,27 @@ test("the fake's shared_profile_remove: the refusal of a Chrome that runs in the
   assert.deepEqual(remove("x3"), { error: control.repoProfiles.texts.removeRuns }, "after a start: the state ready again");
   service.handle({ t: "req", id: "c2", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: null, chrome_args: [], max_profiles: 4 } as any);
   assert.deepEqual(remove("x4"), { data: {} }, "with repo profiles");
+});
+
+// The programs (C12, the fake's part of the programs): the lines of test/vectors/programs.json on a new fake of each system.
+test("the fake's programs answer the vectors' lines on each system: the items' rules, the prefix, program_remove and the rows of status", async () => {
+  const V = JSON.parse(readFileSync(new URL("./vectors/programs.json", import.meta.url), "utf8"));
+  for (const platform of ["linux", "darwin"] as const) {
+    const d = await openDoor(new FakeService({ agentDoor: AGENT_DOOR, platform }));
+    try {
+      const { c, hello: h } = await hello(d.path);
+      assert.ok(h.features.includes(V.feature) && h.features.includes("repo_profiles"), "the feature, with repo_profiles");
+      for (const line of V[platform]) {
+        c.send(line.req);
+        const want = JSON.parse(JSON.stringify(line.res).replaceAll("<agent door>", AGENT_DOOR));
+        assert.deepEqual(await c.answer(line.req.id), want, `${platform}: ${line.note}`);
+        if (line.status === undefined) continue;
+        c.send({ t: "req", id: `${line.req.id}-status`, op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } });
+        assert.deepEqual((await c.answer(`${line.req.id}-status`)).data.programs, line.status.programs, `${platform}: ${line.note}: the rows`);
+      }
+      c.end();
+    } finally { await d.close(); }
+  }
 });
 
 // The blanket profile's lines (C12, the blanket profile; board ab-4wh.7): a service whose hello has no feature

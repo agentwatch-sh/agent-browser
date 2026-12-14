@@ -1,0 +1,6845 @@
+{
+ "note": "The programs (C12, the programs; who connects to a program's scope). Every value is made up. keys: a program's key for three names. linux and darwin: the lines of one connection on a new fake (or a service with the feature programs and repo profiles) of that system, in their order: each with its answer, and with status the key programs of the status after it. A bad snapshot keeps the old one. The url of an endpoint holds <agent door>: the address of the door that the reader gives. reserved: the units and labels that the reserved rule refuses by name, and some that it does not; own gives the names of --daemon-unit, --service-unit and --gateway-label for the case own.",
+ "feature": "programs",
+ "limits": {
+  "note": "The bounds of C12's item. A reader builds the items at each bound and one past it from the first good item of its system: items (copies with the names p0, p1, ... and units p0.service, ... or labels com.example.p0, ...), hosts (h0.example.com, ...), argv (argv[0] '/' and 'a's, then 'b's), argv_bytes (the UTF-8 bytes of the strings of argv together) and exe_bytes ('/' and 'e's). At a bound the snapshot is good; one past it, a bad request.",
+  "items": 64,
+  "hosts": 64,
+  "argv": 256,
+  "argv_bytes": 32768,
+  "exe_bytes": 4096
+ },
+ "box": {
+  "hosts": [
+   "agent.box.example",
+   "127.0.0.1"
+  ],
+  "cookie_names": [
+   "box_login"
+  ]
+ },
+ "keys": [
+  {
+   "name": "mj-worker",
+   "key": "prog-2239590ab2093cf3"
+  },
+  {
+   "name": "A.b_c-d",
+   "key": "prog-066f7c8cb813f87d"
+  },
+  {
+   "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "key": "prog-6e20a1199bf58ddb"
+  }
+ ],
+ "linux": [
+  {
+   "note": "one item: the fake's row has runs null, no connection, no admit, no refusal, not removing",
+   "req": {
+    "t": "req",
+    "id": "pg1",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg1",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "two items, in their order",
+   "req": {
+    "t": "req",
+    "id": "pg2",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     },
+     {
+      "name": "A.b_c-d",
+      "scope": "prog.A.b_c-d",
+      "key": "prog-066f7c8cb813f87d",
+      "unit": "example-other:1.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "login.example.org"
+      ],
+      "sign_in": "none"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg2",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     },
+     {
+      "name": "A.b_c-d",
+      "scope": "prog.A.b_c-d",
+      "key": "prog-066f7c8cb813f87d",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "programs [] : no program",
+   "req": {
+    "t": "req",
+    "id": "pg3",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg3",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "no field programs: no program",
+   "req": {
+    "t": "req",
+    "id": "pg4",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    }
+   },
+   "res": {
+    "t": "res",
+    "id": "pg4",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a reserved unit or label is a good item: the reserved rule refuses it at each accept, not here",
+   "req": {
+    "t": "req",
+    "id": "pg5",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "agentwatch.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg5",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name of 59 characters",
+   "req": {
+    "t": "req",
+    "id": "pg6",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "scope": "prog.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key": "prog-6e20a1199bf58ddb",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg6",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "scope": "prog.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key": "prog-6e20a1199bf58ddb",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host of another site than the box's",
+   "req": {
+    "t": "req",
+    "id": "pg7",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "box.example.com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg7",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name of 60 characters",
+   "req": {
+    "t": "req",
+    "id": "pg8",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "scope": "prog.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key": "prog-42f2d97335669f86",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg8",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name that starts with a dot",
+   "req": {
+    "t": "req",
+    "id": "pg9",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": ".mj",
+      "scope": "prog..mj",
+      "key": "prog-51f5fcf3ee10f9e9",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg9",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name with a slash",
+   "req": {
+    "t": "req",
+    "id": "pg10",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj/w",
+      "scope": "prog.mj/w",
+      "key": "prog-6d92f76f6a1519b2",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg10",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a scope that is not the name's",
+   "req": {
+    "t": "req",
+    "id": "pg11",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.other",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg11",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a scope in another case",
+   "req": {
+    "t": "req",
+    "id": "pg12",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "PROG.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg12",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a key that is not the name's",
+   "req": {
+    "t": "req",
+    "id": "pg13",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-d9298a10d1b07358",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg13",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a key in uppercase",
+   "req": {
+    "t": "req",
+    "id": "pg14",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "PROG-2239590AB2093CF3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg14",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "both unit and label",
+   "req": {
+    "t": "req",
+    "id": "pg15",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed",
+      "label": "com.example.mj"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg15",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "label in place of unit",
+   "req": {
+    "t": "req",
+    "id": "pg16",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed",
+      "label": "com.example.mj"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg16",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "no unit",
+   "req": {
+    "t": "req",
+    "id": "pg17",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg17",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a unit that starts with a hyphen",
+   "req": {
+    "t": "req",
+    "id": "pg18",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "-x.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg18",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a unit that is no service",
+   "req": {
+    "t": "req",
+    "id": "pg19",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example.timer",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg19",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a unit with a space",
+   "req": {
+    "t": "req",
+    "id": "pg20",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "ex ample.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg20",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a relative exe",
+   "req": {
+    "t": "req",
+    "id": "pg21",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg21",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an exe with a NUL",
+   "req": {
+    "t": "req",
+    "id": "pg22",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/no\u0000de",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg22",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an exe that ends with ' (deleted)'",
+   "req": {
+    "t": "req",
+    "id": "pg23",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node (deleted)",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg23",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an exe that is not UTF-8 (a lone surrogate)",
+   "req": {
+    "t": "req",
+    "id": "pg24",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/\ud800node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg24",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "no argv",
+   "req": {
+    "t": "req",
+    "id": "pg25",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg25",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an argument with a NUL",
+   "req": {
+    "t": "req",
+    "id": "pg26",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "a\u0000b"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg26",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an argument that is not UTF-8 (a lone surrogate)",
+   "req": {
+    "t": "req",
+    "id": "pg27",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "\udc80"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg27",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an argument that is no string",
+   "req": {
+    "t": "req",
+    "id": "pg28",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       1
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg28",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "no host",
+   "req": {
+    "t": "req",
+    "id": "pg29",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg29",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host twice",
+   "req": {
+    "t": "req",
+    "id": "pg30",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "example.com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg30",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that the host rules change (uppercase)",
+   "req": {
+    "t": "req",
+    "id": "pg31",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "Example.com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg31",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that is no list entry",
+   "req": {
+    "t": "req",
+    "id": "pg32",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "https://example.com/"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg32",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host of one label",
+   "req": {
+    "t": "req",
+    "id": "pg33",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg33",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that is a box host",
+   "req": {
+    "t": "req",
+    "id": "pg34",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "agent.box.example"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg34",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host under a box host",
+   "req": {
+    "t": "req",
+    "id": "pg35",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "x.agent.box.example"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg35",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that is a parent domain of a box host",
+   "req": {
+    "t": "req",
+    "id": "pg36",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "box.example"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg36",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "another sign-in choice",
+   "req": {
+    "t": "req",
+    "id": "pg37",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "copy"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg37",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "two names that differ only in case",
+   "req": {
+    "t": "req",
+    "id": "pg38",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     },
+     {
+      "name": "MJ-worker",
+      "scope": "prog.MJ-worker",
+      "key": "prog-e76ede5a2a2702fa",
+      "unit": "other.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg38",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "two items with the same unit",
+   "req": {
+    "t": "req",
+    "id": "pg39",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     },
+     {
+      "name": "other",
+      "scope": "prog.other",
+      "key": "prog-d9298a10d1b07358",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg39",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "programs that is no list",
+   "req": {
+    "t": "req",
+    "id": "pg40",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": {
+     "name": "mj-worker",
+     "scope": "prog.mj-worker",
+     "key": "prog-2239590ab2093cf3",
+     "unit": "example-mj.service",
+     "exe": "/usr/bin/node",
+     "argv": [
+      "/usr/bin/node",
+      "--disable-sigusr1",
+      "/opt/example/worker.js"
+     ],
+     "hosts": [
+      "example.com",
+      "cdn.example.net"
+     ],
+     "sign_in": "seed"
+    }
+   },
+   "res": {
+    "t": "res",
+    "id": "pg40",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an item that is no object",
+   "req": {
+    "t": "req",
+    "id": "pg41",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     "mj-worker"
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg41",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an item with no box host",
+   "req": {
+    "t": "req",
+    "id": "pg42",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [],
+     "cookie_names": []
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg42",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an item with a box host that import refuses",
+   "req": {
+    "t": "req",
+    "id": "pg43",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "bad host!"
+     ],
+     "cookie_names": []
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg43",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is prog.x",
+   "req": {
+    "t": "req",
+    "id": "pg44",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "prog.x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg44",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is Prog.x",
+   "req": {
+    "t": "req",
+    "id": "pg45",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "Prog.x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg45",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is PROG.mj-worker",
+   "req": {
+    "t": "req",
+    "id": "pg46",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "PROG.mj-worker",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg46",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is prog-x: no prefix of the programs",
+   "req": {
+    "t": "req",
+    "id": "pg47",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "prog-x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg47",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a session whose scope is program.x: no prefix of the programs",
+   "req": {
+    "t": "req",
+    "id": "pg48",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "program.x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg48",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a session whose scope is progx: no prefix of the programs",
+   "req": {
+    "t": "req",
+    "id": "pg49",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "progx",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg49",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a remote item whose scope starts with Prog.",
+   "req": {
+    "t": "req",
+    "id": "pg50",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [
+     {
+      "scope": "Prog.box/s1",
+      "box": "Prog.box",
+      "list": "l1",
+      "mcp_token": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     }
+    ],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg50",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a remote item of another box",
+   "req": {
+    "t": "req",
+    "id": "pg51",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [
+     {
+      "scope": "progbox/s1",
+      "box": "progbox",
+      "list": "l1",
+      "mcp_token": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     }
+    ],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg51",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "session_ended with a program's scope",
+   "req": {
+    "t": "req",
+    "id": "pg52",
+    "op": "session_ended",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "prog.mj-worker"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg52",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "launch_check with the prefix in another case",
+   "req": {
+    "t": "req",
+    "id": "pg53",
+    "op": "launch_check",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "PROG.x"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg53",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "launch_check of a session's name",
+   "req": {
+    "t": "req",
+    "id": "pg54",
+    "op": "launch_check",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "progx"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg54",
+    "ok": true,
+    "data": {
+     "refusal": null
+    }
+   }
+  },
+  {
+   "note": "the item again",
+   "req": {
+    "t": "req",
+    "id": "pg55",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "unit": "example-mj.service",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg55",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "endpoint of the item's scope",
+   "req": {
+    "t": "req",
+    "id": "pg56",
+    "op": "endpoint",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "prog.mj-worker"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg56",
+    "ok": true,
+    "data": {
+     "url": "ws+unix://<agent door>:/devtools/browser/prog.mj-worker"
+    }
+   }
+  },
+  {
+   "note": "endpoint of a program's scope with no item",
+   "req": {
+    "t": "req",
+    "id": "pg57",
+    "op": "endpoint",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "prog.other"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg57",
+    "ok": false,
+    "error": "no such session"
+   }
+  },
+  {
+   "note": "program_remove of the daemon's kind: an operator act",
+   "req": {
+    "t": "req",
+    "id": "pg58",
+    "op": "program_remove",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg58",
+    "ok": false,
+    "error": "not the operator"
+   }
+  },
+  {
+   "note": "program_remove with the API token: an operator act",
+   "req": {
+    "t": "req",
+    "id": "pg59",
+    "op": "program_remove",
+    "by": {
+     "kind": "token",
+     "user": "ann",
+     "via": "cli"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg59",
+    "ok": false,
+    "error": "not the operator"
+   }
+  },
+  {
+   "note": "program_remove of a key that is no program's key",
+   "req": {
+    "t": "req",
+    "id": "pg60",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-0123"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg60",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "program_remove of a key in uppercase",
+   "req": {
+    "t": "req",
+    "id": "pg61",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "PROG-2239590AB2093CF3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg61",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "program_remove of an item of the last set_sessions",
+   "req": {
+    "t": "req",
+    "id": "pg62",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg62",
+    "ok": false,
+    "error": "this program is still in set_sessions"
+   }
+  },
+  {
+   "note": "a snapshot that leaves the item out",
+   "req": {
+    "t": "req",
+    "id": "pg63",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg63",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "program_remove after the snapshot that left the item out: the fake removes nothing and answers {}",
+   "req": {
+    "t": "req",
+    "id": "pg64",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg64",
+    "ok": true,
+    "data": {}
+   }
+  },
+  {
+   "note": "program_remove of a key that the fake never had: {}",
+   "req": {
+    "t": "req",
+    "id": "pg65",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-6497e4b3d7bed169"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg65",
+    "ok": true,
+    "data": {}
+   }
+  }
+ ],
+ "darwin": [
+  {
+   "note": "one item: the fake's row has runs null, no connection, no admit, no refusal, not removing",
+   "req": {
+    "t": "req",
+    "id": "pg66",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg66",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "two items, in their order",
+   "req": {
+    "t": "req",
+    "id": "pg67",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     },
+     {
+      "name": "A.b_c-d",
+      "scope": "prog.A.b_c-d",
+      "key": "prog-066f7c8cb813f87d",
+      "label": "com.example.other",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "login.example.org"
+      ],
+      "sign_in": "none"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg67",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     },
+     {
+      "name": "A.b_c-d",
+      "scope": "prog.A.b_c-d",
+      "key": "prog-066f7c8cb813f87d",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "programs [] : no program",
+   "req": {
+    "t": "req",
+    "id": "pg68",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg68",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "no field programs: no program",
+   "req": {
+    "t": "req",
+    "id": "pg69",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    }
+   },
+   "res": {
+    "t": "res",
+    "id": "pg69",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a reserved unit or label is a good item: the reserved rule refuses it at each accept, not here",
+   "req": {
+    "t": "req",
+    "id": "pg70",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.agentwatch",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg70",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name of 59 characters",
+   "req": {
+    "t": "req",
+    "id": "pg71",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "scope": "prog.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key": "prog-6e20a1199bf58ddb",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg71",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "scope": "prog.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key": "prog-6e20a1199bf58ddb",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host of another site than the box's",
+   "req": {
+    "t": "req",
+    "id": "pg72",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "box.example.com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg72",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name of 60 characters",
+   "req": {
+    "t": "req",
+    "id": "pg73",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "scope": "prog.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key": "prog-42f2d97335669f86",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg73",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name that starts with a dot",
+   "req": {
+    "t": "req",
+    "id": "pg74",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": ".mj",
+      "scope": "prog..mj",
+      "key": "prog-51f5fcf3ee10f9e9",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg74",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a name with a slash",
+   "req": {
+    "t": "req",
+    "id": "pg75",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj/w",
+      "scope": "prog.mj/w",
+      "key": "prog-6d92f76f6a1519b2",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg75",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a scope that is not the name's",
+   "req": {
+    "t": "req",
+    "id": "pg76",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.other",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg76",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a scope in another case",
+   "req": {
+    "t": "req",
+    "id": "pg77",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "PROG.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg77",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a key that is not the name's",
+   "req": {
+    "t": "req",
+    "id": "pg78",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-d9298a10d1b07358",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg78",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a key in uppercase",
+   "req": {
+    "t": "req",
+    "id": "pg79",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "PROG-2239590AB2093CF3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg79",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "both label and unit",
+   "req": {
+    "t": "req",
+    "id": "pg80",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed",
+      "unit": "example.service"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg80",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "unit in place of label",
+   "req": {
+    "t": "req",
+    "id": "pg81",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed",
+      "unit": "example.service"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg81",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "no label",
+   "req": {
+    "t": "req",
+    "id": "pg82",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg82",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a label that starts with a hyphen",
+   "req": {
+    "t": "req",
+    "id": "pg83",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "-com.example.mj",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg83",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a label with a slash",
+   "req": {
+    "t": "req",
+    "id": "pg84",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example/mj",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg84",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a relative exe",
+   "req": {
+    "t": "req",
+    "id": "pg85",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg85",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an exe with a NUL",
+   "req": {
+    "t": "req",
+    "id": "pg86",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/no\u0000de",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg86",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an exe that ends with ' (deleted)'",
+   "req": {
+    "t": "req",
+    "id": "pg87",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node (deleted)",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg87",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an exe that is not UTF-8 (a lone surrogate)",
+   "req": {
+    "t": "req",
+    "id": "pg88",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/\ud800node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg88",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "no argv",
+   "req": {
+    "t": "req",
+    "id": "pg89",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg89",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an argument with a NUL",
+   "req": {
+    "t": "req",
+    "id": "pg90",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "a\u0000b"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg90",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an argument that is not UTF-8 (a lone surrogate)",
+   "req": {
+    "t": "req",
+    "id": "pg91",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "\udc80"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg91",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an argument that is no string",
+   "req": {
+    "t": "req",
+    "id": "pg92",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       1
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg92",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "no host",
+   "req": {
+    "t": "req",
+    "id": "pg93",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg93",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host twice",
+   "req": {
+    "t": "req",
+    "id": "pg94",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "example.com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg94",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that the host rules change (uppercase)",
+   "req": {
+    "t": "req",
+    "id": "pg95",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "Example.com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg95",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that is no list entry",
+   "req": {
+    "t": "req",
+    "id": "pg96",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "https://example.com/"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg96",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host of one label",
+   "req": {
+    "t": "req",
+    "id": "pg97",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "com"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg97",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that is a box host",
+   "req": {
+    "t": "req",
+    "id": "pg98",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "agent.box.example"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg98",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host under a box host",
+   "req": {
+    "t": "req",
+    "id": "pg99",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "x.agent.box.example"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg99",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a host that is a parent domain of a box host",
+   "req": {
+    "t": "req",
+    "id": "pg100",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "box.example"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg100",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "another sign-in choice",
+   "req": {
+    "t": "req",
+    "id": "pg101",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "copy"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg101",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "two names that differ only in case",
+   "req": {
+    "t": "req",
+    "id": "pg102",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     },
+     {
+      "name": "MJ-worker",
+      "scope": "prog.MJ-worker",
+      "key": "prog-e76ede5a2a2702fa",
+      "label": "com.example.other",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg102",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "two items with the same label",
+   "req": {
+    "t": "req",
+    "id": "pg103",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     },
+     {
+      "name": "other",
+      "scope": "prog.other",
+      "key": "prog-d9298a10d1b07358",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg103",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "programs that is no list",
+   "req": {
+    "t": "req",
+    "id": "pg104",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": {
+     "name": "mj-worker",
+     "scope": "prog.mj-worker",
+     "key": "prog-2239590ab2093cf3",
+     "label": "com.example.mj-worker",
+     "exe": "/usr/bin/node",
+     "argv": [
+      "/usr/bin/node",
+      "--disable-sigusr1",
+      "/opt/example/worker.js"
+     ],
+     "hosts": [
+      "example.com",
+      "cdn.example.net"
+     ],
+     "sign_in": "seed"
+    }
+   },
+   "res": {
+    "t": "res",
+    "id": "pg104",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an item that is no object",
+   "req": {
+    "t": "req",
+    "id": "pg105",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     "mj-worker"
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg105",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an item with no box host",
+   "req": {
+    "t": "req",
+    "id": "pg106",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [],
+     "cookie_names": []
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg106",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "an item with a box host that import refuses",
+   "req": {
+    "t": "req",
+    "id": "pg107",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "bad host!"
+     ],
+     "cookie_names": []
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg107",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is prog.x",
+   "req": {
+    "t": "req",
+    "id": "pg108",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "prog.x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg108",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is Prog.x",
+   "req": {
+    "t": "req",
+    "id": "pg109",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "Prog.x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg109",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is PROG.mj-worker",
+   "req": {
+    "t": "req",
+    "id": "pg110",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "PROG.mj-worker",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg110",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "a session whose scope is prog-x: no prefix of the programs",
+   "req": {
+    "t": "req",
+    "id": "pg111",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "prog-x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg111",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a session whose scope is program.x: no prefix of the programs",
+   "req": {
+    "t": "req",
+    "id": "pg112",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "program.x",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg112",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a session whose scope is progx: no prefix of the programs",
+   "req": {
+    "t": "req",
+    "id": "pg113",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [
+     {
+      "scope": "progx",
+      "repo": null,
+      "roots": [
+       {
+        "pid": 4100,
+        "start": 7000
+       }
+      ],
+      "cgroup": null,
+      "lifetime_id": null,
+      "mcp_token": null
+     }
+    ],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg113",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a remote item whose scope starts with Prog.",
+   "req": {
+    "t": "req",
+    "id": "pg114",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [
+     {
+      "scope": "Prog.box/s1",
+      "box": "Prog.box",
+      "list": "l1",
+      "mcp_token": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     }
+    ],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg114",
+    "ok": false,
+    "error": "bad request"
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "a remote item of another box",
+   "req": {
+    "t": "req",
+    "id": "pg115",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [
+     {
+      "scope": "progbox/s1",
+      "box": "progbox",
+      "list": "l1",
+      "mcp_token": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     }
+    ],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg115",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "session_ended with a program's scope",
+   "req": {
+    "t": "req",
+    "id": "pg116",
+    "op": "session_ended",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "prog.mj-worker"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg116",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "launch_check with the prefix in another case",
+   "req": {
+    "t": "req",
+    "id": "pg117",
+    "op": "launch_check",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "PROG.x"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg117",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "launch_check of a session's name",
+   "req": {
+    "t": "req",
+    "id": "pg118",
+    "op": "launch_check",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "progx"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg118",
+    "ok": true,
+    "data": {
+     "refusal": null
+    }
+   }
+  },
+  {
+   "note": "the item again",
+   "req": {
+    "t": "req",
+    "id": "pg119",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "label": "com.example.mj-worker",
+      "exe": "/usr/bin/node",
+      "argv": [
+       "/usr/bin/node",
+       "--disable-sigusr1",
+       "/opt/example/worker.js"
+      ],
+      "hosts": [
+       "example.com",
+       "cdn.example.net"
+      ],
+      "sign_in": "seed"
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "pg119",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": [
+     {
+      "name": "mj-worker",
+      "scope": "prog.mj-worker",
+      "key": "prog-2239590ab2093cf3",
+      "runs": null,
+      "connections": 0,
+      "last_admit": null,
+      "last_refusal": null,
+      "removing": false
+     }
+    ]
+   }
+  },
+  {
+   "note": "endpoint of the item's scope",
+   "req": {
+    "t": "req",
+    "id": "pg120",
+    "op": "endpoint",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "prog.mj-worker"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg120",
+    "ok": true,
+    "data": {
+     "url": "ws+unix://<agent door>:/devtools/browser/prog.mj-worker"
+    }
+   }
+  },
+  {
+   "note": "endpoint of a program's scope with no item",
+   "req": {
+    "t": "req",
+    "id": "pg121",
+    "op": "endpoint",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "scope": "prog.other"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg121",
+    "ok": false,
+    "error": "no such session"
+   }
+  },
+  {
+   "note": "program_remove of the daemon's kind: an operator act",
+   "req": {
+    "t": "req",
+    "id": "pg122",
+    "op": "program_remove",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg122",
+    "ok": false,
+    "error": "not the operator"
+   }
+  },
+  {
+   "note": "program_remove with the API token: an operator act",
+   "req": {
+    "t": "req",
+    "id": "pg123",
+    "op": "program_remove",
+    "by": {
+     "kind": "token",
+     "user": "ann",
+     "via": "cli"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg123",
+    "ok": false,
+    "error": "not the operator"
+   }
+  },
+  {
+   "note": "program_remove of a key that is no program's key",
+   "req": {
+    "t": "req",
+    "id": "pg124",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-0123"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg124",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "program_remove of a key in uppercase",
+   "req": {
+    "t": "req",
+    "id": "pg125",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "PROG-2239590AB2093CF3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg125",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "program_remove of an item of the last set_sessions",
+   "req": {
+    "t": "req",
+    "id": "pg126",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg126",
+    "ok": false,
+    "error": "this program is still in set_sessions"
+   }
+  },
+  {
+   "note": "a snapshot that leaves the item out",
+   "req": {
+    "t": "req",
+    "id": "pg127",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [],
+    "box": {
+     "hosts": [
+      "agent.box.example",
+      "127.0.0.1"
+     ],
+     "cookie_names": [
+      "box_login"
+     ]
+    },
+    "programs": []
+   },
+   "res": {
+    "t": "res",
+    "id": "pg127",
+    "ok": true,
+    "data": {}
+   },
+   "status": {
+    "programs": []
+   }
+  },
+  {
+   "note": "program_remove after the snapshot that left the item out: the fake removes nothing and answers {}",
+   "req": {
+    "t": "req",
+    "id": "pg128",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-2239590ab2093cf3"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg128",
+    "ok": true,
+    "data": {}
+   }
+  },
+  {
+   "note": "program_remove of a key that the fake never had: {}",
+   "req": {
+    "t": "req",
+    "id": "pg129",
+    "op": "program_remove",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "program": "prog-6497e4b3d7bed169"
+   },
+   "res": {
+    "t": "res",
+    "id": "pg129",
+    "ok": true,
+    "data": {}
+   }
+  }
+ ],
+ "reserved": {
+  "linux": {
+   "own": [
+    "my-agentwatch.service",
+    "my-browser.service"
+   ],
+   "refused": [
+    "agentwatch.service",
+    "agentwatch-gateway.service",
+    "agent-browser.service",
+    "agentwatchx.service",
+    "agent-browser-2.service",
+    "my-agentwatch.service",
+    "my-browser.service"
+   ],
+   "passed": [
+    "Agentwatch.service",
+    "AGENT-BROWSER.service",
+    "example-agentwatch.service",
+    "agent_browser.service",
+    "my-agentwatch2.service"
+   ]
+  },
+  "darwin": {
+   "own": [
+    "org.example.daemon"
+   ],
+   "refused": [
+    "com.agentwatch",
+    "com.agentwatch.gateway",
+    "com.agentwatch.agent-browser",
+    "COM.AgentWatch.Gateway",
+    "sh.agentwatch",
+    "sh.agentwatch.browser",
+    "SH.AGENTWATCH.x",
+    "org.example.daemon",
+    "ORG.example.DAEMON"
+   ],
+   "passed": [
+    "com.agentwatchx",
+    "com.example.agentwatch",
+    "sh.agentwatchx",
+    "com.example.mj-worker",
+    "org.example.daemon2"
+   ]
+  }
+ }
+}
