@@ -1622,7 +1622,14 @@ test("the session cookies across a stop: a read that fails or runs out stops at 
     await r.reg.stopAll("stop");
     jar.setFail = `Invalid cookie fields: ${SID.name}=${SID.value}`;
     assert.equal(await r.reg.wake(A), null, "a failed set is no failed start");
-    assert.ok(r.logs.includes(`profile ${A}: the 1 session cookies kept from its last stop could not be set (an error that quoted a cookie)`), r.logs.join("\n"));
+    assert.ok(r.logs.includes(`profile ${A}: the 1 session cookies kept from its last stop could not be set (an error (Error))`), r.logs.join("\n"));
+    // A long value that an error quotes cut or escaped: no part of it reaches a line.
+    const long = { ...SID, value: "v".repeat(10) + "Q7xLONGCOOKIEVALUE".repeat(20) };
+    jar.cookies = []; jar.put(long);
+    await r.reg.stopAll("stop");
+    jar.setFail = `Invalid cookie fields: ${long.name}=${encodeURIComponent(long.value.slice(0, 150))}`;
+    assert.equal(await r.reg.wake(A), null);
+    assert.ok(!r.logs.some((l) => l.includes("Q7xLONG")), "no fragment of a quoted value");
     noCookieInLogs(r.logs);
   } finally { await r.done(); }
 });

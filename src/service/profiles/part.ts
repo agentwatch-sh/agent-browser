@@ -9,7 +9,7 @@ import type { By } from "../control.ts";
 import type { ReceiverPort } from "../receiver.ts";
 import type { AllowlistLine } from "../lists/scopes.ts";
 import { Carrier } from "../link/carrier.ts";
-import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "../link/link.ts";
+import { LinkReceiverPort, NativeLink, NOT_CONNECTED_TEXT, type LinkPeerCheck } from "../link/link.ts";
 import { linkPeerCheck } from "../link/peer.ts";
 import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
 import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, isoOf, USE_RETRY_MS, useFailed } from "../unit/part.ts";
@@ -239,10 +239,15 @@ export function profileLink(o: { key: string; paths: ProfilePaths; chrome: () =>
   return { link, carrier, port, transport, peer };
 }
 
-/** A reason with no cookie's name or value in it (an error text can quote what it got). */
-function safeWhy(why: string, cookies: readonly CdpCookie[] | null): string {
-  const parts = (cookies ?? []).flatMap((c) => [c?.name, c?.value]).filter((x): x is string => typeof x === "string" && x.length >= 3);
-  return parts.some((x) => why.includes(x)) ? "an error that quoted a cookie" : why;
+/**
+ * The reason of a failed cookie read or set for the log: a fixed text, never the error's own text (a CDP or receiver error
+ * can quote a cookie, also cut or escaped, so no scrub of the text is safe).
+ */
+function cookieWhy(e: unknown): string {
+  const text = String((e as Error)?.message ?? e);
+  if (text === NOT_CONNECTED_TEXT || text === "not connected") return "not connected";
+  const name = (e as Error)?.name;
+  return `an error (${typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error"})`;
 }
 
 export class ProfilePart {
@@ -752,7 +757,7 @@ export class ProfilePart {
   /** `f` within `ms` on the part's clock, while `alive`: its value, or why not. A late answer is dropped. */
   private async within<T>(f: (ms: number) => Promise<T>, ms: number, alive: () => boolean = () => true): Promise<{ ok: true; value: T } | { ok: false; why: string }> {
     const box: { r: { ok: true; value: T } | { ok: false; why: string } | null } = { r: null };
-    const run = Promise.resolve().then(() => f(ms)).then((value) => { box.r = { ok: true, value }; }, (e) => { box.r = { ok: false, why: String((e as Error)?.message ?? e).slice(0, 200) }; });
+    const run = Promise.resolve().then(() => f(ms)).then((value) => { box.r = { ok: true, value }; }, (e) => { box.r = { ok: false, why: cookieWhy(e) }; });
     const end = this.clock() + ms;
     while (box.r === null && alive() && this.clock() < end) await Promise.race([run, this.sleep(50)]);
     return box.r ?? { ok: false, why: `no answer in ${ms / 1000} s` };
@@ -772,7 +777,7 @@ export class ProfilePart {
     if (!this.o.port.isUp()) { this.o.log(`profile ${this.key}: its session cookies are not read before the stop (the extension is not linked); ${this.keptText()}`); return; }
     const r = await this.within((ms) => io.read(ms), PROFILE_SESSION_READ_MS);
     if (!r.ok || !Array.isArray(r.value)) {
-      this.o.log(`profile ${this.key}: its session cookies could not be read before the stop (${r.ok ? "no list of cookies" : safeWhy(r.why, this.kept)}); ${this.keptText()}`);
+      this.o.log(`profile ${this.key}: its session cookies could not be read before the stop (${r.ok ? "no list of cookies" : r.why}); ${this.keptText()}`);
       return;
     }
     this.kept = r.value.filter((c) => c !== null && typeof c === "object" && c.session === true);
@@ -787,7 +792,7 @@ export class ProfilePart {
       // A stop during the set: the set stays for the next start.
       if (!still()) return;
       this.o.log(r.ok ? `profile ${this.key}: set the ${kept.length} session cookies kept from its last stop`
-        : `profile ${this.key}: the ${kept.length} session cookies kept from its last stop could not be set (${safeWhy(r.why, kept)})`);
+        : `profile ${this.key}: the ${kept.length} session cookies kept from its last stop could not be set (${r.why})`);
     }
     this.setDue = false;
   }
