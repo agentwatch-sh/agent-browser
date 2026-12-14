@@ -86,6 +86,7 @@ async function rig(o: { names?: Record<string, string[] | ((n: number) => string
     ...(o.real ? {} : { connect: (address: string, port: number) => { dials.push(`${address} ${port}`); return connect({ host: "127.0.0.1", port: upPort }); } }),
     clock: () => now.t,
     ...o.extra,
+    prefix: o.extra?.prefix ?? "blanket",
   });
   const port = await proxy.start();
   return { proxy, port, logs, dials, lookups, own, now, tcpUid, clients, close: async () => { await proxy.stop(); for (const c of clients) c.destroy(); await new Promise<void>((r) => upstream.close(() => r())); } };
@@ -380,7 +381,7 @@ test("the peer check's wait: a client that connects and closes at once is refuse
 test("the peer check's wait on Linux's real /proc/net/tcp: a client that closed in the accept queue (its line: uid 0, inode 0) or reset there is refused as closed", { skip: process.platform !== "linux" }, async () => {
   for (const how of ["end", "resetAndDestroy"]) {
     const logs: string[] = [];
-    const proxy = new AddressProxy({ log: (l) => logs.push(l), system: "linux", tcp: procReader().tcp, resolve: async () => { throw new Error("no lookup"); } });
+    const proxy = new AddressProxy({ log: (l) => logs.push(l), prefix: "blanket", system: "linux", tcp: procReader().tcp, resolve: async () => { throw new Error("no lookup"); } });
     const port = await proxy.start();
     try {
       // The client is another process; this loop waits for it, so the client connects and closes before the accept runs.
@@ -745,7 +746,7 @@ test("the lifecycle: nothing listens before the start or after the stop; the sto
   await r.close();
   assert.ok(!r.proxy.listening());
   // A proxy that never started: stop does nothing, and no port.
-  const idle = new AddressProxy({ log: () => {} });
+  const idle = new AddressProxy({ log: () => {}, prefix: "blanket" });
   assert.equal(idle.port(), null);
   await idle.stop();
 });
@@ -761,6 +762,22 @@ test("the log: one line per refusal, at most 20 lines in 10 s, then one line wit
     assert.deepEqual(lines().slice(20), ["blanket: the address proxy refused 5 more connection(s) (at most 20 log lines in 10 s)", "blanket: the address proxy refused a connection to an IPv4 address: it is a private address"]);
     assert.equal(r.proxy.counts().refused, 26);
   } finally { await r.close(); }
+});
+
+test("each log line starts with the proxy's owner: a repo profile's proxy names its profile in its listen, its refusals, the count of the others and its stop; the blanket's keeps blanket:", async () => {
+  const r = await rig({ names: {}, extra: { prefix: "profile jobs" } });
+  try {
+    for (let i = 0; i < LOG_LINES + 2; i++) await via(r, byV4("10.0.0.1"));
+    r.now.t += 10_001;
+    await talk(r, Buffer.from([4, 1, 0]));
+  } finally { await r.close(); }
+  assert.equal(r.logs[0], `profile jobs: the address proxy listens on 127.0.0.1:${r.port}`);
+  for (const line of ["profile jobs: the address proxy refused a connection to an IPv4 address: it is a private address", "profile jobs: the address proxy refused 2 more connection(s) (at most 20 log lines in 10 s)",
+    "profile jobs: the address proxy refused a malformed request: it is no SOCKS5 greeting", "profile jobs: the address proxy stopped (0 connection(s) passed, 23 refused)"]) assert.ok(r.logs.includes(line), `${line}\n${r.logs.join("\n")}`);
+  assert.deepEqual(r.logs.filter((l) => !l.startsWith("profile jobs: the address proxy ")), [], "no line of another owner");
+  const b = await rig();
+  await b.close();
+  assert.deepEqual(b.logs, [`blanket: the address proxy listens on 127.0.0.1:${b.port}`, "blanket: the address proxy stopped (0 connection(s) passed, 0 refused)"]);
 });
 
 test("the blanket Chrome's flags, and the switches of chrome_args that it refuses, read as assertSafeChromeArgs reads a switch", () => {
