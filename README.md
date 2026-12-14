@@ -511,7 +511,10 @@ keyboard model of board ab-t30.4; with it, about 0.2 to 0.3 s for the first 12 s
   #text-input`, `deep-chat > div`); `+` and `~` stay in one tree, and `:is()`, `:not()` and `:has()` match inside one
   tree. A selector that `document.querySelector` refuses gives its error, as before. `outline` numbers the interactive
   elements inside open shadow roots too, in that order (also an editable element with `contenteditable` empty or
-  `plaintext-only`), and `text` holds their text, with a slot's assigned text once, at the slot. `type` with no
+  `plaintext-only`), and `text` holds their text, with a slot's assigned text once, at the slot. On a page with an
+  open shadow root or a slot, `text` (and `outline`'s labels and `click --text`) reads a close copy of `innerText`,
+  not Chrome's own: `text-transform`, the values of form fields and list markers are left out, and spaces and line
+  breaks can differ a little; a page with neither keeps `innerText` as it is. `type` with no
   `--into` types into the focused field inside an open shadow root too. A closed shadow root stays out of reach: a
   page script cannot see it. The search stops after 50,000 elements and 16 nested shadow roots.
 - **Isolated world:** every `evaluate` (and so `outline`, `text`, `click`, `fetch` and the rest) runs
