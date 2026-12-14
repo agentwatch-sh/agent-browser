@@ -171,12 +171,6 @@ async function client(url: () => string): Promise<{ child: ChildProcess; root: {
 
 const vec = (id: string) => (V.imports as any[]).find((x) => x.req.id === id);
 const sendOf = (v: any) => { const { t, id, op, by, ...fields } = v.req; return fields; };
-/**
- * The vectors' answer of a service whose hello lists programs beside repo_profiles: the send's text of the cap names
- * programs (C12, the programs: the cap); the vectors hold the text of a service without that feature.
- */
-const withPrograms = (data: unknown) => JSON.parse(JSON.stringify(data).replaceAll("runs the most repos that it may now; try again when another repo's browser is idle.",
-  "runs the most repos and programs that it may now; try again when another repo's or program's browser is idle."));
 
 test("a send with profiles reaches only those profiles, in their order, each with all the payload's cookies; at the cap with each running profile in use one profile's import fails with the cap's line and the others go; a key of no profile gets its line; one error event before the answer (the vectors' rpi1)", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t);
@@ -192,7 +186,7 @@ test("a send with profiles reaches only those profiles, in their order, each wit
     const v = vec("rpi1");
     x.events.length = 0;
     const a = await x.ask("import", sendOf(v), v.req.by);
-    assert.deepEqual(a, { data: withPrograms(v.res.data) });
+    assert.deepEqual(a, { data: v.res.data });
     assert.deepEqual(x.events.filter((e) => e.ev === "error"), [v.errorEvent]);
     assert.equal(x.onProfile(x.profileOf("other.tool")), undefined, "the cap refused other.tool's start");
     for (const key of ["owner.repo", "no-repo"]) {

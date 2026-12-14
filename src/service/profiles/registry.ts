@@ -14,10 +14,9 @@ import { FIRST_USE_TEXT, ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, PROFILE_
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
 
-/** C11, the cap's refusal: a 503 with `Retry-After: 60`. */
-export const CAP_TEXT = "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
-/** C12, the programs: the cap's refusal of a service whose hello lists `programs`. */
-export const CAP_PROGRAMS_TEXT = "The agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.";
+/** C11, the cap's refusal: a 503 with `Retry-After: 60`. It names programs: each service with repo profiles lists `programs` (C12). */
+export const CAP_TEXT = "The agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.";
+export const CAP_PROGRAMS_TEXT = CAP_TEXT;
 /** Either text of the cap's refusal (its Retry-After, the jobs' hold). */
 export const isCapText = (t: unknown): boolean => t === CAP_TEXT || t === CAP_PROGRAMS_TEXT;
 export const CAP_RETRY_AFTER_S = 60;
