@@ -440,6 +440,8 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
     s = await startService({
       agentDoor: agentDoorAddress(agentDoor), controlDoor: resolve(controlDoor), daemonUnit: str("daemon-unit") ?? (darwin ? MAC_DAEMON_LABEL : "agentwatch.service"),
       daemonCommand: resolve(str("daemon-command") ?? defaultDaemonCommandFile()), log,
+      // C12, who connects to a program's scope: the reserved rule by name reads the flags' units and labels.
+      ...(str("service-unit") ? { serviceUnit: str("service-unit") } : {}), ...(str("gateway-label") ? { gatewayLabel: str("gateway-label") } : {}),
       // --test: the harness is the "daemon" (the service's parent), with its own expected command file.
       mainPid: test ? async () => process.ppid : undefined,
       lists: { listsFolder: resolve(listsFolder), stateFolder: paths.state },

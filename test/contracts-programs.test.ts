@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { checkRequest, OPS, PROFILE_OPS, PROGRAM_OPS } from "../src/service/control.ts";
-import { isProfileKey } from "../src/service/profiles/key.ts";
+import { isProfileKey, isProgramKey } from "../src/service/profiles/key.ts";
 import { programKey, programsBreak, programsFit, reservedName, type ProgramKind } from "../src/service/programs/item.ts";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -25,7 +25,9 @@ test("the programs' vectors: the keys of three names are prog- and the first 16 
   for (const { name, key } of V.keys) {
     assert.equal(key, `prog-${createHash("sha256").update(Buffer.from(name, "utf8")).digest("hex").slice(0, 16)}`, name);
     assert.equal(programKey(name), key, `the code's key of ${name}`);
-    assert.ok(!key.includes(".") && !/^r-[0-9a-f]{16}$/.test(key) && key !== "no-repo" && key !== "jobs" && !isProfileKey(key), `no other class: ${name}`);
+    assert.ok(!key.includes(".") && !/^r-[0-9a-f]{16}$/.test(key) && key !== "no-repo" && key !== "jobs", `no other class: ${name}`);
+    // The profile's key class takes it only as a program's key (C12, the scope and the key).
+    assert.ok(isProfileKey(key) && isProgramKey(key) && !isProgramKey(key.replace("prog-", "r-")), `a program's key is a profile key: ${name}`);
   }
   assert.ok(V.keys.some((k: any) => k.name.length === 59), "a name of 59 characters");
 });

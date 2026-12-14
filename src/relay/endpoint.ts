@@ -134,7 +134,27 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
   /** C12, `uses`. */
   liveScope?: (scope: string) => boolean;
   /** C11, type_secret, a restart: the service's file of the watched tabs, for the main model only. */
-  watchFile?: WatchFile };
+  watchFile?: WatchFile;
+  /**
+   * C12's check of a program's scope (C11, a program's scope): only the service's, only with its feature `programs`. A
+   * scope that `is` names (`prog.` in any letter case) takes the check right after step 3, at once, also while the relay is
+   * not ready; it then reaches only its program's profile model (never the main or the blanket model), and the check takes
+   * the place of the session check.
+   */
+  programs?: RelayPrograms };
+/** See RelayOptions.programs. */
+export type RelayPrograms = {
+  is(scope: string): boolean;
+  /** The check and the program's own 503s: null admits the peer to steps 4, 5, 7 and 8 (and the start at a use); else the answer. */
+  check(scope: string, peer: Peer): Promise<[number, string] | [503, string, number] | null>;
+  /** The answer of a request that passed the check, null for its upgrade: then the hook that its connection's close calls, if any. */
+  done(scope: string, answer: [number, string] | null): (() => void) | undefined;
+  /** Right before the upgrade of a peer that passed the check: its refusal when the scope's item changed since, else null. */
+  recheck?(scope: string, peer: Peer): [number, string] | null;
+};
+/** admit's mark of a program's scope after step 3: the check runs, then admit again with the program's flag. */
+type ProgramMark = { program: string; peer: Peer };
+const isMark = (a: unknown): a is ProgramMark => a !== null && typeof a === "object" && !Array.isArray(a) && Object.hasOwn(a, "program");
 /** The carrier rule's verdict of a peer: the carrier (its pid), or why it is none. */
 export type CarrierVerdict = { ok: true; pid: number } | { ok: false; reason: string };
 /** The hook of the carrier's plain requests (src/service/mcp/remote.ts) and the carrier rule (src/service/admission.ts). */
@@ -226,11 +246,25 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
  * 2; a relay with no tickets has no own pid), and the own pid with no such ticket gets it at step 6. A remote scope is
  * its own scope: a local scope with its box part's name never matches it.
  */
-function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean, noProfile?: (scope: string) => string | null): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
+function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean, noProfile?: (scope: string) => string | null, program?: { is: (scope: string) => boolean; passed: boolean }): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] | ProgramMark {
   if (req.headers.origin !== undefined) return [403, FROM_PAGE];
   const m = /^\/devtools\/browser\/(.*)$/.exec(new URL(req.url ?? "/", "http://relay").pathname);
   if (req.method !== "GET" || !m || !(SCOPE.test(m[1]) || REMOTE_SCOPE.test(m[1]))) return [404, NOT_FOUND];
   const scope = m[1];
+  // C12, a program's scope (C11, a program's scope): its check comes right after step 3, at once, also while the relay
+  // is not ready; once it passed, the scope takes steps 4, 5, 7 and 8 with no session check.
+  const prog = program !== undefined && program.is(scope);
+  if (prog && !program.passed) {
+    // Steps 2 and 3 as for each scope: a scope of the remote shape gets the remote scope's 403 there.
+    const remote = REMOTE_SCOPE.test(scope);
+    if (carrier !== undefined) return [403, remote ? REMOTE_ONLY_MCP : sessionRefusal(carrier)];
+    if (!gate) return remote ? [403, REMOTE_ONLY_MCP] : [503, NOT_READY.noList];
+    if (gate.failed !== null) return [503, NOT_READY.cannotRead];
+    const peer = gate.peerOf(req.socket);
+    if (!peer) return [403, PEER_UNREAD];
+    if (remote && (!tickets || peer.pid !== tickets.pid)) return [403, REMOTE_ONLY_MCP];
+    return { program: scope, peer };
+  }
   // The model of the scope (board ab-4wh.3): the blanket scope's is the blanket Chrome's, each other scope's the main one.
   // With repo profiles, a scope of a profile gets that profile's model (C11, the repo profiles).
   const model = modelOf(scope);
@@ -254,6 +288,7 @@ function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, g
   const why = notReady();
   if (why) return [503, stepFour(model, why), scope];
   if (!model.named(scope)) return [503, NOT_READY.noList];
+  if (prog) return model.noList(scope) ? [503, NOT_READY.noList] : { scope, root: null, model };
   if (tickets) {
     const ticket = ticketOf(req.url ?? "");
     const ticketOk = ticket !== null && tickets.take(ticket, scope, peer.pid);
@@ -345,7 +380,10 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     profileModels.set(key, m);
     return m;
   };
+  const programs = o.programs;
   const modelOf = (scope: string): Model | null => {
+    // A program's scope reaches only its program's profile model (C12, the routing).
+    if (programs?.is(scope)) { const key = profileOf(scope); return typeof key === "string" ? profileModel(key) : null; }
     if (blanketModel && scope === blanket!.scope()) return blanketModel;
     const key = profileOf(scope);
     if (key === undefined) return null;
@@ -361,12 +399,24 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     try { return profiles.none!(scope); } catch (e) { o.log(`relay: the profile of a scope cannot be read (${(e as Error).message})`); return NOT_READY.noList; }
   } : undefined;
 
-  const plain = (req: IncomingMessage, res: ServerResponse) => {
+  const programOf = (passed: boolean) => (programs ? { is: (scope: string) => programs.is(scope), passed } : undefined);
+  /** A refusal of a program's check (its own 503s carry a Retry-After). */
+  const checked = (scope: string, peer: Peer): Promise<[number, string] | [503, string, number] | null> =>
+    programs!.check(scope, peer).catch((e) => { o.log(`relay: the check of a program's scope failed (${(e as Error).name})`); return [403, PEER_UNREAD] as [number, string]; });
+  const plain = (req: IncomingMessage, res: ServerResponse, program?: string) => {
     // Only the WebSocket upgrade gets a connection.
-    const a = admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff, noProfile);
+    const a = admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff, noProfile, programOf(program !== undefined));
+    if (isMark(a)) {
+      void checked(a.program, a.peer).then((r) => {
+        if (r === null) { plain(req, res, a.program); return; }
+        res.writeHead(r[0], { "Content-Type": "text/plain", ...(r.length === 3 ? { "Retry-After": String(r[2]) } : {}) }).end(r[1]);
+      });
+      return;
+    }
     const held = Array.isArray(a) ? null : leaseRefusal(o.lease, a.scope);
-    if (held) { res.writeHead(503, { "Content-Type": "text/plain", "Retry-After": String(held.retryAfter) }).end(held.body); return; }
+    if (held) { if (program !== undefined) programs!.done(program, [503, held.body]); res.writeHead(503, { "Content-Type": "text/plain", "Retry-After": String(held.retryAfter) }).end(held.body); return; }
     const [status, body] = Array.isArray(a) ? a : [404, NOT_FOUND];
+    if (program !== undefined) programs!.done(program, [status, body]);
     res.writeHead(status, { "Content-Type": "text/plain" }).end(body);
   };
   // The carrier rule's verdict of each connection, read at its accept (stage 5 T4): only with the carrier's switch on.
@@ -411,12 +461,24 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     waiting.add(socket);
     void verdictOf(req.socket).then((v) => { waiting.delete(socket); upgraded(req, socket, head, v.ok ? v.pid : undefined); });
   });
-  function upgraded(req: IncomingMessage, socket: Duplex, head: Buffer, carrierPid?: number): void {
-    const a = admit(req, modelOf, gate, o.tickets, o.use, carrierPid, o.controlOff, noProfile);
+  function upgraded(req: IncomingMessage, socket: Duplex, head: Buffer, carrierPid?: number, program?: string): void {
+    const a = admit(req, modelOf, gate, o.tickets, o.use, carrierPid, o.controlOff, noProfile, programOf(program !== undefined));
+    // C12, a program's scope: its check waits for the service manager's query; then the same upgrade goes on with it passed.
+    if (isMark(a)) {
+      socket.on("error", () => {});
+      waiting.add(socket);
+      void checked(a.program, a.peer).then((r) => {
+        waiting.delete(socket);
+        if (r !== null) { upgrade(r); return; }
+        if (ended || socket.destroyed) { gate?.release(socket); socket.destroy(); return; }
+        upgraded(req, socket, head, undefined, a.program);
+      });
+      return;
+    }
     // The service's start at a use (board ab-v16.94.11): the service's own checks answer at once; an upgrade that passes
     // them waits, then the checks run again.
     if (o.use && Array.isArray(a) && a.length === 3 && WAKES.has(a[1])) {
-      const again = () => admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff, noProfile);
+      const again = () => { const b = admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff, noProfile, programOf(program !== undefined)); return isMark(b) ? [503, NOT_READY.noList] as [number, string] : b; };
       // Node's server takes its error handler off an upgraded socket: a client's reset during the wait must not throw.
       socket.on("error", () => {});
       waiting.add(socket);
@@ -424,18 +486,24 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       return;
     }
     upgrade(a);
-    function upgrade(a: ReturnType<typeof admit> | [503, string, number]): void {
+    function upgrade(a: Exclude<ReturnType<typeof admit>, ProgramMark> | [503, string, number]): void {
       // The check runs once, at the upgrade: the peer's pidfd closes now, in every path.
       waiting.delete(socket);
+      const peer = gate?.peerOf(req.socket) ?? null;
       gate?.release(socket);
       if (ended || socket.destroyed) { socket.destroy(); return; }
       const refuse = (status: number, body: string, extra = "") => {
+        if (program !== undefined) programs!.done(program, [status, body]);
         socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain\r\n${extra}Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
       };
       if (Array.isArray(a)) { refuse(a[0], a[1], typeof a[2] === "number" ? `Retry-After: ${a[2]}\r\n` : ""); return; }
       const held = leaseRefusal(o.lease, a.scope);
       if (held) { refuse(503, held.body, `Retry-After: ${held.retryAfter}\r\n`); return; }
+      const changed = program !== undefined && peer !== null ? programs!.recheck?.(program, peer) ?? null : null;
+      if (changed) { refuse(changed[0], changed[1]); return; }
       wss.handleUpgrade(req, socket, head, (ws) => {
+        const closed = program !== undefined ? programs!.done(program, null) : undefined;
+        if (closed) ws.once("close", closed);
         // Local (C11, the sign-in act's check 1): the agent door is a Unix socket of this user, admitted by its checks above; a
         // connection with the MCP's ticket has its MCP session's admission, which is local (the MCP port's uid check, walk
         // and token). A remote scope's connection (stage 5 T2) is the MCP's own for a session of another box: remote.

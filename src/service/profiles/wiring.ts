@@ -17,7 +17,9 @@ import { ORIGIN_TEXT } from "../travel/texts.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
 import { profilesDir } from "../unit/paths.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
-import { isProfileKey, JOBS } from "./key.ts";
+import { isProfileKey, isProgramKey, JOBS } from "./key.ts";
+import { covers } from "../lists/hosts.ts";
+import { SEND_WHY } from "../programs/texts.ts";
 import { PROFILE_READY_WAIT_MS, type ProfileEvent, type ProfileScope } from "./part.ts";
 import type { Profiles } from "./registry.ts";
 
@@ -159,6 +161,13 @@ export type RepoProfilesOptions = {
   jobs?: () => boolean;
   /** C13: why a job's list name gives its scope no list (the scope book's jobListTaken). */
   jobListTaken?: (list: string) => "file" | "session" | null;
+  /** C12, the programs: the scope of each program that has a profile now, with its list, under the program's key. */
+  programScopes?: () => readonly { key: string; scope: ProfileScope }[];
+  /**
+   * C12, the send to a program's profile: the item of the last set_sessions with that key, while it has a profile (not
+   * while its removal runs or failed), else null.
+   */
+  program?: (key: string) => { name: string; hosts: readonly string[]; sign_in: string } | null;
   /** Tests only: the bound of a job's wait for the profile jobs, in place of PROFILE_READY_WAIT_MS. */
   jobReadyMs?: number;
   folder?: (key: string) => boolean;
@@ -248,7 +257,13 @@ export class RepoProfilesPart implements ServicePart {
   private async sendOne(key: string, checked: Checked, send: NonNullable<RepoProfilesOptions["send"]>): Promise<SendItem> {
     const domain = checked.state.domain;
     const no = (why: string): SendItem => ({ key, ok: false, error: sendText(domain, why).text });
-    if (!this.sendKey(key) || !this.named(key)) return no(SEND_NO_PROFILE);
+    if (isProgramKey(key)) {
+      // C12, the send to a program's profile: only with an item of the last set_sessions, never by a folder or seed_hosts alone.
+      const x = this.o.program?.(key) ?? null;
+      if (x === null) return no(SEND_NO_PROFILE);
+      if (x.sign_in !== "seed" && x.sign_in !== "send") return no(SEND_WHY.none(x.name));
+      if (!x.hosts.some((h) => covers(h, domain))) return no(SEND_WHY.site(x.name));
+    } else if (!this.sendKey(key) || !this.named(key)) return no(SEND_NO_PROFILE);
     if (this.config?.enabled !== true) return no(NOT_CONNECTED_TEXT);
     const away = this.o.away?.(key) ?? null;
     if (away !== null) return no(ORIGIN_TEXT.sendAway(away.box));
@@ -339,6 +354,9 @@ export class RepoProfilesPart implements ServicePart {
 
   setSessions(): void { this.push(); }
 
+  /** The programs' scopes changed apart from a set_sessions (C12, the programs: a removal's end). */
+  programsChanged(): void { this.push(); }
+
   /** The answer comes when the profile jobs is ready with the job's scope: its receiver's ok, and the model's line that names it. */
   private async jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void> {
     const part = this.o.profiles.has(JOBS), port = this.o.port(JOBS);
@@ -385,6 +403,7 @@ export class RepoProfilesPart implements ServicePart {
       const jobs = [...new Map([...this.jobRows.values()].map((r) => [r.scope, r])).values()];
       if (jobs.length) next.set(JOBS, jobs);
       try { for (const t of this.o.travelScopes?.() ?? []) next.set(t.key, [...t.scopes]); } catch (e) { this.o.log(`profiles: the travels' scopes cannot be read (${(e as Error).message})`); }
+      try { for (const p of this.o.programScopes?.() ?? []) next.set(p.key, [p.scope]); } catch (e) { this.o.log(`profiles: the programs' scopes cannot be read (${(e as Error).message})`); }
     }
     for (const key of new Set([...this.pushed.keys(), ...next.keys()])) {
       try { this.o.profiles.of(key).push(next.get(key) ?? []); } catch (e) { this.o.log(`profile ${key}: its scopes could not be set (${(e as Error).message})`); }

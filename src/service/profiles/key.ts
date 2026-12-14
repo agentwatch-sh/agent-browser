@@ -8,6 +8,7 @@ import { JOB_BOX } from "../jobs/kinds.ts";
 import { wrapperPath } from "../link/manifest.ts";
 import { listNameFor, normalizeRepo, NO_REPO, UNREAD_LIST } from "../lists/hosts.ts";
 import { profilesDir } from "../unit/paths.ts";
+import { PROGRAM_KEY } from "../programs/item.ts";
 
 export const JOBS = "jobs";
 /** The longest socket path that a Unix socket takes on Linux and on the Mac. */
@@ -19,9 +20,18 @@ const HASHED_LIST = /^r-[0-9a-f]{16}$/;
 
 const repoListName = (name: string) => SCOPE.test(name) && (name.includes(".") || HASHED_LIST.test(name));
 
+/** C12, the programs: a program's key (`prog-` and 16 lowercase hex digits) is its profile's key; no list name of a repo takes one. */
+export const isProgramKey = (key: unknown): key is string => typeof key === "string" && PROGRAM_KEY.test(key);
+
 export function isProfileKey(key: unknown): key is string {
-  return typeof key === "string" && (key === NO_REPO || key === JOBS || repoListName(key));
+  return typeof key === "string" && (key === NO_REPO || key === JOBS || repoListName(key) || isProgramKey(key));
 }
+
+/**
+ * A profile whose link gets the shape of stage 1c (C12, the jobs profile and the programs): its scopes with their own
+ * lists, `default` null and no "*" scope, so a receiver without `repo_scopes` serves it.
+ */
+export const listShaped = (key: string): boolean => key === JOBS || isProgramKey(key);
 
 /**
  * `list` is the list that the scope book gives the row (scopes.ts, listOfRow). `remote`: a remote item of set_sessions,

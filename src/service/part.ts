@@ -29,6 +29,13 @@ export interface ServicePart {
   /** The hello's feature names that the part gives now (C12, the hello: the MCP path's `mcp_token` while its port runs). */
   features?(): readonly string[];
   /**
+   * A field rule of the part's feature, after the door's checks and before any part takes the request (C12, the field
+   * rules: `programs` and the prefix `prog.`): true makes the whole request a bad request, and the old snapshot stays.
+   */
+  badRequest?(req: Req): boolean;
+  /** A scope that is no session's and that `endpoint` gives a URL (C12, the programs: the scope of an item). */
+  endpointScope?(scope: string): boolean;
+  /**
    * A daemon's hello came on the control door (C12, the card payments: each waiting `pay_request` goes again); `send`
    * reaches that connection alone (C12, the event failed_closed); `daemon`: its hello's features and the connection's close.
    */

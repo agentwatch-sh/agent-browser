@@ -11,7 +11,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unli
 import { join } from "node:path";
 import { ERR, isKey32, isTravelKey, travelFieldFits, type Answer, type Req } from "../control.ts";
 import { NO_REPO } from "../lists/hosts.ts";
-import { JOBS } from "../profiles/key.ts";
+import { isProgramKey, JOBS } from "../profiles/key.ts";
 import type { Profiles } from "../profiles/registry.ts";
 import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
 import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
@@ -255,7 +255,8 @@ export class OriginTravels implements TravelRole {
     const box = req.box as string;
     const peer = req.peer_key as string;
     const key = this.o.profileOf(req.session as string);
-    if (key === null || key === NO_REPO || key === JOBS) return refuse("no_session");
+    // C12, the programs: no travel takes a program's profile.
+    if (key === null || key === NO_REPO || key === JOBS || isProgramKey(key)) return refuse("no_session");
     if (!this.o.control()) return refuse("stopped");
     if (this.o.key.me() === null) return refuse("key_damaged");
     const had = this.live.get(key);

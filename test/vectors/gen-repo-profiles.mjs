@@ -20,12 +20,13 @@ function listName(repo) {
   return SCOPE.test(dotted) ? dotted : `r-${createHash("sha256").update(repo).digest("hex").slice(0, 16)}`;
 }
 
-const CAP = "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
+// C12, the programs: each service whose hello lists repo_profiles lists programs too, so the cap's texts name programs.
+const CAP = "The agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.";
 const texts = {
   cap: CAP,
   retryAfterSeconds: 60,
   unread: "The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.",
-  sendCap: "The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
+  sendCap: "The sign-in for <domain> was not sent: the agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.",
   sendNoProfile: "The sign-in for <domain> was not sent: the agent browser has no profile of that name.",
   sendNoReceiver: "The sign-in for <domain> was not sent: no repo has a stored sign-in for this site; pick the repos that get it.",
   operatorCap: "The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.",

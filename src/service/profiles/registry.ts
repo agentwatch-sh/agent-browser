@@ -9,13 +9,13 @@ import type { HeldAnswer } from "../starts-held.ts";
 import type { TravelChrome } from "../travel/bundle.ts";
 import type { TravelChromes } from "../travel/serving.ts";
 import { SERVING_TEXT } from "../travel/texts.ts";
-import { isProfileKey } from "./key.ts";
+import { isProfileKey, isProgramKey } from "./key.ts";
 import { FIRST_USE_TEXT, ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, PROFILE_USE_WAIT_MS, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type ProfileUse, type WakeOptions } from "./part.ts";
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
 
-/** C11, the cap's refusal: a 503 with `Retry-After: 60`. */
-export const CAP_TEXT = "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
+/** C11, the cap's refusal: a 503 with `Retry-After: 60`. It names programs: each service with repo profiles lists `programs` (C12). */
+export const CAP_TEXT = "The agent browser runs the most repos and programs that it may now; try again when another repo's or program's browser is idle.";
 export const CAP_RETRY_AFTER_S = 60;
 /** agentwatch's default of `browser.max_profiles` on Linux (the design's O1). */
 export const DEFAULT_MAX_PROFILES = 6;
@@ -329,9 +329,9 @@ export class Profiles {
     return [...new Set([...this.parts.keys(), ...folders].filter(isProfileKey))].sort();
   }
 
-  /** A travel's end: its part closes and goes (a travel key is never used again). */
+  /** A travel's end, or a program's removal (C12, the removal): its part closes and goes. */
   async forget(key: string): Promise<void> {
-    if (!isTravelKey(key)) return;
+    if (!isTravelKey(key) && !isProgramKey(key)) return;
     const part = this.parts.get(key);
     this.parts.delete(key);
     this.capNotes.delete(key);
