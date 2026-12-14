@@ -1450,7 +1450,9 @@ test("a move to the press point whose answer never comes (a window that draws no
     const r = await Promise.race([tab.click(MORE), new Promise((res) => setTimeout(() => res("the press still waits"), MOVE_ANSWER_MS + 3_000))]);
     const took = Date.now() - t0;
     assert.equal(r, null, "the press went");
-    assert.ok(took >= MOVE_ANSWER_MS && took < MOVE_ANSWER_MS + 1_500, `at the bound (${took} ms)`);
+    // setTimeout counts from libuv's cached loop time, which on a loaded box is older than t0: the timer can fire before
+    // t0 + MOVE_ANSWER_MS by Date.now() (a full suite measured 1499 ms).
+    assert.ok(took >= MOVE_ANSWER_MS - 100 && took < MOVE_ANSWER_MS + 1_500, `at the bound (${took} ms)`);
     assert.deepEqual(f.sent.filter((c) => c.method === "Input.dispatchMouseEvent").map((c) => [c.params.type, c.params.x, c.params.y]),
       [["mouseMoved", 40, 50], ["mousePressed", 40, 50], ["mouseReleased", 40, 50]], "the press and the release at the move's point");
     await tab.close();

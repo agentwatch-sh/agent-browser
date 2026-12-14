@@ -610,11 +610,14 @@ test("the real accept path refuses each peer with its text and its word, and sta
   assert.deepEqual(await once(aliased.scope, aliased.name), [403, PROGRAM_TEXT.reservedName(aliased.name, "agent-browser.service")]);
   assert.equal(word(aliased.scope), "reserved");
   // A plain request: the program's passes the check, then gets the relay's answer (no start at a use); the service's own fails rule 2.
-  assert.deepEqual(await once(plain.scope, plain.name, { mode: "plain" }), [503, NOT_READY.link]);
+  // The program's tree stays up through the service's own request: once it ends, rule 1 fails first (its pid's start time).
+  const pt = await connectTree(sock, plain.scope, { pids, name: plain.name }, { mode: "plain" });
+  assert.deepEqual([pt.status, pt.body], [503, NOT_READY.link]);
   assert.equal(word(plain.scope), "not_ready");
   assert.equal(typeof (x.state.status() as any).programs.find((r: any) => r.scope === plain.scope).last_admit, "string", "the check passed");
   assert.deepEqual(await plainGet(sock, `/devtools/browser/${plain.scope}`), [403, PROGRAM_TEXT.rule(plain.name, 2, PROGRAM_WHY.service)]);
   assert.equal(word(plain.scope), "service");
+  pt.child.stdin!.end();
   // The remote shape: C11's step 3 gives the remote scope's 403 before the program's steps, so no check runs.
   assert.deepEqual(await once(`${p.scope}/s1`, p.name), [403, REMOTE_ONLY_MCP]);
   assert.equal(word(p.scope), "not_in_tree", "no check of the program ran");
