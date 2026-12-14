@@ -1132,6 +1132,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       return g;
     };
     const startsHeld = (): HeldAnswer | null => { const h = unitPart.startsHeld; return h === null ? null : heldAnswer(h, Date.now()); };
+    // C12, the seed: a program's copy takes only the hosts of its entry that are its item's, and only with sign_in seed.
+    const seedHostsFor = (key: string): string[] => {
+      const entry = repoPart?.seedHostsOf(key) ?? [];
+      return isProgramKey(key) ? programsPart?.seedHosts(key, entry) ?? [] : entry;
+    };
     const macFolder = macRepo ? new MacProfilesFolder({ state: state0, uid: procs.uid, tm: macTimeMachine(), log: o.log }) : null;
     // C12, the travel: the serving box's folder of the travels, guarded as the folder of the profiles.
     const travelFolder = macRepo && travelOn ? new MacProfilesFolder({ state: state0, uid: procs.uid, tm: macTimeMachine(), log: o.log, folder: join(state0, TRAVEL_DIR) }) : null;
@@ -1139,7 +1144,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       state: state0, linkSocket: L.socket, procs, reader, shim: L.shim ?? {},
       launch: (profile, extra, q) => unitPart.unit.macBlanketLaunch(profile, extra, q), open: (bundle, args) => macOpen().open(bundle, args), guard: (bundle) => macOpen().guard(bundle),
       template: macRepo.template, pkg: macRepo.pkg, giveBack: macRepo.giveBack, folder: macFolder, ...(travelFolder ? { travelFolder } : {}), held: () => startsHeld()?.text ?? null, names: () => names,
-      seeds, seedHostsOf: (key) => repoPart?.seedHostsOf(key) ?? [], seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
+      seeds, seedHostsOf: (key) => seedHostsFor(key), seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
     }) : null;
     profiles = new Profiles({
@@ -1176,7 +1181,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           link: { start: () => link.link.start(), stop: () => link.link.stop(), dropConnection: () => link.link.dropConnection() },
           chromeFacts: () => ({ version: chrome.version(), update: unitPart.mover.updateState() }),
           firstStart: () => seeds.first(key),
-          beforeStart: (signal) => seeds.read(key, repoPart?.seedHostsOf(key) ?? [], signal),
+          beforeStart: (signal) => seeds.read(key, seedHostsFor(key), signal),
           beforeScopes: (signal) => seeds.write(key, seedTarget(key), signal),
           offRead: () => {
             const r = receiverOff(join(paths.profile, "Default", "Preferences"));
@@ -1239,7 +1244,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     }) : null;
     const programs = programsPart;
     repoPart = new RepoProfilesPart({
-      profiles: registry, feature: repoFeature, log: o.log, programScopes: () => programs?.profileScopes() ?? [],
+      profiles: registry, feature: repoFeature, log: o.log, programScopes: () => programs?.profileScopes() ?? [], program: (key) => programs?.byKey(key) ?? null,
       scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
       ...(travelFolder ? { travelScopes: () => serving?.scopes().map((t) => ({ key: t.key, scopes: t.scopes.map((scope) => ({ scope, roots: [] })) })) ?? [] } : {}),
       stopShared: async () => { blanketPart?.stopFor("off"); await unitPart.stopForSwitch(); },

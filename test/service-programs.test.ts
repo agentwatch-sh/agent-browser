@@ -348,3 +348,49 @@ test("the order after the check: a peer that passed gets the program's 503s in C
   assert.deepEqual(await tryOnce(), [403, PROGRAM_TEXT.reservedName(p.name, "agentwatch-extra.service")]);
   assert.deepEqual([row().runs, row().last_refusal.reason], [true, "reserved"]);
 });
+
+// ------------------------------------------------------------------ the seed and the send
+
+test("the seed of a program's profile: seed_hosts takes a program's key; the first start's copy takes only the hosts of the entry that are the item's, and only with sign_in seed; send and none copy nothing (seed.json none); with no entry at the first start the profile has none for good", { skip: linux, timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  const s = prog("seeded", { hosts: ["example.com", "cdn.example.net"] }), b = prog("sender", { sign_in: "send" }), n = prog("nothing", { sign_in: "none" }), late = prog("late");
+  for (const p of [s, b, n, late]) x.watch(p.key);
+  const seeds = x.profiles!.seeds;
+  const reads: [string, string[]][] = [];
+  const read = seeds.read.bind(seeds);
+  // A read with hosts at a first start would start the shared profile's Chrome for the copy: this test records it only.
+  seeds.read = async (key, hosts, signal) => { reads.push([key, [...hosts]]); if (hosts.length === 0 || !seeds.first(key)) await read(key, hosts, signal); };
+  await x.config({ max_profiles: 4, seed_hosts: { [s.key]: ["example.com", "other.example.org"], [b.key]: ["example.com"], [n.key]: ["example.com"] } });
+  assert.deepEqual(x.profiles!.part.seedHostsOf(s.key), ["example.com", "other.example.org"], "a program's key is a key of seed_hosts");
+  await x.sessions([], [s, b, n, late]);
+  for (const p of [s, b, n, late]) assert.equal(await x.profiles!.registry.wake(p.key, { agent: true }), null, p.name);
+  assert.deepEqual(reads, [[s.key, ["example.com"]], [b.key, []], [n.key, []], [late.key, []]]);
+  const seed = (key: string) => JSON.parse(readFileSync(join(x.w.paths.state, "profiles", key, "seed.json"), "utf8"));
+  for (const p of [b, n, late]) assert.deepEqual([seed(p.key).state, seed(p.key).hosts], ["none", []], p.name);
+  // A later entry moves no cookie into a profile whose first start found none.
+  await x.config({ max_profiles: 4, seed_hosts: { [late.key]: ["example.com"] } });
+  await x.profiles!.registry.has(late.key)!.stopFor("idle");
+  assert.equal(await x.profiles!.registry.wake(late.key, { agent: true }), null);
+  assert.deepEqual(reads.at(-1), [late.key, ["example.com"]]);
+  assert.deepEqual(seed(late.key).state, "none", "none for good");
+});
+
+test("the send to a program's profile: only a key of an item of the last set_sessions with sign_in seed or send, and only a domain that an item's host covers; each other key gets its text, and the send goes on", { skip: linux, timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  const s = prog("seeded"), b = prog("sender", { sign_in: "send" }), n = prog("nothing", { sign_in: "none" }), o = prog("elsewhere", { hosts: ["app.example.com"] }), gone = prog("gone");
+  for (const p of [s, b, n, o]) x.watch(p.key);
+  const v = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8")).repoProfiles.imports.find((i: any) => i.req.id === "rpi1");
+  const payload = v.req.payload;
+  await x.config({ max_profiles: 4, seed_hosts: { [gone.key]: ["example.com"] } });
+  await x.sessions([], [s, b, n, o]);
+  const a = await x.state.handle({ t: "req", id: "i1", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload, profiles: [s.key, b.key, n.key, o.key, gone.key] } as any) as any;
+  const items = a.data.profiles;
+  assert.deepEqual(items.map((i: any) => [i.key, i.ok]), [[s.key, true], [b.key, true], [n.key, false], [o.key, false], [gone.key, false]]);
+  assert.equal(items[2].error, `The sign-in for example.com was not sent: the program ${n.name} takes no sign-in.`);
+  assert.equal(items[3].error, `The sign-in for example.com was not sent: the program ${o.name} does not use that site.`);
+  assert.equal(items[4].error, "The sign-in for example.com was not sent: the agent browser has no profile of that name.", "a key of seed_hosts with no item");
+  for (const p of [s, b]) assert.equal(x.shims.get(p.key)!.flatMap((sh) => sh.main).filter((q) => q.op === "import").length, 1, `${p.name}'s profile got the import`);
+  assert.equal(x.onProfile(x.profileOf(n.key)), undefined, "no start for a refused key");
+  const sendProfiles = await x.state.handle({ t: "req", id: "sp", op: "send_profiles", by: { kind: "daemon", user: "ann", via: "daemon" }, domain: "example.com" } as any) as any;
+  assert.ok(!sendProfiles.data.profiles.some((k: string) => k.startsWith("prog-")), "send_profiles gives no program's key");
+});

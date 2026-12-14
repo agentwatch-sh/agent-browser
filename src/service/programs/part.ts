@@ -123,6 +123,22 @@ export class ProgramsPart implements ServicePart {
     return x && this.served(x) ? x.key : null;
   }
 
+  /** The item with the key `key` while it has a profile now (C12, the send to a program's profile), else null. */
+  byKey(key: string): ProgramItem | null {
+    const x = this.items.find((i) => i.key === key);
+    return x && this.served(x) ? own(x, this.kind) : null;
+  }
+
+  /**
+   * C12, the seed: the hosts of the copy at the first start of the program's profile, the hosts of the key's entry in
+   * seed_hosts that are hosts of the item, and only with `sign_in` `seed`; none for each other item or key.
+   */
+  seedHosts(key: string, entry: readonly string[]): string[] {
+    const x = this.items.find((i) => i.key === key);
+    if (!x || x.sign_in !== "seed") return [];
+    return entry.filter((h) => x.hosts.includes(h));
+  }
+
   /** The item has a profile now: its list is its own. */
   private served(x: ProgramItem): boolean { return this.taken(x) === null; }
 

@@ -3,7 +3,7 @@
 
 import { normalizeEntry, SCOPE } from "../../relay/scopes.ts";
 import { NO_REPO } from "../lists/hosts.ts";
-import { JOBS } from "./key.ts";
+import { isProgramKey, JOBS } from "./key.ts";
 
 export const MAX_PROFILES_MIN = 1;
 export const MAX_PROFILES_MAX = 64;
@@ -28,7 +28,8 @@ export function seedHostsAfter(cfg: Record<string, unknown>, bad?: (key: string)
   const v = cfg.seed_hosts;
   if (v === null || typeof v !== "object" || Array.isArray(v)) return out;
   for (const [k, hs] of Object.entries(v)) {
-    const fits = (grantKey(k) || k === JOBS) && Array.isArray(hs) && hs.length >= 1 && hs.length <= SEED_HOSTS_MAX
+    // C12, the programs: a key of seed_hosts can be a program's key.
+    const fits = (grantKey(k) || k === JOBS || isProgramKey(k)) && Array.isArray(hs) && hs.length >= 1 && hs.length <= SEED_HOSTS_MAX
       && hs.every((h) => typeof h === "string" && normalizeEntry(h) === h) && new Set(hs).size === hs.length;
     if (fits) out.set(k, [...(hs as string[])]);
     else bad?.(k);
