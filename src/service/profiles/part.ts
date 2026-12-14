@@ -20,6 +20,7 @@ import { PROFILE_NOT_READY, type RelayTransport } from "../../relay/endpoint.ts"
 import type { HeldAnswer } from "../starts-held.ts";
 import { listShaped, type ProfilePaths } from "./key.ts";
 import type { ProfileChrome } from "./chrome.ts";
+import type { CdpCookie } from "./seed.ts";
 
 /** The receiver's feature that takes a set_scopes with "*" for each local scope (C11, the receiver's part). */
 export const RECEIVER_REPO_SCOPES = "repo_scopes";
@@ -50,6 +51,10 @@ export const FIRST_USE_TEXT = "The agent browser could not get ready: the first 
 export const PROFILE_QUIET_NOTE_MS = 15_000;
 /** The Mac: how often the idle check reads ProfileKit.newerVersion at most (as MAC_VERSION_EVERY_MS). */
 export const PROFILE_VERSION_EVERY_MS = 60_000;
+/** C12, the session cookies across a stop: the read before a stop has at most 2 s, and the stop waits no longer. */
+export const PROFILE_SESSION_READ_MS = 2_000;
+/** C12, the session cookies across a stop: the set at the next start has at most 5 s. */
+export const PROFILE_SESSION_SET_MS = 5_000;
 
 /**
  * `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. `quiet`: a travel's
@@ -177,6 +182,11 @@ export type ProfileKit = {
    * macVersionStop), or null. Read at the idle check with no use, at most every PROFILE_VERSION_EVERY_MS.
    */
   newerVersion?: () => string | null;
+  /**
+   * C12, the session cookies across a stop: the running Chrome's cookies of its default context, and a set of cookies
+   * into it, both through the profile's model (session-cookies.ts). A travel's kit has none.
+   */
+  sessionCookies?: { read(waitMs: number): Promise<CdpCookie[]>; set(cookies: readonly CdpCookie[], waitMs: number): Promise<void> };
 };
 
 /**
@@ -229,6 +239,12 @@ export function profileLink(o: { key: string; paths: ProfilePaths; chrome: () =>
   return { link, carrier, port, transport, peer };
 }
 
+/** A reason with no cookie's name or value in it (an error text can quote what it got). */
+function safeWhy(why: string, cookies: readonly CdpCookie[] | null): string {
+  const parts = (cookies ?? []).flatMap((c) => [c?.name, c?.value]).filter((x): x is string => typeof x === "string" && x.length >= 3);
+  return parts.some((x) => why.includes(x)) ? "an error that quoted a cookie" : why;
+}
+
 export class ProfilePart {
   readonly key: string;
   private readonly o: ProfilePartOptions;
@@ -278,6 +294,13 @@ export class ProfilePart {
   private quietStart = false;
   /** The running Chrome began with a quiet start: it counts for no cap and sends no event; its release stops it. */
   private quietRun = false;
+  /**
+   * C12, the session cookies across a stop: the session cookies that the last stop read, until a start that set them
+   * is ready. Memory only: never in a file, a log line, a row or an event.
+   */
+  private kept: CdpCookie[] | null = null;
+  /** The running Chrome's start has not run its set of `kept` yet: a stop then reads nothing, and `kept` stays. */
+  private setDue = false;
 
   constructor(o: ProfilePartOptions) {
     this.o = o;
@@ -401,6 +424,7 @@ export class ProfilePart {
     this.stateNow = "stopped";
     this.confirmed = null;
     this.o.log(`profile ${this.key}: the Chrome ended with no stop of the service; the next use starts it`);
+    this.dropKept("its Chrome ended by itself");
     if (!quiet) this.stoppedEvent("exit", null);
     try { this.o.link?.dropConnection(); } catch {}
   }
@@ -536,7 +560,9 @@ export class ProfilePart {
     let first = false;
     try { first = !quiet && this.o.firstStart?.() === true; } catch {}
     this.first = first;
-    this.holdScopes = this.o.beforeScopes !== undefined && !quiet;
+    // A travel's export or import carries the profile's state: a set from before it would be older than that state.
+    if (quiet) this.dropKept("a travel's start of the profile");
+    this.holdScopes = (this.o.beforeScopes !== undefined || this.o.sessionCookies !== undefined) && !quiet;
     const abort = new AbortController();
     this.startAbort = abort;
     // The use count at the wake that began this start: a scope's use during the start keeps its Chrome at release().
@@ -574,6 +600,7 @@ export class ProfilePart {
           gate = agent && !quiet ? this.o.gate?.() ?? null : null;
           if (gate !== null) return;
           starts();
+          if (!quiet) this.setDue = true;
           if (this.o.beforeStart && !quiet) {
             try { await this.o.beforeStart(signal); }
             catch (e) { this.o.log(`profile ${this.key}: the seed's read failed (${String((e as Error).message ?? e).slice(0, 200)}); the start goes on`); }
@@ -647,7 +674,8 @@ export class ProfilePart {
       return t;
     }
     if (this.holdScopes) {
-      if (!ran) await this.seedStep(signal);
+      if (!ran && this.o.beforeScopes) await this.seedStep(signal);
+      if (!ran && still()) await this.setKept(still);
       this.holdScopes = false;
       if (!still()) return null;
     }
@@ -659,6 +687,7 @@ export class ProfilePart {
     if (!this.ready()) { const t = this.fail(chrome.running() ? PROFILE_TEXT.noConfirm : PROFILE_TEXT.exited); await stopIt(); return t; }
     this.stateNow = "ready";
     if (!quiet) this.failTold = false;
+    if (!quiet && !this.setDue) this.kept = null;
     if (use) this.used();
     if (!ran && !quiet) {
       this.o.log(`profile ${this.key}: ready`);
@@ -718,6 +747,61 @@ export class ProfilePart {
   /** The seed's result (C12, the seed), for the row. */
   setSeed(seed: ProfileSeed): void { this.seed = { state: seed.state, hosts: [...seed.hosts] }; }
 
+  // ------------------------------------------------------------------ the session cookies across a stop
+
+  /** `f` within `ms` on the part's clock, while `alive`: its value, or why not. A late answer is dropped. */
+  private async within<T>(f: (ms: number) => Promise<T>, ms: number, alive: () => boolean = () => true): Promise<{ ok: true; value: T } | { ok: false; why: string }> {
+    const box: { r: { ok: true; value: T } | { ok: false; why: string } | null } = { r: null };
+    const run = Promise.resolve().then(() => f(ms)).then((value) => { box.r = { ok: true, value }; }, (e) => { box.r = { ok: false, why: String((e as Error)?.message ?? e).slice(0, 200) }; });
+    const end = this.clock() + ms;
+    while (box.r === null && alive() && this.clock() < end) await Promise.race([run, this.sleep(50)]);
+    return box.r ?? { ok: false, why: `no answer in ${ms / 1000} s` };
+  }
+
+  private keptText(): string { return this.kept === null || this.kept.length === 0 ? "none are kept" : `the ${this.kept.length} kept before stay`; }
+
+  /** The read before a stop (C12, the session cookies across a stop): the running Chrome's session cookies replace `kept`. */
+  private async readKept(why: ProfileStop, quiet: boolean): Promise<void> {
+    const io = this.o.sessionCookies;
+    // The service's own stop: its memory ends with it.
+    if (!io || quiet || why === "shutdown" || !this.o.chrome.running()) return;
+    if (this.setDue && this.kept !== null) {
+      this.o.log(`profile ${this.key}: its Chrome stops before its start set the ${this.kept.length} session cookies kept from its last stop; they stay for its next start`);
+      return;
+    }
+    if (!this.o.port.isUp()) { this.o.log(`profile ${this.key}: its session cookies are not read before the stop (the extension is not linked); ${this.keptText()}`); return; }
+    const r = await this.within((ms) => io.read(ms), PROFILE_SESSION_READ_MS);
+    if (!r.ok || !Array.isArray(r.value)) {
+      this.o.log(`profile ${this.key}: its session cookies could not be read before the stop (${r.ok ? "no list of cookies" : safeWhy(r.why, this.kept)}); ${this.keptText()}`);
+      return;
+    }
+    this.kept = r.value.filter((c) => c !== null && typeof c === "object" && c.session === true);
+    this.o.log(`profile ${this.key}: kept ${this.kept.length} session cookies in memory for its next start`);
+  }
+
+  /** The set at a start, after the receiver's hello and before the set_scopes. */
+  private async setKept(still: () => boolean): Promise<void> {
+    const io = this.o.sessionCookies, kept = this.kept;
+    if (io && kept !== null && kept.length > 0) {
+      const r = await this.within((ms) => io.set(kept, ms), PROFILE_SESSION_SET_MS, still);
+      // A stop during the set: the set stays for the next start.
+      if (!still()) return;
+      this.o.log(r.ok ? `profile ${this.key}: set the ${kept.length} session cookies kept from its last stop`
+        : `profile ${this.key}: the ${kept.length} session cookies kept from its last stop could not be set (${safeWhy(r.why, kept)})`);
+    }
+    this.setDue = false;
+  }
+
+  private dropKept(why: string): void {
+    const n = this.kept?.length ?? 0;
+    this.kept = null;
+    this.setDue = false;
+    if (n > 0) this.o.log(`profile ${this.key}: ${why} drops the ${n} session cookies kept from its last stop`);
+  }
+
+  /** The profile's removal (C12, the session cookies across a stop): the kept set goes. */
+  forgetKept(): void { this.dropKept("the profile's removal"); }
+
   // ------------------------------------------------------------------ the stops
 
   /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
@@ -738,6 +822,7 @@ export class ProfilePart {
     }
     const chrome = this.o.chrome;
     return this.serial(async () => {
+      await this.readKept(why, quiet);
       const ran = await chrome.stop(why);
       try { this.o.link?.dropConnection(); } catch {}
       if (ran && !quiet && EVENT_STOPS.has(why)) this.stoppedEvent(why, why === "stop" ? by : null);

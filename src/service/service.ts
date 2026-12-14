@@ -110,7 +110,8 @@ import { TRAVEL_ON, TravelPart } from "./travel/part.ts";
 import { travelledSignIns } from "./travel/bundle.ts";
 import { TravelSignInBook, travelHook, travelPick, travelSignIn } from "./travel/signins.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
-import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
+import { ownTabCommand, ProfileSeeds, readShared, type OwnTabChrome, type SeedTarget } from "./profiles/seed.ts";
+import { sessionCookieCalls } from "./profiles/session-cookies.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
 import { macProfileKit, MacProfilesFolder } from "./profiles/mac-kit.ts";
 import type { MacProfileChrome } from "./profiles/mac-chrome.ts";
@@ -1105,6 +1106,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         }, signal, deadline),
       },
     });
+    // The own-tab session of a repo profile's Chrome (its model's act port and its link's fetch_end), or null.
+    const ownTab = (key: string): OwnTabChrome | null => {
+      const k = profileKits.get(key), m = relayNow()?.profileModel(key) ?? null;
+      if (!k || !m) return null;
+      const ap = m.actPort();
+      return { call: (op, args, co) => ap.call(op, args, co), hide: (tab) => ap.hide(tab), fetchEnd: (w) => k.link.port.fetchEnd({}, w), minimized: darwin };
+    };
     const seedTarget = (key: string): SeedTarget => ({
       import: async (payload, ms) => {
         const k = profileKits.get(key);
@@ -1145,6 +1153,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       launch: (profile, extra, q) => unitPart.unit.macBlanketLaunch(profile, extra, q), open: (bundle, args) => macOpen().open(bundle, args), guard: (bundle) => macOpen().guard(bundle),
       template: macRepo.template, pkg: macRepo.pkg, giveBack: macRepo.giveBack, folder: macFolder, ...(travelFolder ? { travelFolder } : {}), held: () => startsHeld()?.text ?? null, names: () => names,
       seeds, seedHostsOf: (key) => seedHostsFor(key), seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
+      sessionCookies: (key) => sessionCookieCalls(() => ownTab(key)),
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
     }) : null;
     profiles = new Profiles({
@@ -1183,6 +1192,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           firstStart: () => seeds.first(key),
           beforeStart: (signal) => seeds.read(key, seedHostsFor(key), signal),
           beforeScopes: (signal) => seeds.write(key, seedTarget(key), signal),
+          ...(isTravelKey(key) ? {} : { sessionCookies: sessionCookieCalls(() => ownTab(key)) }),
           offRead: () => {
             const r = receiverOff(join(paths.profile, "Default", "Preferences"));
             if (!("off" in r) || !r.off) return null;

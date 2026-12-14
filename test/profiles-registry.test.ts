@@ -1490,3 +1490,199 @@ test("a quiet start leaves a failed start's 10 s answer, and a quiet start that 
     } finally { await s.done(); }
   } finally { await r.done(); }
 });
+
+// ---- C12, the session cookies across a stop ----
+// The fake jar is a Chrome's: a stop or a crash drops each session cookie. Names and values are made up.
+
+const SID = { name: "made-up-sid", value: "made-up-sid-value", domain: "suno.example", path: "/", secure: true, httpOnly: true, session: true };
+const KEEP = { name: "made-up-keep", value: "made-up-keep-value", domain: ".suno.example", path: "/", secure: true, httpOnly: false, session: false, expires: 2_000_000_000 };
+
+/** A jar for `key` behind its kit's sessionCookies; set before the key's first r.kit. */
+function jarFor(r: ReturnType<typeof rig>, key: string) {
+  const jar = { cookies: [] as any[], reads: 0, sets: [] as string[][], readFail: null as string | null, setFail: null as string | null, hang: null as "read" | "set" | null, setAt: [] as number[],
+    /** A site sets a cookie: one of the same name goes. */
+    put: (...cs: any[]) => { for (const c of cs) jar.cookies = [...jar.cookies.filter((x) => x.name !== c.name), structuredClone(c)]; } };
+  r.extras.set(key, { sessionCookies: {
+    read: async () => { jar.reads++; if (jar.hang === "read") return new Promise(() => {}); if (jar.readFail) throw new Error(jar.readFail); return structuredClone(jar.cookies); },
+    set: async (cookies) => {
+      jar.setAt.push(r.kit(key).port.pushes().length);
+      if (jar.hang === "set") return new Promise(() => {});
+      if (jar.setFail) throw new Error(jar.setFail);
+      jar.sets.push(cookies.map((c) => c.name));
+      for (const c of cookies) jar.cookies = [...jar.cookies.filter((x) => x.name !== c.name), structuredClone(c)];
+    },
+  } });
+  const k = r.kit(key);
+  const stop = k.chrome.stop.bind(k.chrome), crash = k.chrome.crash.bind(k.chrome);
+  const drop = () => { jar.cookies = jar.cookies.filter((c) => c.session !== true); };
+  k.chrome.stop = async (why: string) => { const ran = await stop(why); drop(); return ran; };
+  k.chrome.crash = () => { crash(); drop(); };
+  return { jar, k, names: () => jar.cookies.map((c) => c.name).sort() };
+}
+
+/** No log line holds a cookie's name or value. */
+const noCookieInLogs = (logs: string[]) => {
+  for (const s of [SID.name, SID.value, KEEP.name, KEEP.value]) assert.ok(!logs.some((l) => l.includes(s)), `no log line holds ${s}`);
+};
+
+test("the session cookies across a stop: a send into a stopped profile (its Chrome starts with no use, the import sets a session and a persistent cookie, release stops it), then a use: the session cookie is set again before the first set_scopes; the idle stop after 10 min keeps it the same way; the service's own stop reads nothing", async () => {
+  const r = rig();
+  try {
+    const { jar, k, names } = jarFor(r, A);
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A, { use: false }), null, "the send's start with no use");
+    jar.put(SID, KEEP);
+    await r.reg.release(A);
+    assert.equal(k.chrome.running(), false, "release stopped it");
+    assert.deepEqual(names(), [KEEP.name], "Chrome dropped the session cookie at its stop");
+    assert.equal(jar.reads, 1, "one read before the stop");
+    const before = k.port.pushes().length;
+    assert.equal(await r.reg.wake(A), null, "a use starts it again");
+    assert.deepEqual(jar.sets, [[SID.name]], "only the session cookie is set");
+    assert.deepEqual(jar.setAt, [before], "set before the start's first set_scopes");
+    assert.deepEqual(names(), [KEEP.name, SID.name].sort());
+    // The idle stop after 10 min: read, then set again at the next start.
+    r.advance(600_001);
+    await r.reg.idleCheck();
+    assert.equal(k.chrome.running(), false, "the idle stop");
+    assert.deepEqual(names(), [KEEP.name]);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [[SID.name], [SID.name]]);
+    assert.deepEqual(names(), [KEEP.name, SID.name].sort());
+    // A sign-out before a stop: the next start sets nothing.
+    jar.cookies = jar.cookies.filter((c) => c.name !== SID.name);
+    await r.reg.stopAll("stop");
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(jar.sets.length, 2, "an empty read replaces the kept set");
+    const reads = jar.reads;
+    await r.done();
+    assert.equal(jar.reads, reads, "the service's own stop reads nothing");
+    noCookieInLogs(r.logs);
+    assert.ok(r.logs.includes(`profile ${A}: kept 1 session cookies in memory for its next start`) && r.logs.includes(`profile ${A}: set the 1 session cookies kept from its last stop`), r.logs.join("\n"));
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop: the cap's stop keeps them, and the stopped profile's next start sets them", async () => {
+  const r = rig({ max: 1 });
+  try {
+    const { jar, k, names } = jarFor(r, A);
+    r.kit(B);
+    assert.equal(await r.reg.wake(A), null);
+    jar.put(SID, KEEP);
+    assert.equal(await r.reg.wake(B), null, "B starts: the cap stops A");
+    assert.equal(k.chrome.running(), false);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped").map((e) => [e.profile, e.reason]), [[A, "cap"]]);
+    assert.deepEqual(names(), [KEEP.name]);
+    assert.equal(await r.reg.wake(A), null, "A starts: the cap stops B");
+    assert.deepEqual(jar.sets, [[SID.name]]);
+    assert.deepEqual(names(), [KEEP.name, SID.name].sort());
+    noCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop: a read that fails or runs out stops at once and keeps nothing new; the next start sets nothing; a stop during the start's set keeps the older set for the start after it", async () => {
+  const r = rig();
+  try {
+    const { jar, k } = jarFor(r, A);
+    assert.equal(await r.reg.wake(A), null);
+    jar.put(SID);
+    jar.readFail = "not connected";
+    await r.reg.stopAll("stop");
+    assert.equal(k.chrome.running(), false, "the stop happened");
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [], "nothing to set");
+    jar.readFail = null;
+    jar.put(SID);
+    jar.hang = "read";
+    const t0 = r.now();
+    await r.reg.stopAll("stop");
+    assert.equal(k.chrome.running(), false, "the stop goes on after the read's bound");
+    assert.ok(r.now() - t0 <= 2_100, `within the read's 2 s: ${r.now() - t0}`);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [], "nothing to set after a read that ran out");
+    // A good read, then a stop while the next start's set hangs: the set stays for the start after.
+    jar.hang = null;
+    jar.put(SID);
+    await r.reg.stopAll("stop");
+    jar.hang = "set";
+    const waking = r.reg.wake(A);
+    for (let i = 0; i < 50 && jar.setAt.length === 0; i++) await settle();
+    assert.equal(jar.setAt.length, 1, "the set began");
+    const reads = jar.reads;
+    await r.reg.stopAll("stop");
+    await waking;
+    assert.equal(jar.reads, reads, "no read before that stop");
+    jar.hang = null;
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [[SID.name]], "the older set at the start after");
+    assert.ok(r.logs.includes(`profile ${A}: its session cookies could not be read before the stop (not connected); none are kept`), r.logs.join("\n"));
+    assert.ok(r.logs.includes(`profile ${A}: its session cookies could not be read before the stop (no answer in 2 s); none are kept`), r.logs.join("\n"));
+    // A set whose error quotes a cookie: the line gives no name or value.
+    jar.put(SID);
+    await r.reg.stopAll("stop");
+    jar.setFail = `Invalid cookie fields: ${SID.name}=${SID.value}`;
+    assert.equal(await r.reg.wake(A), null, "a failed set is no failed start");
+    assert.ok(r.logs.includes(`profile ${A}: the 1 session cookies kept from its last stop could not be set (an error that quoted a cookie)`), r.logs.join("\n"));
+    noCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop: a crash carries nothing, the watch's stop with no link reads nothing, and a travel's quiet start drops the kept set", async () => {
+  const r = rig();
+  try {
+    const { jar, k, names } = jarFor(r, A);
+    assert.equal(await r.reg.wake(A), null);
+    jar.put(SID);
+    await r.reg.stopAll("stop");
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [[SID.name]], "a stop carries it");
+    k.chrome.crash();
+    await r.reg.idleCheck();
+    assert.ok(r.events.some((e) => e.kind === "stopped" && e.reason === "exit"));
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [[SID.name]], "a crash carries nothing");
+    assert.deepEqual(names(), []);
+    // The fail-closed watch: the link is down for 60 s, so nothing is read.
+    jar.put(SID);
+    k.port.drop();
+    r.advance(60_001);
+    await r.reg.idleCheck();
+    assert.ok(r.events.some((e) => e.kind === "stopped" && e.reason === "receiver_missing"));
+    const reads = jar.reads;
+    r.advance(60_001);
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(jar.reads, reads);
+    assert.deepEqual(jar.sets, [[SID.name]], "the watch's stop carries nothing");
+    // A kept set, then a travel's quiet start: dropped.
+    jar.put(SID);
+    await r.reg.stopAll("stop");
+    assert.equal(await r.reg.wake(A, { quiet: true }), null);
+    assert.deepEqual(jar.sets, [[SID.name]], "a quiet start sets nothing");
+    await r.reg.release(A);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [[SID.name]], "the quiet start dropped the kept set");
+    noCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop: a program's removal drops them, so its next start sets none", async () => {
+  const P = "prog-0123456789abcdef";
+  const r = rig();
+  try {
+    const { jar } = jarFor(r, P);
+    assert.equal(await r.reg.wake(P), null);
+    jar.put(SID);
+    await r.reg.of(P).stopFor("program");
+    assert.equal(await r.reg.wake(P), null);
+    assert.deepEqual(jar.sets, [[SID.name]], "the end of a program keeps them");
+    jar.put(SID);
+    await r.reg.of(P).stopFor("program");
+    await r.reg.forget(P);
+    // The removal's new part, behind a new kit.
+    const again = jarFor(r, P);
+    assert.equal(await r.reg.wake(P), null);
+    assert.deepEqual(again.jar.sets, [], "the removal dropped them");
+    assert.ok(r.logs.includes(`profile ${P}: the profile's removal drops the 1 session cookies kept from its last stop`), r.logs.join("\n"));
+    noCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
