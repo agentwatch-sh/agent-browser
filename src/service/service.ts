@@ -1873,7 +1873,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(profileDoor ? { profiles: profileDoor } : {}),
       // C12, who connects to a program's scope: only beside the feature programs.
-      ...(programsPart ? { programs: { is: progScope, check: (scope: string, peer: Peer) => programsPart!.admit(scope, peer), done: (scope: string, answer: [number, string] | null) => programsPart!.done(scope, answer), recheck: (scope: string, peer: Peer) => programsPart!.recheck(scope, peer) } } : {}),
+      ...(programsPart ? { programs: { is: progScope, check: (scope: string, peer: Peer, gone: AbortSignal) => programsPart!.admit(scope, peer, gone), done: (scope: string, answer: [number, string] | null) => programsPart!.done(scope, answer), recheck: (scope: string, peer: Peer) => programsPart!.recheck(scope, peer) } } : {}),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}), ...(o.lists ? { watchFile: new TypeSecretTabs(o.lists.stateFolder) } : {}) });
     agent = opened;

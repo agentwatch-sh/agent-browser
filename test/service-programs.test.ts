@@ -9,7 +9,7 @@ import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
@@ -610,11 +610,14 @@ test("the real accept path refuses each peer with its text and its word, and sta
   assert.deepEqual(await once(aliased.scope, aliased.name), [403, PROGRAM_TEXT.reservedName(aliased.name, "agent-browser.service")]);
   assert.equal(word(aliased.scope), "reserved");
   // A plain request: the program's passes the check, then gets the relay's answer (no start at a use); the service's own fails rule 2.
-  assert.deepEqual(await once(plain.scope, plain.name, { mode: "plain" }), [503, NOT_READY.link]);
+  // The program's tree stays up through the service's own request: once it ends, rule 1 fails first (its pid's start time).
+  const pt = await connectTree(sock, plain.scope, { pids, name: plain.name }, { mode: "plain" });
+  assert.deepEqual([pt.status, pt.body], [503, NOT_READY.link]);
   assert.equal(word(plain.scope), "not_ready");
   assert.equal(typeof (x.state.status() as any).programs.find((r: any) => r.scope === plain.scope).last_admit, "string", "the check passed");
   assert.deepEqual(await plainGet(sock, `/devtools/browser/${plain.scope}`), [403, PROGRAM_TEXT.rule(plain.name, 2, PROGRAM_WHY.service)]);
   assert.equal(word(plain.scope), "service");
+  pt.child.stdin!.end();
   // The remote shape: C11's step 3 gives the remote scope's 403 before the program's steps, so no check runs.
   assert.deepEqual(await once(`${p.scope}/s1`, p.name), [403, REMOTE_ONLY_MCP]);
   assert.equal(word(p.scope), "not_in_tree", "no check of the program ran");
@@ -646,4 +649,101 @@ test("the carrier of the remote MCP path gets C11's step 2 answers for a prog. s
   assert.deepEqual([remote[0], remote[1]], [403, REMOTE_ONLY_MCP]);
   assert.equal((x.state.status() as any).programs[0].last_refusal, null, "no check of the program ran");
   assert.deepEqual(x.w.named("chromium"), [], "no Chrome starts");
+});
+
+// ------------------------------------------------------------------ the bound of the checks
+
+/**
+ * A stranger: on the test's command socket (not stdin: a double fork's parent exits, and Node then closes the pipe of its
+ * stdin) "open <n>" opens n upgrades of the scope and "close <i>" closes the i-th; it prints each answer with its index.
+ */
+const FLOOD = `const [sock, scope, cmd] = process.argv.slice(1); const net = require("node:net"); const socks = [];
+const open = () => { const i = socks.length, s = net.connect(sock); socks.push(s); let buf = "", told = false;
+  s.on("connect", () => s.write("GET /devtools/browser/" + scope + " HTTP/1.1\\r\\nHost: x\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n"));
+  s.on("data", (d) => { buf += d; const j = buf.indexOf("\\r\\n\\r\\n"); if (told || j < 0) return; const head = buf.slice(0, j), len = /Content-Length: (\\d+)/i.exec(head), body = buf.slice(j + 4);
+    if (len && Buffer.byteLength(body) < Number(len[1])) return; told = true; console.log(JSON.stringify({ i, status: Number(head.split(" ")[1]), body })); });
+  s.on("error", () => {}); };
+console.log(JSON.stringify({ stranger: process.pid }));
+require("node:readline").createInterface({ input: net.connect(cmd).on("error", () => process.exit(0)) }).on("line", (l) => { const [verb, n] = l.split(" "); if (verb === "open") for (let k = 0; k < Number(n); k++) open(); else if (verb === "close") socks[Number(n)].destroy(); }).on("close", () => process.exit(0));`;
+
+test("the bound of the checks through the agent door: a stranger's flood of 20 connections to a program's scope runs one service manager query at a time (a fake systemctl's calls in flight), 8 wait and the rest get the busy 503 at once with the word busy; a waiting connection that closes leaves the queue; another program's scope is not held; the program's own connection right after the flood is admitted", { skip: linux, timeout: 180_000 }, async (t) => {
+  const pids = new Map<string, number>();
+  const dir = tempDir("programs-flood-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const systemctl = join(dir, "systemctl"), mainPid = join(dir, "main-pid");
+  writeFileSync(systemctl, `#!/bin/sh\nprintf 'Id=%s\\nMainPID=%s\\n' "$6" "$(cat '${mainPid}')"\n`);
+  chmodSync(systemctl, 0o700);
+  let inFlight = 0, most = 0, calls = 0;
+  let hold: Promise<void> | null = null;
+  const others = query(pids);
+  const x = await svc(t, { programs: { query: async (item) => {
+    if (item.name !== "mj-worker") return others(item);
+    calls++; inFlight++; most = Math.max(most, inFlight);
+    try {
+      if (hold) await hold;
+      writeFileSync(mainPid, String(pids.get(item.name) ?? 0));
+      return await systemdProgramQuery(item.unit!, { systemctl });
+    } finally { inFlight--; }
+  }, ownPids: async () => [0, 0] } });
+  const p = bound(x, "mj-worker"), other = prog("other-one");
+  x.watch(p.key);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [p, other]);
+  const sock = join(x.dir, "cdp.sock");
+  const row = () => (x.state.status() as any).programs.find((r: any) => r.scope === p.scope);
+  // The program runs and holds a connection.
+  const first = await connectTree(sock, p.scope, { pids, name: p.name });
+  assert.deepEqual([first.status, first.body], [101, ""]);
+  const before = calls;
+  // The stranger (a double fork, outside the program's tree): its first connection's query waits, then 19 more come.
+  let release!: () => void;
+  hold = new Promise((r) => { release = r; });
+  const answers = new Map<number, { status: number; body: string }>();
+  const commands = createServer();
+  const commanded = new Promise<Socket>((r) => commands.once("connection", r));
+  await new Promise<void>((r) => commands.listen(join(dir, "cmd.sock"), r));
+  t.after(() => { commands.close(); });
+  const flood = spawn(NODE, ["-e", ORPHAN, FLOOD, sock, p.scope, join(dir, "cmd.sock")], { stdio: ["pipe", "pipe", "inherit"] });
+  trees.push(flood);
+  createInterface({ input: flood.stdout! }).on("line", (l) => {
+    const o = JSON.parse(l);
+    if (typeof o.stranger === "number") treePids.push(o.stranger); else answers.set(o.i, { status: o.status, body: o.body });
+  });
+  const command = await commanded;
+  const send = (line: string) => command.write(`${line}\n`);
+  send("open 1");
+  await until(() => inFlight === 1, "the first check's query", 20_000);
+  send("open 19");
+  await until(() => answers.size >= 11, "the busy answers", 20_000);
+  const busy = { status: 503, body: PROGRAM_TEXT.busy(p.name) };
+  assert.deepEqual([...answers.values()], Array.from({ length: 11 }, () => busy), "11 busy answers at once");
+  assert.deepEqual([calls - before, inFlight], [1, 1], "one query, which waits");
+  assert.deepEqual([row().last_refusal.reason, row().runs], ["busy", true]);
+  // Another program's scope: its check runs while the first scope's check waits.
+  const o = await raw(x.url(other.scope));
+  assert.deepEqual([o.status, o.body], [403, PROGRAM_TEXT.rule(other.name, 1, PROGRAM_WHY.notRunning(other.name))]);
+  assert.deepEqual([answers.size, inFlight], [11, 1], "8 still wait");
+  // A waiting connection closes: its place goes to a new connection, which waits too.
+  const gone = Array.from({ length: 20 }, (_, i) => i).find((i) => i !== 0 && !answers.has(i))!;
+  send(`close ${gone}`);
+  await new Promise((r) => setTimeout(r, 300));
+  send("open 1");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!answers.has(20), "the new connection waits: no busy 503");
+  release();
+  await until(() => answers.size === 20, "each answer", 60_000);
+  const refused = { status: 403, body: PROGRAM_TEXT.rule(p.name, 2, PROGRAM_WHY.notInTree) };
+  const late = [...answers].filter(([, a]) => a.status !== 503).map(([i, a]) => [i, a]);
+  assert.equal(late.length, 9, JSON.stringify(late));
+  for (const [i, a] of late) assert.deepEqual(a, refused, `the check of ${i}`);
+  assert.ok(!answers.has(gone) && answers.has(20), "no answer for the one that left");
+  assert.deepEqual([calls - before, most], [9, 1], "9 queries, one at a time");
+  assert.equal(row().last_refusal.reason, "not_in_tree");
+  // The program's own connection right after the flood.
+  const second = await connectTree(sock, p.scope, { pids, name: p.name });
+  assert.deepEqual([second.status, second.body], [101, ""]);
+  assert.equal(row().last_refusal, null);
+  command.end();
+  first.child.stdin!.end();
+  second.child.stdin!.end();
 });

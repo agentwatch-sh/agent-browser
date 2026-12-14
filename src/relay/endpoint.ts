@@ -145,8 +145,11 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
 /** See RelayOptions.programs. */
 export type RelayPrograms = {
   is(scope: string): boolean;
-  /** The check and the program's own 503s: null admits the peer to steps 4, 5, 7 and 8 (and the start at a use); else the answer. */
-  check(scope: string, peer: Peer): Promise<[number, string] | [503, string, number] | null>;
+  /**
+   * The check and the program's own 503s: null admits the peer to steps 4, 5, 7 and 8 (and the start at a use); else the
+   * answer. `gone` aborts when the connection's socket ends or closes (C12, the bound of the checks).
+   */
+  check(scope: string, peer: Peer, gone: AbortSignal): Promise<[number, string] | [503, string, number] | null>;
   /** The answer of a request that passed the check, null for its upgrade: then the hook that its connection's close calls, if any. */
   done(scope: string, answer: [number, string] | null): (() => void) | undefined;
   /** Right before the upgrade of a peer that passed the check: its refusal when the scope's item changed since, else null. */
@@ -401,13 +404,20 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
 
   const programOf = (passed: boolean) => (programs ? { is: (scope: string) => programs.is(scope), passed } : undefined);
   /** A refusal of a program's check (its own 503s carry a Retry-After). */
-  const checked = (scope: string, peer: Peer): Promise<[number, string] | [503, string, number] | null> =>
-    programs!.check(scope, peer).catch((e) => { o.log(`relay: the check of a program's scope failed (${(e as Error).name})`); return [403, PEER_UNREAD] as [number, string]; });
+  const checked = (scope: string, peer: Peer, socket: Duplex): Promise<[number, string] | [503, string, number] | null> => {
+    // An upgrade's socket that Node's server handed over is half-open: a client that leaves shows only its end, no close.
+    const left = new AbortController();
+    const leave = () => left.abort();
+    socket.once("end", leave).once("close", leave);
+    return programs!.check(scope, peer, left.signal)
+      .catch((e) => { o.log(`relay: the check of a program's scope failed (${(e as Error).name})`); return [403, PEER_UNREAD] as [number, string]; })
+      .finally(() => { socket.off("end", leave).off("close", leave); });
+  };
   const plain = (req: IncomingMessage, res: ServerResponse, program?: string) => {
     // Only the WebSocket upgrade gets a connection.
     const a = admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff, noProfile, programOf(program !== undefined));
     if (isMark(a)) {
-      void checked(a.program, a.peer).then((r) => {
+      void checked(a.program, a.peer, req.socket).then((r) => {
         if (r === null) { plain(req, res, a.program); return; }
         res.writeHead(r[0], { "Content-Type": "text/plain", ...(r.length === 3 ? { "Retry-After": String(r[2]) } : {}) }).end(r[1]);
       });
@@ -467,7 +477,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     if (isMark(a)) {
       socket.on("error", () => {});
       waiting.add(socket);
-      void checked(a.program, a.peer).then((r) => {
+      void checked(a.program, a.peer, socket).then((r) => {
         waiting.delete(socket);
         if (r !== null) { upgrade(r); return; }
         if (ended || socket.destroyed) { gate?.release(socket); socket.destroy(); return; }
