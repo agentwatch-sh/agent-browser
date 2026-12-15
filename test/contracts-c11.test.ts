@@ -22,7 +22,7 @@ const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "u
 const readOr = (p: string) => { try { return read(p); } catch { return ""; } };
 const C11 = readOr("docs/contracts/C11.md");
 const endpoint = readEndpoint(read("test/vectors/endpoint.json"));
-const bridge = readBridge(read("test/vectors/chrome-extension-c213fdb/bridge.json"));
+const bridge = readBridge(read("test/vectors/chrome-extension-b31ed4b/bridge.json"));
 const K = bridge.constants;
 const PK = bridge.pointerConstants;
 const SCOPE = new RegExp(endpoint.scope.pattern);
@@ -4450,7 +4450,7 @@ const MERGE_GUARD_ITEMS: string[] = [
 ];
 test("C11's part on the merge guard holds exactly its sentences, after how a session gets the MCP and before the sign-in act", () => {
   const p = partOr(MERGE_GUARD_HEADING);
-  const items = MERGE_GUARD_ITEMS.map((x) => jobWindowNow(pin0328Now(x)));
+  const items = MERGE_GUARD_ITEMS.map((x) => jobWindowNow(pin0329Now(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${MERGE_GUARD_HEADING}`);
@@ -4588,7 +4588,7 @@ const MERGE_GUARD_FC: { why: string; old: string; text: string }[] = [
 // is this list's old text.
 const MERGE_GUARD_PIN: { why: string; old: string; text: string }[] = [
   { why: "the service pins the receiver with the floor", old: "(new words in the release item, after the floor's release)",
-    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.28 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
+    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.29 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
   { why: "the old path: agentwatch's own pin of the receiver, and the refusal only there", old: "The relay of the old path has the floor once that receiver release is pinned, with no agentwatch change. Until then `Page.setBypassCSP` with `enabled` true stays refused on both paths.",
     text: "The relay of the old path has the guard and the floor only when agentwatch moves both of its pins at once (chrome-extension's C1: agentwatch pins both repositories and moves them at once): its agent-browser pin to a commit at or after this guard's merge commit (`d37e49f`), and its receiver pin to a release at or after 0.3.8, with no other agentwatch change. With the guard and a receiver before the floor, `Page.setBypassCSP` with `enabled` true stays refused on the old path. A receiver with the floor under a relay with no guard (an agent-browser commit before `d37e49f`) names no guarded tab, so its floor blocks each write to GitHub's hosts from every client tab and from each request with no tab (fail closed), and that relay lets `Page.setBypassCSP` with `enabled` true go to Chrome." },
 ];
@@ -4849,13 +4849,23 @@ const PIN_0328: { file: "C11" | "C12"; why: string; old: string; text: string }[
     text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`bc8e664`, C1)." },
 ];
 const pin0328Now = (s: string) => pin0327Now(s).replace(PIN_0328[0].old, PIN_0328[0].text);
+// chrome-extension b31ed4b (PR #72): the receiver 0.3.29; the requests session_cookies_read and session_cookies_set read and
+// set the session cookies with no window, and the hello has the feature session_cookies; the sender 0.2.2 stays. Only the
+// texts that name the pin change.
+const PIN_0329: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the release item names the service's pin", old: PIN_0328[0].text,
+    text: "The service pins that release or a later one, the receiver 0.3.29 (C12, the agent package)" },
+  { file: "C12", why: "the sender of the pinned commit", old: PIN_0328[1].text,
+    text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`b31ed4b`, C1)." },
+];
+const pin0329Now = (s: string) => pin0328Now(s).replace(PIN_0329[0].old, PIN_0329[0].text);
 /** A text as CARD_HOSTED changed it (board ab-sta.14). */
 const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
 const linkNow = (s: string) => { let t = flat(s); for (const f of CARD_LINK) if (t.includes(flat(f.old))) t = t.replace(flat(f.old), flat(f.text)); return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
   let t = flat(s);
-  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322, PIN_0323, PIN_0324, PIN_0325, PIN_0326, PIN_0327, PIN_0328]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
+  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322, PIN_0323, PIN_0324, PIN_0325, PIN_0326, PIN_0327, PIN_0328, PIN_0329]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
   return t;
 };
 /** A text as CARD_LIVE changed it (board ab-sta.8), then CARD_HOSTED (board ab-sta.14). */
@@ -5601,10 +5611,10 @@ const PIN_0310: { file: "C11" | "C12"; why: string; old: string; text: string }[
   { file: "C11", why: "daemon.blocked's scope: a local or a remote scope", old: "(new words after the navigation refusal's daemon.blocked)",
     text: "Its `scope` is the tab's scope: a local scope, or a remote scope `<box>/<session>` (board ab-v16.94.7.7; C10's vector `bl44`, since the receiver 0.3.10 of chrome-extension `3d0a54a`). The relay and the service's native link take both; a scope of neither pattern gets `bad args` (`bl37`)." },
 ];
-test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0310) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5717,11 +5727,11 @@ test("board ab-v16.94.7.9: C11's remote MCP path has its own Host 403 (only loca
 // PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text is gone. The frame text stands in the item of
 // what the guard cannot stop, in its place, and the copy of C10's floor vectors (at cc3705c, the same as at a8b9533,
 // 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
-test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(PIN_0311.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0311) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5755,11 +5765,11 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
 // changed it, and each old text is gone. The new words stand in the release item right after the service's pin, before
 // the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18, and their bound is C10's constant in the copy of bridge.json
 // at cc3705c (the same as at a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
-test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21, of 0.3.22, of 0.3.23, of 0.3.24, of 0.3.25, of 0.3.26, of 0.3.27 and of 0.3.28 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21, of 0.3.22, of 0.3.23, of 0.3.24, of 0.3.25, of 0.3.26, of 0.3.27, of 0.3.28 and of 0.3.29 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(PIN_0313.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0313) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5779,13 +5789,13 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
 // so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as PIN_0314, PIN_0315, PIN_0316,
 // PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the
 // version that the texts name are the code's.
-test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
+test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 (the sender 0.2.2) is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 (the sender 0.2.2) is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_SENDER_021.length, 2);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_SENDER_021) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5800,13 +5810,13 @@ test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.
 // is gone. The new words stand in the release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16,
 // 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at
 // d0a3d49, so the sender stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
-test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0314.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0314) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, jobWindowNow(e.text)) || (later(e.text) !== flat(e.text) && says(doc, jobWindowNow(later(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5825,11 +5835,11 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
 // 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied
 // vectors only hello.json changed (the feature pay). C11's card payment says that only a service
 // started with `--card-pay` has the payment act (board ab-sta.7), and the allow list's guard names both payment tools.
-test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { PAY_TOOLS } = await import("../src/service/mcp/allow-list.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0315.length, 3);
   for (const e of PIN_0315) {
@@ -5845,7 +5855,7 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   assert.ok(!p.includes("the receiver 0.3.14 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
   // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 9962e11).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-c213fdb/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/hello.json")).hello;
   assert.ok(hello.features.includes("pay"), "the feature pay");
   // The payment tools only with --card-pay (board ab-sta.7): C11's card payment says so, and the allow list's guard names both tools.
   assert.ok(says(C11, cardTravelNow(CARD_ACT[1].text)), "C11's card payment: only a service started with --card-pay has the payment act");
@@ -5858,10 +5868,10 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
 // path. operator/ was the same as at 9962e11, so the sender stayed 0.2.1; of the copied vectors hello.json (the
 // feature blanket) and scopes.json (the cases of "*", of a bad exclude and of a default "*", and a sweep of "*")
 // changed. The cases are the ones that the words name.
-test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0316.length, 3);
   for (const e of PIN_0316) {
@@ -5876,13 +5886,13 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
   assert.ok(!p.includes("the receiver 0.3.15 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
   // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 4a4eb50).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-c213fdb/hello.json")).hello;
-  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job", "self_reload"]);
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/hello.json")).hello;
+  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job", "self_reload", "session_cookies"]);
   // The cases that the words name are in the copy of C4's scopes vector (at cc3705c; since 4a4eb50): the blanket-shaped
   // object with exclude (its scope's list is "*"), a "*" next to a list and the operator's "*", a bad exclude, a
   // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null). The repo shape's cases (the
   // operator's "*" with no list and no default, since 9d74b4b) are C11's receiver's part.
-  const scopesV = JSON.parse(read("test/vectors/chrome-extension-c213fdb/scopes.json"));
+  const scopesV = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/scopes.json"));
   const repoCase = (c: any) => c.in.operator === "*" && c.in.default === null && Object.keys(c.in.lists ?? { x: 1 }).length === 0;
   const star = scopesV.cases.filter((c: any) => !repoCase(c) && Object.values(c.in.scopes ?? {}).some((v) => typeof v === "string" && v.includes("*")));
   assert.equal(star.length, 5);
@@ -5902,13 +5912,13 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
 // at 4a4eb50, so the sender stays 0.2.1 and the copy of the vectors has the same bytes. The service's import line is
 // the one that the words name: the count above 0 at the line's end, no change with 0, and never a problem of the
 // sign-in act's move.
-test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { Stage1c } = await import("../src/service/stage1c.ts");
   const { rmSync } = await import("node:fs");
   const { join } = await import("node:path");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0317.length, 3);
   for (const e of PIN_0317) {
@@ -5943,11 +5953,11 @@ test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0318.length, 3);
   for (const e of PIN_0318) {
@@ -5970,11 +5980,11 @@ test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.
 // chrome-extension 9d74b4b (PR #62): the service pins the receiver 0.3.20, whose hello has the feature repo_scopes, so
 // the service's hello lists repo_profiles (C12, the repo profiles: the feature). Only the texts that name the pin change:
 // C11's receiver's part already says what the feature does. The sender (operator/) is the same as at a9b1fda.
-test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0320.length, 2);
   for (const e of PIN_0320) {
@@ -5996,11 +6006,11 @@ test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.
 // chrome-extension a8b9533 (PR #63): the service pins the receiver 0.3.21. Rule 91 is the receiver's own (C5): the relay
 // and the service need no change, so only the texts that name the pin change. The sender (operator/) is the same as at
 // 9d74b4b.
-test("C11 and C12 name the pin of the receiver 0.3.21 (as the pins of 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27 and 0.3.28 changed it), exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.21 (as the pins of 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28 and 0.3.29 changed it), exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0321.length, 2);
   for (const e of PIN_0321) {
@@ -6027,7 +6037,7 @@ test("C11 and C12 name the pin of the receiver 0.3.22 (as the pin of 0.3.23 chan
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.28", "bc8e664"], "the pin of 0.3.28 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.29", "b31ed4b"], "the pin of 0.3.29 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0322.length, 2);
   for (const e of PIN_0322) {
@@ -6051,13 +6061,13 @@ test("C11 and C12 name the pin of the receiver 0.3.22 (as the pin of 0.3.23 chan
 // has export_storage (C4, C6: the storage export) and travel_scopes (C4: a remote scope's "*" in the repo shape); the
 // service's model takes neither yet (the travel's later tasks). Only the texts that name the pin change. Of the copied
 // vectors hello.json and scopes.json change.
-test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exactly (as PIN_0324, PIN_0325, PIN_0326, PIN_0327 and PIN_0328 changed them); each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exactly (as PIN_0324, PIN_0325, PIN_0326, PIN_0327, PIN_0328 and PIN_0329 changed them); each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_CRX, AGENT_EXPORT_STORAGE, AGENT_REPO_SCOPES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
   assert.equal(senderData().version, "0.2.2");
   assert.equal(PIN_0323.length, 3);
-  const later = (t: string) => [...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  const later = (t: string) => [...PIN_0324, ...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0323) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -6074,19 +6084,19 @@ test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exa
   assert.ok(features.includes("export_storage") && features.includes("travel_scopes"), "the pinned receiver's hello names export_storage and travel_scopes");
   assert.ok(crxFiles(crx).has("exporter.js"), "the pinned receiver has the storage export");
   assert.deepEqual([AGENT_REPO_SCOPES, AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES], [true, true, true]);
-  const hello = JSON.parse(read("test/vectors/chrome-extension-c213fdb/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/hello.json")).hello;
   assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
-  const marked = JSON.parse(read("test/vectors/chrome-extension-c213fdb/scopes.json")).cases.filter((c: any) => "feature" in c);
+  const marked = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/scopes.json")).cases.filter((c: any) => "feature" in c);
   assert.deepEqual(marked.map((c: any) => c.feature), ["travel_scopes", "travel_scopes"], "the copy of C4's scopes vector marks the cases of travel_scopes");
 });
-test("C11 and C12 named the pin of the receiver 0.3.24 (the job window) and the sender 0.2.2, exactly (as PIN_0325, PIN_0326, PIN_0327 and PIN_0328 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+test("C11 and C12 named the pin of the receiver 0.3.24 (the job window) and the sender 0.2.2, exactly (as PIN_0325, PIN_0326, PIN_0327, PIN_0328 and PIN_0329 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
   const { AGENT_CRX, AGENT_JOB } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles } = await import("../src/service/package/crx.ts");
   const { JOB_FEATURE } = await import("../src/service/jobs/tabs.ts");
   assert.equal(senderData().version, "0.2.2", "the sender stays");
   assert.equal(PIN_0324.length, 2);
-  const later = (t: string) => [...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  const later = (t: string) => [...PIN_0325, ...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0324) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -6095,17 +6105,17 @@ test("C11 and C12 named the pin of the receiver 0.3.24 (the job window) and the 
   const crx = readFileSync(AGENT_CRX);
   const link = must(crxFiles(crx).get("link.js"), "link.js of the pinned CRX").toString("utf8");
   const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
-  assert.equal(features.at(-2), JOB_FEATURE, "the pinned receiver's hello names job, then self_reload");
+  assert.equal(features[features.indexOf("self_reload") - 1], JOB_FEATURE, "the pinned receiver's hello names job, then self_reload");
   assert.ok(crxFiles(crx).has("job-window.js") && AGENT_JOB === true, "the pinned receiver has the job window");
-  const hello = JSON.parse(read("test/vectors/chrome-extension-c213fdb/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/hello.json")).hello;
   assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
-  const job = JSON.parse(read("test/vectors/chrome-extension-c213fdb/job.json"));
+  const job = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/job.json"));
   assert.deepEqual([job.jobWindow.req.args, job.macWindow.req.args.slice(1)], [[{ url: "about:blank", focused: false, incognito: true }, "jobs/linkedin.profile-pdf", "job"], ["jobs/linkedin.profile-pdf", "job"]], "the job window's ops, as C11 says them");
   assert.equal(job.macWindow.req.args[0].state, "minimized");
   assert.deepEqual(Object.keys(job.cookiesReq).sort(), ["domain", "id", "op", "t", "tab"]);
-  assert.ok(JSON.parse(read("test/vectors/chrome-extension-c213fdb/bridge.json")).ops.some((o: any) => o.op === "downloads.erase"), "bridge.json has downloads.erase");
+  assert.ok(JSON.parse(read("test/vectors/chrome-extension-b31ed4b/bridge.json")).ops.some((o: any) => o.op === "downloads.erase"), "bridge.json has downloads.erase");
 });
-test("C11 and C12 named the pin of the receiver 0.3.25 (the job window on a Mac) and the sender 0.2.2, exactly (as PIN_0326, PIN_0327 and PIN_0328 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+test("C11 and C12 named the pin of the receiver 0.3.25 (the job window on a Mac) and the sender 0.2.2, exactly (as PIN_0326, PIN_0327, PIN_0328 and PIN_0329 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
   const { AGENT_CRX } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
@@ -6113,7 +6123,7 @@ test("C11 and C12 named the pin of the receiver 0.3.25 (the job window on a Mac)
   assert.equal(JOB_MAC_RECEIVER, "0.3.25", "the job window on a Mac needs 0.3.25 or later");
   assert.equal(senderData().version, "0.2.2", "the sender stays");
   assert.equal(PIN_0325.length, 2);
-  const later = (t: string) => [...PIN_0326, ...PIN_0327, ...PIN_0328].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  const later = (t: string) => [...PIN_0326, ...PIN_0327, ...PIN_0328, ...PIN_0329].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0325) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -6123,16 +6133,16 @@ test("C11 and C12 named the pin of the receiver 0.3.25 (the job window on a Mac)
   assert.ok(Number(String(crxManifest(crx).version).split(".")[2]) >= 25, "the pinned CRX is 0.3.25 or later");
   const win = must(crxFiles(crx).get("job-window.js"), "job-window.js of the pinned CRX").toString("utf8");
   assert.ok(win.includes(JOB_NOT_MINIMIZED), "the pinned receiver's job window answers job window not minimized");
-  const job = JSON.parse(read("test/vectors/chrome-extension-c213fdb/job.json"));
+  const job = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/job.json"));
   assert.equal(job.macNotMinimized.res.error, JOB_NOT_MINIMIZED);
   assert.deepEqual(job.macShapeA.req.args, [{ url: "about:blank", state: "minimized", incognito: true }, "jobs/linkedin.profile-pdf", "job"], "the no-focused shape, as C11 says it");
   assert.deepEqual(Object.keys(job.backgroundTab.req.args[0]).sort(), ["active", "openerTabId", "url", "windowId"], "the job's background tab, as C11 says it");
   assert.deepEqual([job.backgroundTab.req.args[0].url, job.backgroundTab.req.args[0].active], ["about:blank", false]);
-  const bridge = JSON.parse(read("test/vectors/chrome-extension-c213fdb/bridge.json"));
+  const bridge = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/bridge.json"));
   assert.ok(JSON.stringify(bridge).includes("openerTabId passes only in the job's background tab"), "bridge.json's newTab names openerTabId");
 });
 
-test("C11 and C12 named the pin of the receiver 0.3.26 (step 7 reads again on a Mac) and the sender 0.2.2, exactly (as PIN_0327 and PIN_0328 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+test("C11 and C12 named the pin of the receiver 0.3.26 (step 7 reads again on a Mac) and the sender 0.2.2, exactly (as PIN_0327, PIN_0328 and PIN_0329 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
   const { AGENT_CRX, AGENT_VERSION } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
@@ -6141,7 +6151,7 @@ test("C11 and C12 named the pin of the receiver 0.3.26 (step 7 reads again on a 
   assert.ok(Number(AGENT_VERSION.split(".")[2]) >= Number(JOB_MAC_RECEIVER.split(".")[2]), "the pin is at least the receiver that the job window on a Mac needs");
   assert.equal(senderData().version, "0.2.2", "the sender stays");
   assert.equal(PIN_0326.length, 2);
-  const later = (t: string) => [...PIN_0327, ...PIN_0328].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  const later = (t: string) => [...PIN_0327, ...PIN_0328, ...PIN_0329].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0326) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -6151,23 +6161,23 @@ test("C11 and C12 named the pin of the receiver 0.3.26 (step 7 reads again on a 
   assert.equal(crxManifest(crx).version, AGENT_VERSION);
   const win = must(crxFiles(crx).get("job-window.js"), "job-window.js of the pinned CRX").toString("utf8");
   assert.ok(win.includes(JOB_NOT_MINIMIZED), "the pinned receiver's job window answers job window not minimized");
-  const job = JSON.parse(read("test/vectors/chrome-extension-c213fdb/job.json"));
+  const job = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/job.json"));
   assert.equal(job.macNotMinimized.res.error, JOB_NOT_MINIMIZED);
   assert.deepEqual(job.macShapeA.req.args, [{ url: "about:blank", state: "minimized", incognito: true }, "jobs/linkedin.profile-pdf", "job"], "the no-focused shape, as C11 says it");
   assert.deepEqual(Object.keys(job.backgroundTab.req.args[0]).sort(), ["active", "openerTabId", "url", "windowId"], "the job's background tab, as C11 says it");
   assert.deepEqual([job.backgroundTab.req.args[0].url, job.backgroundTab.req.args[0].active], ["about:blank", false]);
-  const bridge = JSON.parse(read("test/vectors/chrome-extension-c213fdb/bridge.json"));
+  const bridge = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/bridge.json"));
   assert.ok(JSON.stringify(bridge).includes("openerTabId passes only in the job's background tab"), "bridge.json's newTab names openerTabId");
 });
 
-test("C11 and C12 named the pin of the receiver 0.3.27 (the receiver's self-reload) and the sender 0.2.2, exactly (as PIN_0328 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+test("C11 and C12 named the pin of the receiver 0.3.27 (the receiver's self-reload) and the sender 0.2.2, exactly (as PIN_0328 and PIN_0329 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
   const { AGENT_CRX, AGENT_VERSION } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
   assert.ok(Number(AGENT_VERSION.split(".")[2]) >= 27, "the pinned receiver is 0.3.27 or later");
   assert.equal(senderData().version, "0.2.2", "the sender stays");
   assert.equal(PIN_0327.length, 2);
-  const later = (t: string) => PIN_0328.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  const later = (t: string) => [...PIN_0328, ...PIN_0329].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0327) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -6176,21 +6186,21 @@ test("C11 and C12 named the pin of the receiver 0.3.27 (the receiver's self-relo
   const crx = readFileSync(AGENT_CRX);
   assert.equal(crxManifest(crx).version, AGENT_VERSION);
   assert.ok(crxFiles(crx).has("self-reload.js"), "the pinned CRX has the self-reload module");
-  const hello = JSON.parse(read("test/vectors/chrome-extension-c213fdb/hello.json")).hello;
-  assert.equal(hello.features.at(-1), "self_reload", "the copied hello has the feature self_reload");
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/hello.json")).hello;
+  assert.ok(hello.features.includes("self_reload"), "the copied hello has the feature self_reload");
 });
 
-test("C11 and C12 name the pin of the receiver 0.3.28 (no window-rule window and a minimized fetch window on a Mac) and the sender 0.2.2, exactly; each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
-  const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+test("C11 and C12 named the pin of the receiver 0.3.28 (no window-rule window and a minimized fetch window on a Mac) and the sender 0.2.2, exactly (as PIN_0329 changed them); each old text is gone; the values are the code's and the pinned CRX's", async () => {
+  const { AGENT_CRX, AGENT_VERSION } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.equal(AGENT_VERSION, "0.3.28");
-  assert.equal(CHROME_EXTENSION_COMMIT, "bc8e6646b0e0479024cd20efd4c0685e5603ab7c");
+  assert.ok(Number(AGENT_VERSION.split(".")[2]) >= 28, "the pinned receiver is 0.3.28 or later");
   assert.equal(senderData().version, "0.2.2", "the sender stays");
   assert.equal(PIN_0328.length, 2);
+  const later = (t: string) => PIN_0329.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0328) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const crx = readFileSync(AGENT_CRX);
@@ -6199,9 +6209,35 @@ test("C11 and C12 name the pin of the receiver 0.3.28 (no window-rule window and
   const text = (name: string) => must(files.get(name), `${name} of the pinned CRX`).toString("utf8");
   assert.ok(text("fetch-window.js").includes('data.state === "minimized" && (await r.isMac())'), "the pinned receiver minimizes a fetch window that asks for it on a Mac");
   for (const name of ["fetch-window.js", "act.js"]) assert.ok(text(name).includes("windowRule = !(await r.isMac())"), `${name}: on a Mac the end opens no window`);
-  // The copied vectors are the same at bc8e664 as at c213fdb: the copy's hello names the pinned receiver's features.
+});
+
+test("C11 and C12 name the pin of the receiver 0.3.29 (the session cookies' ops, with no window) and the sender 0.2.2, exactly; each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+  const { AGENT_CRX, AGENT_SESSION_COOKIES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+  const { senderData } = await import("../src/service/package/sender.ts");
+  const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
+  const { SESSION_COOKIES_FEATURE } = await import("../src/service/profiles/session-cookies.ts");
+  assert.equal(AGENT_VERSION, "0.3.29");
+  assert.equal(CHROME_EXTENSION_COMMIT, "b31ed4b3356358ad48edd91de9dc610448303a45");
+  assert.equal(senderData().version, "0.2.2", "the sender stays");
+  assert.equal(PIN_0329.length, 2);
+  for (const e of PIN_0329) {
+    const doc = e.file === "C11" ? C11 : C12P;
+    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const crx = readFileSync(AGENT_CRX);
+  assert.equal(crxManifest(crx).version, AGENT_VERSION);
+  const files = crxFiles(crx);
+  const text = (name: string) => must(files.get(name), `${name} of the pinned CRX`).toString("utf8");
   const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(text("link.js"))?.[1] ?? "null");
-  assert.deepEqual(JSON.parse(read("test/vectors/chrome-extension-c213fdb/hello.json")).hello.features, features, "the hello's features stay");
+  assert.equal(features.at(-1), SESSION_COOKIES_FEATURE, "the pinned receiver's hello names session_cookies last");
+  assert.equal(AGENT_SESSION_COOKIES, true, "the service uses the session cookies' ops of the pinned receiver");
+  for (const op of ["session_cookies_read", "session_cookies_set"]) assert.ok(text("allowlist.js").includes(`\n    ${op}: (req) => `), `the pinned receiver's channel main answers ${op}`);
+  assert.ok(files.has("session-cookies.js"), "the pinned CRX has the session cookies' module");
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b31ed4b/hello.json"));
+  assert.deepEqual(hello.hello.features, features, "the copied hello names the pinned receiver's features, exactly");
+  assert.ok(String(hello.sessionCookiesNote).includes("0.3.29"), "the copied hello's note names the receiver 0.3.29");
+  for (const name of ["act.json", "job.json"]) assert.deepEqual(JSON.parse(read(`test/vectors/chrome-extension-b31ed4b/${name}`)).features, features, `the copied ${name} names the pinned receiver's features`);
 });
 
 

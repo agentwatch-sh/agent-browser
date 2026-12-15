@@ -23,6 +23,7 @@ import { MAC_FOLDER_RETRY_MS, MAC_FOLDER_TEXT, macProfileKit, MacProfilesFolder,
 import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "../src/service/profiles/registry.ts";
 import { ProfileSeeds, readSeedFile, readShared, type CdpCookie, type SeedTarget } from "../src/service/profiles/seed.ts";
+import { sessionCookieCalls, SESSION_COOKIES_FEATURE } from "../src/service/profiles/session-cookies.ts";
 import { BOX_FAILED_TEXT, boxCause, boxFailedOperator, RepoProfilesPart, type LocalScope } from "../src/service/profiles/wiring.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import { remoteRefusedText, Stage1a } from "../src/service/service.ts";
@@ -841,4 +842,66 @@ test("the session cookies across a stop on the Mac: the kit gives a repo profile
   assert.deepEqual(calls, [["read", A, PROFILE_SESSION_READ_MS_MAC], ["set", A, PROFILE_SESSION_SET_MS_MAC + PROFILE_SESSION_SET_LATE_MS]]);
   assert.deepEqual([PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC], [8_000, 10_000]);
   assert.ok(!r.logs.some((l) => l.includes(SESSION.name) || l.includes(SESSION.value)), "no log line names the cookie");
+});
+
+test("the session cookies across a stop on the Mac with the receiver's ops: the Mac kit gives the ops its bounds, 8 s for the read and 10 s for the set (its own bound covers the hold), and no own-tab command runs", async (t) => {
+  // Names and values are made up.
+  const SESSION = { name: "made-up-mac-op-sid", value: "made-up-mac-op-sid-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: false, sameSite: "lax", session: true };
+  const ops: { op: string; body: any; wait: number }[] = [], tab: string[] = [];
+  const own = { call: async (op: string): Promise<any> => { tab.push(op); throw new Error("no own tab in this test"); }, fetchEnd: async () => { tab.push("fetch_end"); return {}; } };
+  const port = {
+    features: () => new Set([SESSION_COOKIES_FEATURE]),
+    request: async (op: string, body: Record<string, unknown>, wait: number) => {
+      ops.push({ op, body: structuredClone(body), wait });
+      return op === "session_cookies_read" ? { cookies: [{ ...SESSION }] } : { set: (body.cookies as unknown[]).length, failed: 0 };
+    },
+  };
+  const r: Rig = await rig(t, { sessionCookies: () => sessionCookieCalls(() => own, () => port, true) });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  await r.registry.stopAll("stop");
+  assert.ok(r.logs.includes(`profile ${A}: kept 1 session cookies in memory for its next start`), r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.ok(r.logs.includes(`profile ${A}: set the 1 session cookies kept from its last stop`), r.logs.join("\n"));
+  assert.deepEqual(ops.map((q) => q.op), ["session_cookies_read", "session_cookies_set"]);
+  assert.ok(ops[0].wait > PROFILE_SESSION_READ_MS_MAC - 100 && ops[0].wait <= PROFILE_SESSION_READ_MS_MAC, `the read's bound: ${ops[0].wait}`);
+  const setMs = PROFILE_SESSION_SET_MS_MAC + PROFILE_SESSION_SET_LATE_MS;
+  assert.ok(ops[1].wait > setMs - 100 && ops[1].wait <= setMs, `the set's bound: ${ops[1].wait}`);
+  assert.deepEqual(ops[1].body, { cookies: [SESSION] }, "C2's form, no expirationDate");
+  assert.deepEqual(tab, [], "no own-tab command: no fetch window on the Mac");
+  assert.ok(!r.logs.some((l) => l.includes(SESSION.name) || l.includes(SESSION.value)), "no log line names the cookie");
+});
+
+test("the session cookies across a stop on the Mac: the kit of the profile jobs, and of a travel, has no session-cookie calls (no read at a stop, no set at a start, no own-tab or op call), while a repo profile's kit has them", async (t) => {
+  // Names and values are made up.
+  const SESSION = { name: "made-up-mac-jobs-sid", value: "made-up-mac-jobs-sid-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: false, sameSite: "lax", session: true };
+  const TRAVEL = "t-0123456789abcdef";
+  const made: string[] = [], calls: [string, string][] = [];
+  const r: Rig = await rig(t, { sessionCookies: (key) => {
+    made.push(key);
+    const own = { call: async (op: string): Promise<any> => { calls.push([key, op]); throw new Error("no own tab in this test"); }, fetchEnd: async () => { calls.push([key, "fetch_end"]); return {}; } };
+    const port = {
+      features: () => new Set([SESSION_COOKIES_FEATURE]),
+      request: async (op: string, body: Record<string, unknown>) => {
+        calls.push([key, op]);
+        return op === "session_cookies_read" ? { cookies: [{ ...SESSION }] } : { set: (body.cookies as unknown[]).length, failed: 0 };
+      },
+    };
+    return sessionCookieCalls(() => own, () => port, true);
+  } });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(JOBS), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  await r.registry.stopAll("stop");
+  assert.equal(await r.registry.wake(JOBS), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.deepEqual(calls, [[A, "session_cookies_read"], [A, "session_cookies_set"]], "only the repo profile reads and sets");
+  assert.ok(r.logs.includes(`profile ${A}: kept 1 session cookies in memory for its next start`), r.logs.join("\n"));
+  assert.ok(!r.logs.some((l) => l.startsWith(`profile ${JOBS}: `) && l.includes("session cookies")), r.logs.join("\n"));
+  // A travel's kit, made but not started.
+  r.registry.of(TRAVEL);
+  assert.deepEqual([JOBS, TRAVEL, A].map((key) => "sessionCookies" in r.kits.get(key)!), [false, false, true]);
+  assert.deepEqual(made, [A], "the kit asks for the calls only for the repo profile");
 });

@@ -18,6 +18,9 @@ import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
 import { FAIL_HOLD_TEXT, useFailed } from "../src/service/unit/part.ts";
 import { WHY } from "../src/service/link/peer.ts";
 import { NativeLink, LinkReceiverPort } from "../src/service/link/link.ts";
+import { c2Cookie, type CdpCookie, type OwnTabChrome } from "../src/service/profiles/seed.ts";
+import { cdpSessionCookie, sessionCookieCalls, SESSION_COOKIES_FEATURE, type SessionCookiePort } from "../src/service/profiles/session-cookies.ts";
+import { FakeJar } from "../src/service/travel/fake.ts";
 
 const settle = () => new Promise((r) => setImmediate(r));
 const A = "acme.web", B = "other.tool", C = "third.repo";
@@ -1809,5 +1812,289 @@ test("the session cookies across a stop: a set that never ends holds the start a
     assert.equal(await r.reg.wake(A), null);
     assert.deepEqual(jar.sets, [[SID.name]], "the start after it sets them");
     noCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+// ---- C12, the session cookies across a stop, with the receiver's ops (C4's session_cookies) ----
+// The real sessionCookieCalls on a FakeJar (Chrome's jar and CDP's Storage commands). Names and values are made up.
+
+const OP_SID: CdpCookie = { name: "made-up-op-sid", value: "made-up-op-sid-value", domain: "suno.example", path: "/", expires: -1, session: true, secure: true, httpOnly: true, sameSite: "Lax" };
+const OP_PART: CdpCookie = {
+  name: "made-up-op-part", value: "made-up-op-part-value", domain: ".suno.example", path: "/app", expires: -1, session: true, secure: true, httpOnly: false, sameSite: "None",
+  partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: false },
+};
+const OP_KEEP: CdpCookie = { name: "made-up-op-keep", value: "made-up-op-keep-value", domain: ".suno.example", path: "/", expires: 2_000_000_000, session: false, secure: true, httpOnly: false, sameSite: "Strict" };
+/** The two session cookies in C2's form, as the set sends them: no expirationDate. */
+const OP_SID_C2 = { name: OP_SID.name, value: OP_SID.value, domain: "suno.example", path: "/", hostOnly: true, secure: true, httpOnly: true, session: true, sameSite: "lax" };
+const OP_PART_C2 = {
+  name: OP_PART.name, value: OP_PART.value, domain: ".suno.example", path: "/app", hostOnly: false, secure: true, httpOnly: false, session: true, sameSite: "no_restriction",
+  partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: false },
+};
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+const C2_SAME_SITE: Record<string, string> = { Strict: "strict", Lax: "lax", None: "no_restriction" };
+const DETAIL_SAME_SITE: Record<string, string> = { strict: "Strict", lax: "Lax", no_restriction: "None" };
+/** A cookie of the jar as chrome.cookies gives it (C2's form, with storeId). */
+const asC2 = (c: CdpCookie) => ({
+  name: c.name, value: c.value, domain: c.domain, hostOnly: !c.domain.startsWith("."), path: c.path, secure: c.secure === true, httpOnly: c.httpOnly === true,
+  sameSite: C2_SAME_SITE[c.sameSite ?? ""] ?? "unspecified", session: c.session === true, ...(c.session === true ? {} : { expirationDate: c.expires }), storeId: "0",
+  ...(c.partitionKey ? { partitionKey: structuredClone(c.partitionKey) } : {}),
+});
+/** A C2 cookie as Storage.setCookies takes it, by the rule of chrome.cookies.set's details (a `url`; a `domain` only when not hostOnly). */
+const setDetail = (c: Record<string, any>) => ({
+  name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly,
+  ...(c.hostOnly ? { url: `${c.secure ? "https" : "http"}://${String(c.domain).replace(/^\./, "")}${c.path}` } : { domain: c.domain }),
+  ...(DETAIL_SAME_SITE[c.sameSite] ? { sameSite: DETAIL_SAME_SITE[c.sameSite] } : {}),
+  ...(c.partitionKey ? { partitionKey: c.partitionKey } : {}),
+});
+
+/**
+ * The real sessionCookieCalls of `key` (set before its first r.kit), wired as the service wires them: the own tab (`tab`
+ * gets each of its calls: the fetch window, CDP's command, fetch_end) and the receiver's ops on the profile's link (`ops`
+ * gets each request; `setAt`, the start's set_scopes before each set). `recv`: `all` answers the read with the
+ * persistent cookies too, and `extra` after them; `fail` refuses each op with that text; `hang` never answers that op;
+ * `failed` counts the last items of a set as failed; `answer` replaces the set's answer. `ops`: AGENT_SESSION_COOKIES's
+ * place. A stop drops each session cookie of the jar, as Chrome's.
+ */
+function opJarFor(r: ReturnType<typeof rig>, key: string, o: { ops?: boolean; feature?: boolean } = {}) {
+  const jar = new FakeJar(), tab: string[] = [], ops: { op: string; body: any; wait: number }[] = [], setAt: number[] = [];
+  const recv = { all: false, extra: [] as unknown[], fail: null as string | null, hang: null as string | null, failed: 0, answer: null as Record<string, unknown> | null };
+  const own = {
+    call: async (op: string, args: unknown[]) => {
+      tab.push(op);
+      if (op === "windows.create") return { tabs: [{ id: 7 }] };
+      if (op === "debugger.sendCommand") return jar.command(args[1] as string, args[2] as Record<string, any>);
+      return {};
+    },
+    fetchEnd: async () => { tab.push("fetch_end"); return {}; },
+  } as OwnTabChrome;
+  const port: SessionCookiePort = {
+    features: () => r.kit(key).port.features(),
+    request: async (op, body, wait) => {
+      ops.push({ op, body: structuredClone(body), wait });
+      if (op === "session_cookies_set") setAt.push(r.kit(key).port.pushes().length);
+      if (recv.hang === op) return new Promise(() => {});
+      if (recv.fail !== null) throw new ReceiverError("refused", recv.fail);
+      if (op === "session_cookies_read") return { cookies: [...jar.cookies.filter((c) => recv.all || c.session === true).map(asC2), ...recv.extra] };
+      if (op === "session_cookies_set") {
+        const list = body.cookies as Record<string, any>[];
+        // The receiver's rule: an item that is not a session cookie of C2's form, or that has an expirationDate, makes the whole list a bad request.
+        if (!Array.isArray(list) || list.some((c) => !c || typeof c !== "object" || "expirationDate" in c || c.session !== true || typeof c.hostOnly !== "boolean" || typeof c.name !== "string"
+          || typeof c.path !== "string" || !c.path.startsWith("/"))) {
+          throw new ReceiverError("refused", "bad request");
+        }
+        const ok = list.slice(0, list.length - recv.failed);
+        jar.command("Storage.setCookies", { cookies: ok.map(setDetail) });
+        return recv.answer ?? { set: ok.length, failed: list.length - ok.length };
+      }
+      throw new Error(`the fake receiver has no ${op}`);
+    },
+  };
+  r.extras.set(key, { sessionCookies: sessionCookieCalls(() => own, () => port, o.ops ?? true) });
+  const k = r.kit(key);
+  if (o.feature !== false) k.chrome.hello = [...k.chrome.hello!, SESSION_COOKIES_FEATURE];
+  const stop = k.chrome.stop.bind(k.chrome);
+  k.chrome.stop = async (why: string) => { const ran = await stop(why); jar.cookies = jar.cookies.filter((c) => c.session !== true); return ran; };
+  return { jar, k, tab, ops, setAt, recv, names: () => jar.cookies.map((c) => c.name).sort() };
+}
+
+/** No log line holds a name or a value of the ops' cookies. */
+const noOpCookieInLogs = (logs: string[]) => {
+  for (const s of [OP_SID, OP_PART, OP_KEEP].flatMap((c) => [c.name, c.value])) assert.ok(!logs.some((l) => l.includes(s)), `no log line holds ${s}`);
+};
+
+test("cdpSessionCookie is c2Cookie's inverse for a session cookie, and gives null for a persistent cookie or an item that has not C2's form", () => {
+  const plain: CdpCookie = { name: "made-up-plain", value: "v", domain: "a.example", path: "/", expires: -1, session: true, secure: false, httpOnly: false };
+  for (const c of [OP_SID, OP_PART, plain]) assert.deepEqual(cdpSessionCookie(c2Cookie(c)), c, c.name);
+  assert.deepEqual(c2Cookie(OP_SID), OP_SID_C2);
+  assert.deepEqual(c2Cookie(OP_PART), OP_PART_C2);
+  assert.equal(cdpSessionCookie(c2Cookie(OP_KEEP)), null, "a persistent cookie");
+  assert.equal(cdpSessionCookie({ ...OP_SID_C2, session: false, expirationDate: 2_000_000_000 }), null);
+  const { hostOnly: _h, ...noHostOnly } = OP_SID_C2;
+  for (const bad of [null, "x", 1, noHostOnly, { ...OP_SID_C2, domain: "." }, { ...OP_SID_C2, value: 1 }, { ...OP_SID_C2, session: "true" }]) assert.equal(cdpSessionCookie(bad), null, JSON.stringify(bad));
+});
+
+test("the session cookies across a stop with the receiver's ops: with session_cookies in the hello the stop reads with session_cookies_read and the next start sets with session_cookies_set (C2's form, no expirationDate, only the session cookies) before its first set_scopes; no own-tab command runs, so no fetch window opens", async () => {
+  const r = rig();
+  try {
+    const { jar, k, tab, ops, setAt, names } = opJarFor(r, A);
+    assert.equal(await r.reg.wake(A), null);
+    jar.cookies = structuredClone([OP_SID, OP_PART, OP_KEEP]);
+    await r.reg.stopAll("stop");
+    assert.equal(k.chrome.running(), false);
+    assert.deepEqual(ops.map((q) => [q.op, q.body]), [["session_cookies_read", {}]]);
+    assert.ok(ops[0].wait > 1_900 && ops[0].wait <= 2_000, `the read's bound: ${ops[0].wait}`);
+    assert.deepEqual(names(), [OP_KEEP.name], "Chrome dropped the session cookies at its stop");
+    const before = k.port.pushes().length;
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(ops.map((q) => q.op), ["session_cookies_read", "session_cookies_set"]);
+    assert.deepEqual(ops[1].body, { cookies: [OP_SID_C2, OP_PART_C2] });
+    assert.ok(ops[1].wait > 14_900 && ops[1].wait <= 15_000, `the set's own bound covers the hold: ${ops[1].wait}`);
+    assert.deepEqual(setAt, [before], "set before the start's first set_scopes");
+    assert.deepEqual(jar.cookies.filter((c) => c.session === true).sort(byName), [OP_SID, OP_PART].sort(byName), "each is back as it was");
+    assert.deepEqual(tab, [], "no own-tab command: no fetch window");
+    assert.ok(r.logs.includes(`profile ${A}: kept 2 session cookies in memory for its next start`), r.logs.join("\n"));
+    assert.equal(setLine(r.logs), `profile ${A}: set the 2 session cookies kept from its last stop`);
+    noOpCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop with the receiver's ops: a persistent cookie, or an item that has not C2's form, in the read's answer is not kept", async () => {
+  const r = rig();
+  try {
+    const { jar, ops, recv } = opJarFor(r, A);
+    assert.equal(await r.reg.wake(A), null);
+    jar.cookies = structuredClone([OP_SID, OP_KEEP]);
+    recv.all = true;
+    recv.extra = [{ name: "made-up-no-form", value: "made-up-no-form-value", domain: "suno.example", path: "/", session: true }];
+    await r.reg.stopAll("stop");
+    assert.ok(r.logs.includes(`profile ${A}: kept 1 session cookies in memory for its next start`), r.logs.join("\n"));
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(ops.map((q) => q.op), ["session_cookies_read", "session_cookies_set"]);
+    assert.deepEqual(ops[1].body, { cookies: [OP_SID_C2] }, "only the session cookie");
+    assert.equal(setLine(r.logs), `profile ${A}: set the 1 session cookies kept from its last stop`);
+    noOpCookieInLogs(r.logs);
+    assert.ok(!r.logs.some((l) => l.includes("made-up-no-form")));
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop with the receiver's ops: a hello with no session_cookies, or the pin's flag off, keeps today's own tab (the fetch window, CDP's Storage commands, fetch_end) and sends no op", async () => {
+  const OWN = ["windows.create", "debugger.attach", "debugger.sendCommand", "fetch_end"];
+  for (const c of [{ feature: false, ops: true }, { feature: true, ops: false }]) {
+    const r = rig(), w = c.feature ? "the flag off" : "no session_cookies in the hello";
+    try {
+      const { jar, tab, ops, names } = opJarFor(r, A, c);
+      assert.equal(await r.reg.wake(A), null);
+      jar.cookies = structuredClone([OP_SID, OP_KEEP]);
+      await r.reg.stopAll("stop");
+      assert.deepEqual(tab, OWN, `${w}: the read on the own tab`);
+      assert.equal(await r.reg.wake(A), null);
+      assert.deepEqual(tab, [...OWN, ...OWN], `${w}: the set on the own tab`);
+      assert.deepEqual(ops, [], `${w}: no op`);
+      assert.deepEqual(names(), [OP_KEEP.name, OP_SID.name].sort());
+      assert.equal(setLine(r.logs), `profile ${A}: set the 1 session cookies kept from its last stop`);
+      noOpCookieInLogs(r.logs);
+    } finally { await r.done(); }
+  }
+});
+
+test("the session cookies across a stop with the receiver's ops: an op that fails or runs out has today's outcomes: the stop goes on at once and keeps nothing new, a stop during the start's set keeps the older set for the start after it, and each line gives a fixed reason with no name or value", async () => {
+  const r = rig();
+  try {
+    const { jar, k, tab, ops, recv } = opJarFor(r, A);
+    const sets = () => ops.filter((q) => q.op === "session_cookies_set").length, reads = () => ops.filter((q) => q.op === "session_cookies_read").length;
+    assert.equal(await r.reg.wake(A), null);
+    // A read that the receiver refuses with a text that quotes a cookie.
+    jar.cookies = structuredClone([OP_SID]);
+    recv.fail = `bad cookie ${OP_SID.name}=${OP_SID.value}`;
+    await r.reg.stopAll("stop");
+    assert.equal(k.chrome.running(), false, "the stop happened");
+    assert.ok(r.logs.includes(`profile ${A}: its session cookies could not be read before the stop (an error (ReceiverError)); none are kept`), r.logs.join("\n"));
+    recv.fail = null;
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(sets(), 0, "nothing to set");
+    // A read that never ends: the stop goes on after its 2 s.
+    jar.cookies = structuredClone([OP_SID]);
+    recv.hang = "session_cookies_read";
+    const t0 = r.now();
+    await r.reg.stopAll("stop");
+    assert.equal(k.chrome.running(), false, "the stop goes on after the read's bound");
+    assert.ok(r.now() - t0 <= 2_100, `within the read's 2 s: ${r.now() - t0}`);
+    assert.ok(r.logs.includes(`profile ${A}: its session cookies could not be read before the stop (no answer in 2 s); none are kept`), r.logs.join("\n"));
+    recv.hang = null;
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(sets(), 0, "nothing to set after a read that ran out");
+    // A good read, then a stop while the next start's set hangs: the set stays for the start after.
+    jar.cookies = structuredClone([OP_SID]);
+    await r.reg.stopAll("stop");
+    recv.hang = "session_cookies_set";
+    const waking = r.reg.wake(A);
+    await until(() => sets() === 1);
+    const readsBefore = reads();
+    await r.reg.stopAll("stop");
+    await waking;
+    assert.equal(reads(), readsBefore, "no read before that stop");
+    assert.ok(r.logs.includes(`profile ${A}: its Chrome stops before its start set the 1 session cookies kept from its last stop; they stay for its next start`), r.logs.join("\n"));
+    recv.hang = null;
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(sets(), 2);
+    assert.deepEqual(ops.at(-1)!.body, { cookies: [OP_SID_C2] }, "the older set at the start after");
+    assert.deepEqual(jar.cookies, [OP_SID]);
+    // A set that the receiver refuses with a text that quotes a cookie: a fixed reason, and the start goes on.
+    await r.reg.stopAll("stop");
+    recv.fail = `bad cookie ${OP_SID.name}=${OP_SID.value}`;
+    assert.equal(await r.reg.wake(A), null, "a failed set is no failed start");
+    assert.equal(setLine(r.logs), `profile ${A}: the 1 session cookies kept from its last stop could not be set (an error (ReceiverError))`);
+    assert.deepEqual(tab, [], "no own-tab command");
+    noOpCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop with the receiver's ops: a set whose answer has failed items gives the counts in its line, never a name or a value", async () => {
+  const r = rig();
+  try {
+    const { jar, recv } = opJarFor(r, A);
+    assert.equal(await r.reg.wake(A), null);
+    jar.cookies = structuredClone([OP_SID, OP_PART]);
+    await r.reg.stopAll("stop");
+    recv.failed = 1;
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(setLine(r.logs), `profile ${A}: set 1 of the 2 session cookies kept from its last stop (1 could not be set)`);
+    assert.deepEqual(jar.cookies, [OP_SID]);
+    noOpCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop with the receiver's ops: each call takes the current hello: ops at the read and a hello with no session_cookies at the set (the own tab sets), and the reverse (the own tab reads, the op sets)", async () => {
+  const OWN = ["windows.create", "debugger.attach", "debugger.sendCommand", "fetch_end"];
+  const r = rig();
+  try {
+    const { jar, k, tab, ops, names } = opJarFor(r, A);
+    const withOps = [...k.chrome.hello!], without = withOps.filter((f) => f !== SESSION_COOKIES_FEATURE);
+    assert.equal(await r.reg.wake(A), null);
+    jar.cookies = structuredClone([OP_SID, OP_PART, OP_KEEP]);
+    await r.reg.stopAll("stop");
+    assert.deepEqual([ops.map((q) => q.op), tab], [["session_cookies_read"], []], "the read through the op");
+    k.chrome.hello = without;
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual([ops.map((q) => q.op), tab], [["session_cookies_read"], OWN], "the set on the own tab");
+    assert.deepEqual(jar.cookies.filter((c) => c.session === true).sort(byName), [OP_SID, OP_PART].sort(byName));
+    // The reverse: the own tab reads, the op sets.
+    await r.reg.stopAll("stop");
+    assert.deepEqual([ops.map((q) => q.op), tab], [["session_cookies_read"], [...OWN, ...OWN]], "the read on the own tab");
+    k.chrome.hello = withOps;
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual([ops.map((q) => q.op), tab.length], [["session_cookies_read", "session_cookies_set"], 8], "the set through the op");
+    assert.deepEqual([...ops[1].body.cookies].sort(byName), [OP_SID_C2, OP_PART_C2].sort(byName), "C2's form");
+    assert.deepEqual(names(), [OP_KEEP.name, OP_PART.name, OP_SID.name].sort());
+    noOpCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop with the receiver's ops: the op set sends a path with no leading / as /, leaves out a cookie whose partitionKey C2's form cannot carry (no unpartitioned copy) and counts it as not set; the line has the partial form whenever fewer than the kept are set", async () => {
+  // Kept by an own-tab read: a path that is no absolute path, and an older CDP's partitionKey (a string).
+  const ODD = { ...OP_SID, name: "made-up-op-odd", value: "made-up-op-odd-value", path: "app" };
+  const OLD_PART = { ...OP_PART, name: "made-up-op-old-part", value: "made-up-op-old-part-value", partitionKey: "https://top.example" } as CdpCookie;
+  const r = rig();
+  try {
+    const { jar, k, ops, recv } = opJarFor(r, A, { feature: false });
+    const without = [...k.chrome.hello!];
+    assert.equal(await r.reg.wake(A), null);
+    jar.cookies = structuredClone([OP_SID, ODD, OLD_PART]);
+    await r.reg.stopAll("stop");
+    assert.ok(r.logs.includes(`profile ${A}: kept 3 session cookies in memory for its next start`), r.logs.join("\n"));
+    k.chrome.hello = [...without, SESSION_COOKIES_FEATURE];
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(ops.map((q) => q.op), ["session_cookies_set"]);
+    assert.deepEqual(ops[0].body, { cookies: [OP_SID_C2, { ...OP_SID_C2, name: ODD.name, value: ODD.value, path: "/" }] }, "the odd path as /, no cookie of the old partition");
+    assert.equal(setLine(r.logs), `profile ${A}: set 2 of the 3 session cookies kept from its last stop (1 could not be set)`);
+    assert.ok(!jar.cookies.some((c) => c.name === OLD_PART.name), "no unpartitioned copy");
+    // An answer whose counts do not add up to the kept: never the line of a whole set.
+    jar.cookies = structuredClone([OP_SID, OP_PART]);
+    await r.reg.stopAll("stop");
+    recv.answer = { set: 1, failed: 0 };
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(setLine(r.logs), `profile ${A}: set 1 of the 2 session cookies kept from its last stop (0 could not be set)`);
+    noOpCookieInLogs(r.logs);
+    assert.ok(!r.logs.some((l) => l.includes("made-up-op-odd") || l.includes("made-up-op-old-part")));
   } finally { await r.done(); }
 });

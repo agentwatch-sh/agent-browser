@@ -193,11 +193,15 @@ export type ProfileKit = {
   newerVersion?: () => string | null;
   /**
    * C12, the session cookies across a stop: the running Chrome's cookies of its default context, and a set of cookies
-   * into it, both through the profile's model (session-cookies.ts). A travel's kit has none. `readMs` and `setMs`: the
-   * bounds of each call, PROFILE_SESSION_READ_MS and PROFILE_SESSION_SET_MS when absent (Linux); the Mac kit gives the Mac's.
+   * into it, through the receiver's ops or the profile's model (session-cookies.ts). A set through the ops answers its
+   * counts. A travel's kit has none. `readMs` and `setMs`: the bounds of each call, PROFILE_SESSION_READ_MS and
+   * PROFILE_SESSION_SET_MS when absent (Linux); the Mac kit gives the Mac's.
    */
-  sessionCookies?: { read(waitMs: number): Promise<CdpCookie[]>; set(cookies: readonly CdpCookie[], waitMs: number): Promise<void>; readMs?: number; setMs?: number };
+  sessionCookies?: { read(waitMs: number): Promise<CdpCookie[]>; set(cookies: readonly CdpCookie[], waitMs: number): Promise<SessionSetCounts | void>; readMs?: number; setMs?: number };
 };
+
+/** The counts of a set of session cookies through the receiver's op (C4's `session_cookies_set`). */
+export type SessionSetCounts = { set: number; failed: number };
 
 /**
  * The profile's use now (C12, the use): `inUse`, the ms since the last use, and that use's time on the box's clock (ms
@@ -808,8 +812,8 @@ export class ProfilePart {
     const io = this.o.sessionCookies, kept = this.kept;
     if (io && kept !== null && kept.length > 0) {
       const ms = io.setMs ?? PROFILE_SESSION_SET_MS, n = kept.length;
-      // The command's own bound covers the hold too: a real call (seed.ts ownTabCommand) rejects at its bound while Chrome can
-      // still run the set, so only a bound past the hold lets the call's end be Chrome's answer.
+      // The command's own bound covers the hold too: a real call (seed.ts ownTabCommand, or the receiver's op) rejects at its
+      // bound while Chrome can still run the set, so only a bound past the hold lets the call's end be Chrome's answer.
       const call = this.begin(() => io.set(kept, ms + PROFILE_SESSION_SET_LATE_MS));
       let late = false;
       if (!(await this.waitEnd(call, ms, still)) && still()) {
@@ -820,8 +824,9 @@ export class ProfilePart {
       // A stop during the set: the set stays for the next start.
       if (!still()) return;
       const r = call.ended(), bound = ms / 1000;
+      const c = r?.ok ? r.value : undefined, part = c && Number.isSafeInteger(c.set) && Number.isSafeInteger(c.failed) && c.set < n ? c : null;
       this.o.log(r === null ? `profile ${this.key}: the ${n} session cookies kept from its last stop could not be set (no answer in ${bound} s, and no end of the set ${PROFILE_SESSION_SET_LATE_MS / 1000} s later); the start goes on`
-        : r.ok ? `profile ${this.key}: set the ${n} session cookies kept from its last stop${late ? `, after its ${bound} s bound (the start waited for the set's end)` : ""}`
+        : r.ok ? `profile ${this.key}: set ${part ? `${part.set} of ` : ""}the ${n} session cookies kept from its last stop${part ? ` (${part.failed} could not be set)` : ""}${late ? `, after its ${bound} s bound (the start waited for the set's end)` : ""}`
         : `profile ${this.key}: the ${n} session cookies kept from its last stop could not be set (${late ? `no answer in ${bound} s; the start waited for the set's end` : r.why})`);
     }
     this.setDue = false;
