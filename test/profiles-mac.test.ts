@@ -20,7 +20,7 @@ import { AGENT_VERSION, RECEIVER_ID } from "../src/service/package/pins.ts";
 import { sessionFiles, sweepProfiles } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import { MAC_FOLDER_RETRY_MS, MAC_FOLDER_TEXT, macProfileKit, MacProfilesFolder, type MacKit, type MacKitOptions } from "../src/service/profiles/mac-kit.ts";
-import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "../src/service/profiles/registry.ts";
 import { ProfileSeeds, readSeedFile, readShared, type CdpCookie, type SeedTarget } from "../src/service/profiles/seed.ts";
 import { BOX_FAILED_TEXT, boxCause, boxFailedOperator, RepoProfilesPart, type LocalScope } from "../src/service/profiles/wiring.ts";
@@ -838,7 +838,7 @@ test("the session cookies across a stop on the Mac: the kit gives a repo profile
   assert.ok(r.logs.includes(`profile ${A}: kept 1 session cookies in memory for its next start`), r.logs.join("\n"));
   assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
   assert.ok(r.logs.includes(`profile ${A}: set the 1 session cookies kept from its last stop`), r.logs.join("\n"));
-  assert.deepEqual(calls, [["read", A, PROFILE_SESSION_READ_MS_MAC], ["set", A, PROFILE_SESSION_SET_MS_MAC]]);
+  assert.deepEqual(calls, [["read", A, PROFILE_SESSION_READ_MS_MAC], ["set", A, PROFILE_SESSION_SET_MS_MAC + PROFILE_SESSION_SET_LATE_MS]]);
   assert.deepEqual([PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC], [8_000, 10_000]);
   assert.ok(!r.logs.some((l) => l.includes(SESSION.name) || l.includes(SESSION.value)), "no log line names the cookie");
 });

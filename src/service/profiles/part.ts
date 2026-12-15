@@ -808,7 +808,9 @@ export class ProfilePart {
     const io = this.o.sessionCookies, kept = this.kept;
     if (io && kept !== null && kept.length > 0) {
       const ms = io.setMs ?? PROFILE_SESSION_SET_MS, n = kept.length;
-      const call = this.begin(() => io.set(kept, ms));
+      // The command's own bound covers the hold too: a real call (seed.ts ownTabCommand) rejects at its bound while Chrome can
+      // still run the set, so only a bound past the hold lets the call's end be Chrome's answer.
+      const call = this.begin(() => io.set(kept, ms + PROFILE_SESSION_SET_LATE_MS));
       let late = false;
       if (!(await this.waitEnd(call, ms, still)) && still()) {
         // The bound drops a late answer, not the command: Chrome can still run it, so no set_scopes or import goes before its end.

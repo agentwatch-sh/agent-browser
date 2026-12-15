@@ -1529,7 +1529,8 @@ function jarFor(r: ReturnType<typeof rig>, key: string, o: { mac?: boolean } = {
       if (jar.hang === "set") return new Promise(() => {});
       if (jar.setFail) throw new Error(jar.setFail);
       const slow = jar.slow;
-      if (slow?.op === "set") return new Promise((res) => r.after(slow.ms, () => { land(cookies); res(); }));
+      // As the real call (ownTabCommand): it rejects at its own bound, and Chrome still runs the set later.
+      if (slow?.op === "set") return new Promise((res, rej) => { if (slow.ms > ms) r.after(ms, () => rej(new Error("timeout"))); r.after(slow.ms, () => { land(cookies); res(); }); });
       land(cookies);
     },
     ...(o.mac ? { readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC } : {}),
@@ -1746,7 +1747,7 @@ test("the session cookies across a stop: the Mac kit's bounds (the read 8 s, the
       assert.deepEqual(jar.landed.at(-1), ops, `${w}: the set landed before the start's set_scopes`);
       assert.equal(setLine(r.logs), mac ? `profile ${A}: set the 1 session cookies kept from its last stop`
         : `profile ${A}: set the 1 session cookies kept from its last stop, after its 5 s bound (the start waited for the set's end)`, r.logs.join("\n"));
-      assert.deepEqual(jar.waits, mac ? [8_000, 10_000, 8_000, 10_000] : [2_000, 2_000, 5_000], `${w}: each call's own bound`);
+      assert.deepEqual(jar.waits, mac ? [8_000, 20_000, 8_000, 20_000] : [2_000, 2_000, 15_000], `${w}: each call's own bound (a set's covers the hold)`);
       noCookieInLogs(r.logs);
     } finally { await r.done(); }
   }
