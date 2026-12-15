@@ -1,8 +1,106 @@
 // The popup. The logic is exported so a Node test can run it; the page wiring
 // runs only where there is a document.
 import {
-  BOX_TEXT, boxHosts, domainOptions, fetchTargets, isBoxSite, queueSend, readableSites, siteOrigins, userChoices, visibleStatus,
+  BOX_TEXT, REPOS_UNREAD_TEXT, boxHosts, domainOptions, fetchSendRepos, fetchTargets, isBoxSite, queueSend, readableSites,
+  siteOrigins, userChoices, visibleStatus,
 } from "./send.js";
+
+export const PICK_TEXT = "Pick at least one repo.";
+export const ACCESS_OFF_TEXT = " (access off)";
+
+// ---- the repo pick (C9) ----
+
+const sameChoice = (a, b) => a.box === b.box && a.user === b.user && a.domain === b.domain;
+
+export function repoRowView(row) {
+  return { key: row.key, text: row.label + (row.access ? "" : ACCESS_OFF_TEXT), checked: row.ticked && row.access };
+}
+
+export class RepoPick {
+  #read;
+  #chosen;
+  #render;
+  #seq = 0;
+
+  constructor({ read, chosen, render }) {
+    this.#read = read;
+    this.#chosen = chosen;
+    this.#render = render;
+    this.state = { kind: "none", box: "", user: "", domain: "" };
+  }
+
+  async load() {
+    const seq = ++this.#seq;
+    const { box, user, domain } = this.#chosen();
+    const at = { box, user, domain };
+    if (!box || !user || !domain) {
+      this.state = { kind: "none", ...at };
+      this.#render();
+      return;
+    }
+    this.state = { kind: "reading", ...at };
+    this.#render();
+    let r;
+    try {
+      r = await this.#read(box, user, domain);
+    } catch {
+      r = { kind: "unread", text: REPOS_UNREAD_TEXT };
+    }
+    // Only the last read counts, and only while its box, user and site are still the chosen ones.
+    if (seq !== this.#seq || !sameChoice(this.#chosen(), at)) return;
+    this.state = r.kind === "list"
+      ? { ...r, ...at, picked: new Set(r.rows.filter((x) => x.ticked && x.access).map((x) => x.key)) }
+      : { ...r, ...at };
+    this.#render();
+  }
+
+  tick(key, on) {
+    const s = this.state;
+    if (s.kind !== "list" || !s.rows.some((x) => x.key === key)) return;
+    if (on) s.picked.add(key);
+    else s.picked.delete(key);
+    this.#render();
+  }
+
+  // A list with no tick gives [], which the worker refuses: it never falls back to the default receivers.
+  profiles() {
+    const s = this.state;
+    if (s.kind !== "list" || !sameChoice(s, this.#chosen())) return null;
+    return s.rows.filter((x) => s.picked.has(x.key)).map((x) => x.key);
+  }
+}
+
+// `ready`: the popup's other checks (a tab, a site that is no box, a box and a user).
+export function sendControl(ready, repos, chosen) {
+  if (repos.kind === "reading" || !sameChoice(repos, chosen)) return { disabled: true, note: "" };
+  if (repos.kind === "list") {
+    const none = repos.picked.size === 0;
+    return { disabled: !ready || none, note: none ? PICK_TEXT : "" };
+  }
+  const out = { disabled: !ready, note: typeof repos.text === "string" ? repos.text : "" };
+  if (repos.link) out.link = repos.link;
+  return out;
+}
+
+// A label is only ever text, never markup.
+export function renderRepoRows(doc, list, pick) {
+  const s = pick.state;
+  const rows = s.kind === "list" ? s.rows : [];
+  list.replaceChildren(...rows.map((row) => {
+    const v = repoRowView(row);
+    const li = doc.createElement("li");
+    const label = doc.createElement("label");
+    const box = doc.createElement("input");
+    box.type = "checkbox";
+    box.checked = s.picked.has(v.key);
+    box.addEventListener("change", () => pick.tick(v.key, box.checked));
+    const text = doc.createElement("span");
+    text.textContent = v.text;
+    label.append(box, text);
+    li.append(label);
+    return li;
+  }));
+}
 
 // The Send click. permissions.request is the first statement, before any
 // await, so Chrome counts it as the user's gesture. Chrome closes this popup
@@ -50,16 +148,44 @@ async function start() {
   const userSel = $("user");
   const userNote = $("user-note");
   const siteNote = $("site-note");
+  const reposGroup = $("repos");
+  const repoRows = $("repo-rows");
+  const reposNote = $("repos-note");
   let tab = null;
   let host = "";
   let boxes = [];
 
+  const isBoxDomain = () => Boolean(tab && domainSel.value && isBoxSite(domainSel.value, host, boxHosts(boxes)));
+  // No repo read for a site that is never sent.
+  const repoChoice = () => ({
+    box: boxSel.value, user: userSel.value, domain: tab && !isBoxDomain() ? domainSel.value : "",
+  });
+  let shown = null;
+  const pick = new RepoPick({
+    read: (box, user, domain) => fetchSendRepos(fetch, box, user, domain),
+    chosen: repoChoice,
+    render: () => {
+      if (pick.state !== shown) {
+        shown = pick.state;
+        renderRepoRows(document, repoRows, pick);
+        reposGroup.hidden = shown.kind !== "list";
+      }
+      refreshSend();
+    },
+  });
+  const loadRepos = () => {
+    pick.load().catch(() => {});
+  };
+
   // A domain that reaches a saved box's sign-in is never sent (the worker
   // refuses it too).
   const refreshSend = () => {
-    const boxSite = Boolean(tab && domainSel.value && isBoxSite(domainSel.value, host, boxHosts(boxes)));
+    const boxSite = isBoxDomain();
     if (tab) siteNote.textContent = boxSite ? BOX_TEXT : "";
-    sendBtn.disabled = boxSite || !(tab && domainSel.value && boxSel.value && userSel.value);
+    const ready = !boxSite && Boolean(tab && domainSel.value && boxSel.value && userSel.value);
+    const c = sendControl(ready, pick.state, repoChoice());
+    sendBtn.disabled = c.disabled;
+    show(reposNote, c.note, c.link);
   };
   const fill = (sel, values) => {
     sel.replaceChildren(...values.map((v) => Object.assign(document.createElement("option"), { value: v, textContent: v })));
@@ -104,7 +230,7 @@ async function start() {
   async function loadUsers() {
     userNote.textContent = "";
     fill(userSel, []);
-    refreshSend();
+    loadRepos();
     if (!boxSel.value) return;
     const box = boxSel.value;
     const r = await fetchTargets(fetch, box);
@@ -130,20 +256,22 @@ async function start() {
     } else if (reasons) {
       userNote.textContent = reasons;
     }
-    refreshSend();
+    loadRepos();
   }
   boxSel.addEventListener("change", loadUsers);
   domainSel.addEventListener("change", () => {
-    refreshSend();
+    loadRepos();
     showLast();
   });
-  userSel.addEventListener("change", refreshSend);
+  userSel.addEventListener("change", loadRepos);
   await loadUsers();
 
   sendBtn.addEventListener("click", () => {
     sendBtn.disabled = true;
+    // null without a shown list: the send then has no profiles.
+    const profiles = pick.profiles();
     onSendClick(chrome, {
-      ...tab, domain: domainSel.value, box: boxSel.value, user: userSel.value,
+      ...tab, domain: domainSel.value, box: boxSel.value, user: userSel.value, ...(profiles ? { profiles } : {}),
     }).finally(refreshSend);
   });
 

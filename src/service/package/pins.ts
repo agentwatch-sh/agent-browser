@@ -12,7 +12,11 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #72: receiver 0.3.29 (the sender stays 0.2.2). Its hello has the feature
+ * The merge commit of chrome-extension PR #73: the sender 0.2.3 (the receiver stays 0.3.29: agent/, release/agent.crx,
+ * shared/ and test/vectors/ are the same as at b31ed4b). Its popup lets the operator pick the repos that get a send: it
+ * reads the repos of the chosen box, user and site from the gateway's `POST /api/browser/send-repos` (chrome-extension's
+ * C9) and, after a shown list, the send's URL carries `&profiles=` with the ticked keys; with no list the send goes as
+ * before. It also holds 0.3.29 of PR #72. Its hello has the feature
  * `session_cookies` (C4, the session cookies): the requests `session_cookies_read` and `session_cookies_set` of channel
  * main read and set the session cookies of the default context's store with `chrome.cookies` only, with no window, no
  * tab and no debugger. Only agent-browser's service sends them (C12, the session cookies across a stop). It also holds
@@ -87,7 +91,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "b31ed4b3356358ad48edd91de9dc610448303a45";
+export const CHROME_EXTENSION_COMMIT = "cf1e588c27271e52d12a03c61a9f70d0affafcb2";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -123,7 +127,10 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.2 is the same at b31ed4b as at the old pins bc8e664, c213fdb, 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changes three
+ * 0.2.3 changes five files of the sender 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
+ * popup.js (the read of the repos and the ticks), send.js (the read of send-repos and the send's `profiles`) and
+ * manifest.json (the version); it adds and removes no file. The sender 0.2.2 was the same at the old pins b31ed4b,
+ * bc8e664, c213fdb, 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changed three
  * files of the sender 0.2.1: read-page.js moved to lib/read-page.js (it takes the storage export's options; with none,
  * as send.js calls it, it reads as before), send.js imports it there, and manifest.json has the version. The sender
  * 0.2.1 was the same at the old pins c2eb13b, a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and
@@ -141,12 +148,12 @@ export const OPERATOR_BLOBS: Readonly<Record<string, string>> = Object.freeze({
   "lib/cookies.js": "4de72e74a4f18c461a6de45323cfe89d8e7aea04",
   "lib/domains.js": "5b5d807dc42c971f1eaecb340f16501294c96691",
   "lib/read-page.js": "956d612454b65ccda2c25d0b10048ee716fed8c9",
-  "manifest.json": "3f5f51bd348bd32b6b77f5b20850f351864ed86b",
+  "manifest.json": "56f5c80768599d18fec2a9c5f9cbb2d1608fb3ee",
   "options.html": "c80acb0a9bf4be9f92e60bc67ee4ad5fd6092d91",
   "options.js": "2f79ac282710bcbae43d95db36c98201ff0e6b2d",
-  "popup.css": "3e00112d9b314c1650d4fe97e0263c44f37b2d75",
-  "popup.html": "3561c99647114fc9622d2a7d84986da8ba4482b9",
-  "popup.js": "7bff0ca9257485968670da2d2fbce61570f1027a",
-  "send.js": "a763e8800bb09048c6a0c1efa20d273eafd1dc6f",
+  "popup.css": "d9d85f5380196f8c5e6c25aa52221656c9d06aca",
+  "popup.html": "50c2ba5a6c610636f732d0d9a65fef1cc098607b",
+  "popup.js": "ec3db8a0dc1fadeb418ad538a4bb37933371506e",
+  "send.js": "b0794d093e0e11a4f3f939d1f088d7c003b8cae1",
   "sw.js": "b5c72bb6cbe2d684b22efc5bc78f74136a7659fe",
 });
