@@ -824,7 +824,7 @@ export class ProfilePart {
       // A stop during the set: the set stays for the next start.
       if (!still()) return;
       const r = call.ended(), bound = ms / 1000;
-      const c = r?.ok ? r.value : undefined, part = c && Number.isSafeInteger(c.set) && Number.isSafeInteger(c.failed) && c.failed > 0 ? c : null;
+      const c = r?.ok ? r.value : undefined, part = c && Number.isSafeInteger(c.set) && Number.isSafeInteger(c.failed) && c.set < n ? c : null;
       this.o.log(r === null ? `profile ${this.key}: the ${n} session cookies kept from its last stop could not be set (no answer in ${bound} s, and no end of the set ${PROFILE_SESSION_SET_LATE_MS / 1000} s later); the start goes on`
         : r.ok ? `profile ${this.key}: set ${part ? `${part.set} of ` : ""}the ${n} session cookies kept from its last stop${part ? ` (${part.failed} could not be set)` : ""}${late ? `, after its ${bound} s bound (the start waited for the set's end)` : ""}`
         : `profile ${this.key}: the ${n} session cookies kept from its last stop could not be set (${late ? `no answer in ${bound} s; the start waited for the set's end` : r.why})`);

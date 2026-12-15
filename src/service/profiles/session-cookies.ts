@@ -21,10 +21,7 @@ export type SessionCookiePort = {
 
 const SAME_SITE_CDP: Readonly<Record<string, string>> = { strict: "Strict", lax: "Lax", no_restriction: "None" };
 
-/**
- * A session cookie in C2's form (an item of `session_cookies_read`'s answer) in CDP's form, the kept form: the inverse
- * of seed.ts c2Cookie. Null for a cookie whose `session` is not true, or that has not C2's form.
- */
+/** The inverse of seed.ts c2Cookie for a session cookie; a persistent item gives null, so it is never kept. */
 export function cdpSessionCookie(c: unknown): CdpCookie | null {
   if (!c || typeof c !== "object") return null;
   const x = c as Record<string, unknown>;
@@ -43,6 +40,8 @@ export function cdpSessionCookie(c: unknown): CdpCookie | null {
 }
 
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+/** c2Cookie carries this partitionKey (none, or an object with a string topLevelSite). */
+const carried = (pk: unknown) => pk === undefined || pk === null || (typeof pk === "object" && typeof (pk as Record<string, unknown>).topLevelSite === "string");
 
 /**
  * The kit's `sessionCookies` of a profile whose own-tab session `tab` gives (null: the profile has no model or no link)
@@ -78,8 +77,13 @@ export function sessionCookieCalls(tab: () => OwnTabChrome | null, port: () => S
     set: async (cookies, ms): Promise<SessionSetCounts | void> => {
       const t = left(ms), p = withOps();
       if (p) {
-        // c2Cookie gives a cookie whose `session` is true no expirationDate: the op refuses a list with one.
-        const list = cookies.filter((c) => c?.session === true).map(c2Cookie).filter((c): c is Record<string, unknown> => c !== null);
+        // c2Cookie gives a cookie whose `session` is true no expirationDate: the op refuses a list with one. One item
+        // that is not C2's form makes the op refuse the whole list, so a path gets "/" as cookieParams gives it.
+        // c2Cookie drops a partitionKey that it cannot carry, and such a cookie sent unpartitioned would reach every
+        // top-level site: it stays out.
+        const list = cookies.filter((c) => c?.session === true && carried(c.partitionKey))
+          .map((c) => c2Cookie({ ...c, path: typeof c.path === "string" && c.path.startsWith("/") ? c.path : "/" }))
+          .filter((c): c is Record<string, unknown> => c !== null);
         const dropped = cookies.length - list.length;
         if (list.length === 0) return { set: 0, failed: dropped };
         const r = await p.request("session_cookies_set", { cookies: list }, waitOf(t));

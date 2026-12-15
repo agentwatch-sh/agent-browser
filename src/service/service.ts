@@ -1113,7 +1113,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const ap = m.actPort();
       return { call: (op, args, co) => ap.call(op, args, co), hide: (tab) => ap.hide(tab), fetchEnd: (w) => k.link.port.fetchEnd({}, w), minimized: darwin };
     };
-    // One rule for both kits (C12, the session cookies across a stop).
     const cookieCalls = (key: string) => sessionCookieCalls(() => ownTab(key), () => {
       const k = profileKits.get(key);
       return k ? { features: () => k.link.port.features(), request: (op, body, ms) => k.link.link.request(op, body, ms) } : null;
