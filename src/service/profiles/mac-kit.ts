@@ -99,7 +99,7 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
       ...(travel ? { scopesFeature: RECEIVER_TRAVEL_SCOPES } : {}),
       chromeFacts: () => ({ version: c.version(), update: o.update() }),
       ...seed,
-      ...(!travel && o.sessionCookies ? { sessionCookies: o.sessionCookies(key) } : {}),
+      ...(!travel && key !== JOBS && o.sessionCookies ? { sessionCookies: o.sessionCookies(key) } : {}),
       offRead: () => {
         const r = receiverOff(join(paths.profile, "Default", "Preferences"));
         if (!("off" in r) || !r.off) return null;

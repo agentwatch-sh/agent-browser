@@ -571,3 +571,22 @@ test("the session cookies across a stop: a send into a stopped profile (a start 
   for (const f of walk(x.w.paths.state)) if (statSync(f).size < 4_000_000) texts.push(readFileSync(f, "latin1"));
   for (const s of [NAME, VALUE, KEEP, KEEP_VALUE]) assert.ok(!texts.some((txt) => txt.includes(s)), `nothing holds ${s}`);
 });
+
+test("the session cookies across a stop: the profile jobs keeps none: a stop of a jobs Chrome reads no cookie and opens no fetch window", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const seen: string[] = [];
+  const x = await svc(t, { onShim: (key, sh) => {
+    if (key !== "jobs") return;
+    sh.fr.op = ({ op, args }) => {
+      if (op === "windows.create" || (op === "debugger.sendCommand" && String(args[1]).startsWith("Storage."))) seen.push(op === "windows.create" ? `windows.create ${String(args[2])}` : String(args[1]));
+      return undefined;
+    };
+  } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("web-1", "owner/repo")]);
+  assert.equal(await x.profiles!.registry.wake("jobs"), null, "the jobs Chrome starts");
+  assert.equal(x.profiles!.registry.has("jobs")!.chromeRunning(), true);
+  await x.profiles!.registry.stopAll("stop");
+  assert.equal(x.profiles!.registry.has("jobs")!.chromeRunning(), false, "the jobs Chrome stopped");
+  assert.deepEqual(seen, [], "no read of cookies and no fetch window at the stop");
+  assert.ok(!x.logs.some((l) => l.startsWith("profile jobs:") && l.includes("session cookies")), x.logs.filter((l) => l.startsWith("profile jobs:")).join("\n"));
+});
