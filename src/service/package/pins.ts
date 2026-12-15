@@ -12,9 +12,12 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #71: receiver 0.3.28 (the sender stays 0.2.2; the hello's features stay). On a
- * Mac the ends of the fetch window and of the act window open no window: their closes have no window rule, as a job's
- * closes (C10; Chrome keeps running with no window there). On a Mac a fetch window whose createData asks `state:
+ * The merge commit of chrome-extension PR #72: receiver 0.3.29 (the sender stays 0.2.2). Its hello has the feature
+ * `session_cookies` (C4, the session cookies): the requests `session_cookies_read` and `session_cookies_set` of channel
+ * main read and set the session cookies of the default context's store with `chrome.cookies` only, with no window, no
+ * tab and no debugger. Only agent-browser's service sends them (C12, the session cookies across a stop). It also holds
+ * 0.3.28 of PR #71: on a Mac the ends of the fetch window and of the act window open no window: their closes have no
+ * window rule, as a job's closes (C10; Chrome keeps running with no window there). On a Mac a fetch window whose createData asks `state:
  * "minimized"` opens minimized: the receiver minimizes it right after its create, with the reads of the job window's
  * step 7, best effort (a window that stays open logs one warning, and the op goes on; C10, the fetch window's step 4).
  * The service's first cookie copy asks for it. It also holds 0.3.27 of PR #70: the receiver reloads itself once
@@ -84,7 +87,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "bc8e6646b0e0479024cd20efd4c0685e5603ab7c";
+export const CHROME_EXTENSION_COMMIT = "b31ed4b3356358ad48edd91de9dc610448303a45";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -92,9 +95,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "5bd42bbc62a00ca4d2241a975398a6006a4cc06698e4e375636c4e699af5153f";
+export const AGENT_CRX_SHA256 = "3a359edede8bc34febe5810a81358a2832e269e2818ecf73e9073642c479ba07";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.28";
+export const AGENT_VERSION = "0.3.29";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -107,10 +110,11 @@ export const AGENT_TRAVEL_SCOPES = true;
 /** The pinned receiver's hello has `job` (C4, the job window): with no `job` a triggered job waits `extension_update`. */
 export const AGENT_JOB = true;
 /**
- * The pinned receiver's hello has `session_cookies` (C4): the session cookies across a stop (C12) then use its ops, with
- * no window. False until the pin of a receiver that has them.
+ * The pinned receiver's hello has `session_cookies` (C4): the session cookies across a stop (C12) use its ops, with no
+ * window, while the current hello lists it; a receiver that runs an older program keeps the tab session of the service's
+ * own.
  */
-export const AGENT_SESSION_COOKIES = false;
+export const AGENT_SESSION_COOKIES = true;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));
@@ -119,7 +123,7 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.2 is the same at bc8e664 as at the old pins c213fdb, 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changes three
+ * 0.2.2 is the same at b31ed4b as at the old pins bc8e664, c213fdb, 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changes three
  * files of the sender 0.2.1: read-page.js moved to lib/read-page.js (it takes the storage export's options; with none,
  * as send.js calls it, it reads as before), send.js imports it there, and manifest.json has the version. The sender
  * 0.2.1 was the same at the old pins c2eb13b, a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and
