@@ -2061,7 +2061,8 @@ real CLI against it (`test/fake-chrome-main.ts`).
   `test/vectors/chrome-extension-b31ed4b/`, a copy of chrome-extension's `test/vectors/` at `b31ed4b`, the
   pinned receiver 0.3.29, with the sign-in act's `act.json` (a copy at `eda8df0` in a folder of its own until
   0.3.29); the folder's name names the commit of the copy, so a pin whose copied files change renames it, as
-  0.3.29 did for `hello.json`, `job.json` and `act.json`, and a pin with none keeps the name, as 0.3.28 did), the
+  0.3.29 did for `hello.json`, `job.json` and `act.json`, and a pin with none keeps the name, as 0.3.28 did and as
+  `cf1e588`, the sender 0.2.3 with the same receiver 0.3.29, did), the
   model through real CDP
   clients on the socket, one allowlist per scope, the steps of the
   link up, one window per page on Linux and the Mac's tabs, and agent-browser's own commands over the

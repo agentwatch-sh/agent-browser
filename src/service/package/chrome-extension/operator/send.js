@@ -254,12 +254,19 @@ function gatewayText(j, code) {
   return typeof t === "string" ? t.trim().slice(0, MAX_DETAIL) : "";
 }
 
-export async function sendState(fetchImpl, { box, user, body, domain }) {
+// agentwatch splits `profiles` at its literal commas: each key is encoded, the commas are not.
+function sendUrl(box, user, profiles) {
+  let url = box + "/api/browser/send?user=" + encodeURIComponent(user);
+  if (Array.isArray(profiles)) url += "&profiles=" + profiles.map(encodeURIComponent).join(",");
+  return url;
+}
+
+export async function sendState(fetchImpl, { box, user, body, domain, profiles }) {
   const text = typeof body === "string" ? body : JSON.stringify(body);
   let res;
   try {
     // A redirect would carry the body to another address: never follow one.
-    res = await fetchImpl(box + "/api/browser/send?user=" + encodeURIComponent(user), {
+    res = await fetchImpl(sendUrl(box, user, profiles), {
       method: "POST",
       credentials: "include",
       redirect: "error",
@@ -334,6 +341,78 @@ export async function fetchTargets(fetchImpl, box) {
   return { kind: "ok", users };
 }
 
+// ---- the repos of a send (C9) ----
+
+// A read of the repos that takes longer stops, and the popup then sends as before.
+export const REPOS_READ_MS = 10000;
+export const REPOS_UNREAD_TEXT = "The repos could not be read now.";
+
+const unread = () => ({ kind: "unread", text: REPOS_UNREAD_TEXT });
+
+// The keys of picked repos that agentwatch's send takes: 1 or more, each once, none empty or with a comma.
+function validKeys(keys) {
+  return Array.isArray(keys) && keys.length > 0 && new Set(keys).size === keys.length &&
+    keys.every((k) => typeof k === "string" && k !== "" && !k.includes(","));
+}
+
+function repoRows(j, domain) {
+  const d = j?.data !== null && typeof j?.data === "object" ? j.data : j;
+  if (d === null || typeof d !== "object" || d.domain !== domain) return null;
+  if (d.mode === "one") return [];
+  if (d.mode !== "repos" || !Array.isArray(d.rows)) return null;
+  const rows = [];
+  for (const r of d.rows) {
+    if (r === null || typeof r !== "object" || typeof r.label !== "string" ||
+        typeof r.ticked !== "boolean" || typeof r.access !== "boolean") return null;
+    rows.push({ key: r.key, label: r.label, ticked: r.ticked, access: r.access });
+  }
+  return rows.length === 0 || validKeys(rows.map((r) => r.key)) ? rows : null;
+}
+
+async function readSendRepos(fetchImpl, box, user, domain, signal) {
+  let res;
+  try {
+    res = await fetchImpl(box + "/api/browser/send-repos?user=" + encodeURIComponent(user), {
+      method: "POST",
+      credentials: "include",
+      redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain }),
+      signal,
+    });
+  } catch {
+    return unread();
+  }
+  const status = res.status;
+  const j = await readJson(res);
+  const code = errorCode(j);
+  if (status === 401 || (status === 403 && code === "password_login_required")) {
+    return { kind: "login", text: resultText({ kind: status === 401 ? "login" : "password" }, box), link: loginLink(box) };
+  }
+  if (status === 404 || (status === 409 && code === "browser_unsupported")) return { kind: "none" };
+  const rows = status === 200 ? repoRows(j, domain) : null;
+  if (rows === null) return unread();
+  return rows.length > 0 ? { kind: "list", rows } : { kind: "none" };
+}
+
+// "none", "login" and "unread" show no list: the send then goes as before, without profiles.
+export async function fetchSendRepos(fetchImpl, box, user, domain, ms = REPOS_READ_MS) {
+  const ctl = new AbortController();
+  let timer;
+  // The race also ends a read whose fetch does not stop on the abort.
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      ctl.abort();
+      resolve(unread());
+    }, ms);
+  });
+  try {
+    return await Promise.race([readSendRepos(fetchImpl, box, user, domain, ctl.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---- the worker's job ----
 
 export function readableSites(origins, boxes) {
@@ -356,7 +435,7 @@ const realTimers = {
 };
 
 export async function runSend(chrome, fetchImpl, msg, timers = realTimers) {
-  const { tabId, url, domain, box, user } = msg ?? {};
+  const { tabId, url, domain, box, user, profiles } = msg ?? {};
   let keepalive = null;
   try {
     const { boxes = [] } = await chrome.storage.local.get("boxes");
@@ -368,7 +447,8 @@ export async function runSend(chrome, fetchImpl, msg, timers = realTimers) {
     }
     const entry = typeof domain === "string" ? normalizeEntry(domain) : { ok: false };
     if (!boxes.includes(box) || typeof user !== "string" || user === "" || !entry.ok ||
-        entry.entry !== domain || !covers(domain, host) || !Number.isInteger(tabId)) {
+        entry.entry !== domain || !covers(domain, host) || !Number.isInteger(tabId) ||
+        (profiles !== undefined && !validKeys(profiles))) {
       return await say(chrome, msg ?? {}, "error", "The send request is not valid.");
     }
     if (isBoxSite(domain, host, boxHosts(boxes))) {
@@ -391,7 +471,7 @@ export async function runSend(chrome, fetchImpl, msg, timers = realTimers) {
       return await say(chrome, msg ?? {}, "error", tooLargeText(built.bytes, built.largest));
     }
     await say(chrome, msg ?? {}, "sending", `Sending ${domain} to ${hostOf(box)}...`);
-    const result = await sendState(fetchImpl, { box, user, body: built.json, domain });
+    const result = await sendState(fetchImpl, { box, user, body: built.json, domain, profiles });
     const ok = result.kind === "ok";
     let text = result.text;
     if (ok && built.skipped.length > 0) text += ` Left out: ${built.skipped.join(", ")}.`;
@@ -435,6 +515,8 @@ export function queueSend(chrome, ctx) {
   const pendingSend = {
     tabId: ctx.tabId, url: ctx.url, domain: ctx.domain, box: ctx.box, user: ctx.user, at: Date.now(),
   };
+  // Only after a shown repo list: a send without `profiles` goes as before.
+  if (Array.isArray(ctx.profiles)) pendingSend.profiles = [...ctx.profiles];
   return chrome.storage.session.set({ pendingSend });
 }
 
