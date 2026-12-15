@@ -1113,6 +1113,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const ap = m.actPort();
       return { call: (op, args, co) => ap.call(op, args, co), hide: (tab) => ap.hide(tab), fetchEnd: (w) => k.link.port.fetchEnd({}, w), minimized: darwin };
     };
+    // One rule for both kits (C12, the session cookies across a stop).
+    const cookieCalls = (key: string) => sessionCookieCalls(() => ownTab(key), () => {
+      const k = profileKits.get(key);
+      return k ? { features: () => k.link.port.features(), request: (op, body, ms) => k.link.link.request(op, body, ms) } : null;
+    });
     const seedTarget = (key: string): SeedTarget => ({
       import: async (payload, ms) => {
         const k = profileKits.get(key);
@@ -1153,7 +1158,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       launch: (profile, extra, q) => unitPart.unit.macBlanketLaunch(profile, extra, q), open: (bundle, args) => macOpen().open(bundle, args), guard: (bundle) => macOpen().guard(bundle),
       template: macRepo.template, pkg: macRepo.pkg, giveBack: macRepo.giveBack, folder: macFolder, ...(travelFolder ? { travelFolder } : {}), held: () => startsHeld()?.text ?? null, names: () => names,
       seeds, seedHostsOf: (key) => seedHostsFor(key), seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
-      sessionCookies: (key) => sessionCookieCalls(() => ownTab(key)),
+      sessionCookies: cookieCalls,
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
     }) : null;
     profiles = new Profiles({
@@ -1193,7 +1198,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           beforeStart: (signal) => seeds.read(key, seedHostsFor(key), signal),
           beforeScopes: (signal) => seeds.write(key, seedTarget(key), signal),
           // jobs: the read's fetch window would open at each stop of a jobs Chrome (C12, the session cookies across a stop).
-          ...(isTravelKey(key) || key === JOBS ? {} : { sessionCookies: sessionCookieCalls(() => ownTab(key)) }),
+          ...(isTravelKey(key) || key === JOBS ? {} : { sessionCookies: cookieCalls(key) }),
           offRead: () => {
             const r = receiverOff(join(paths.profile, "Default", "Preferences"));
             if (!("off" in r) || !r.off) return null;

@@ -106,6 +106,11 @@ export const AGENT_EXPORT_STORAGE = true;
 export const AGENT_TRAVEL_SCOPES = true;
 /** The pinned receiver's hello has `job` (C4, the job window): with no `job` a triggered job waits `extension_update`. */
 export const AGENT_JOB = true;
+/**
+ * The pinned receiver's hello has `session_cookies` (C4): the session cookies across a stop (C12) then use its ops, with
+ * no window. False until the pin of a receiver that has them.
+ */
+export const AGENT_SESSION_COOKIES = false;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));

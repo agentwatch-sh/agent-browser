@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCrx, crxFiles, crxHeaderId, crxManifest, extensionFile, extensionId, folderExtensionId, MAX_MANIFEST, PackageError, pinnedLastFile, prepareAgentPackage, stageCrx, unpackAgentPackage, writeExtensionFile, zipMember } from "../src/service/package/crx.ts";
-import { AGENT_CRX, AGENT_CRX_SHA256, AGENT_EXPORT_STORAGE, AGENT_JOB, AGENT_REPO_SCOPES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT, OPERATOR_BLOBS, OPERATOR_DIR, RECEIVER_ID, SENDER_ID } from "../src/service/package/pins.ts";
+import { AGENT_CRX, AGENT_CRX_SHA256, AGENT_EXPORT_STORAGE, AGENT_JOB, AGENT_REPO_SCOPES, AGENT_SESSION_COOKIES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT, OPERATOR_BLOBS, OPERATOR_DIR, RECEIVER_ID, SENDER_ID } from "../src/service/package/pins.ts";
 import { filesOf, senderData, storedZip } from "../src/service/package/sender.ts";
 import { FAKE_STATE } from "../src/service/fake.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -70,7 +70,7 @@ test("the pins name the CRX of the pinned commit: its SHA-256, its size, its fil
   assert.deepEqual({ id: info.extensionId, version: info.version, sha256: info.sha256 }, { id: RECEIVER_ID, version: AGENT_VERSION, sha256: AGENT_CRX_SHA256 });
 });
 
-test("the pinned receiver's hello has export_storage, travel_scopes, job and self_reload, as AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES and AGENT_JOB say", () => {
+test("the pinned receiver's hello has export_storage, travel_scopes, job and self_reload, as AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES and AGENT_JOB say, and session_cookies only as AGENT_SESSION_COOKIES says", () => {
   const files = crxFiles(REAL);
   const link = files.get("link.js")!.toString("utf8");
   const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
@@ -79,6 +79,7 @@ test("the pinned receiver's hello has export_storage, travel_scopes, job and sel
   assert.equal(AGENT_EXPORT_STORAGE, features.includes("export_storage"));
   assert.equal(AGENT_TRAVEL_SCOPES, features.includes("travel_scopes"));
   assert.equal(AGENT_JOB, features.includes(JOB_FEATURE), "the job window's feature, as the service reads it");
+  assert.equal(AGENT_SESSION_COOKIES, features.includes("session_cookies"), "the session cookies' ops (C12, the session cookies across a stop)");
   assert.deepEqual([AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES, AGENT_JOB], [true, true, true]);
   assert.ok(files.has("exporter.js"), "the storage export's file");
   assert.ok(files.has("job-window.js"), "the job window's file");
