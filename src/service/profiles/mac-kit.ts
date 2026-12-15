@@ -23,7 +23,7 @@ import { travelPaths } from "../travel/serving.ts";
 import { REPO_CHROME } from "./chrome.ts";
 import { JOBS, profilePaths, type ProfilePaths } from "./key.ts";
 import { MacProfileChrome, type MacProfileChromeDeps } from "./mac-chrome.ts";
-import { profileLink, RECEIVER_TRAVEL_SCOPES, type ProfileKit, type ProfileLink, type ProfileModelView } from "./part.ts";
+import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, RECEIVER_TRAVEL_SCOPES, type ProfileKit, type ProfileLink, type ProfileModelView } from "./part.ts";
 import type { ProfileSeeds, SeedTarget } from "./seed.ts";
 
 /** A profile's kit on the Mac: `link` is both the part's link and the service's (its port, carrier and transport). */
@@ -54,7 +54,7 @@ export type MacKitOptions = {
   seedHostsOf: (key: string) => readonly string[];
   seedTarget: (key: string) => SeedTarget;
   model: (key: string) => ProfileModelView | null;
-  /** C12, the session cookies across a stop: the calls of a repo profile's Chrome (session-cookies.ts); a travel gets none. */
+  /** C12, the session cookies across a stop: the calls of a repo profile's Chrome (session-cookies.ts), with the Mac's bounds; a travel gets none. */
   sessionCookies?: (key: string) => NonNullable<ProfileKit["sessionCookies"]>;
   /** The profile jobs's session files: the sweep at the service's start holds the same one. */
   jobsSessions: SessionFiles;
@@ -99,7 +99,7 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
       ...(travel ? { scopesFeature: RECEIVER_TRAVEL_SCOPES } : {}),
       chromeFacts: () => ({ version: c.version(), update: o.update() }),
       ...seed,
-      ...(!travel && o.sessionCookies ? { sessionCookies: o.sessionCookies(key) } : {}),
+      ...(!travel && key !== JOBS && o.sessionCookies ? { sessionCookies: { ...o.sessionCookies(key), readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC } } : {}),
       offRead: () => {
         const r = receiverOff(join(paths.profile, "Default", "Preferences"));
         if (!("off" in r) || !r.off) return null;

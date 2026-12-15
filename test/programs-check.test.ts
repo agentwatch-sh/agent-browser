@@ -98,9 +98,17 @@ test("rules 1 to 4: a grandchild of the program with another command passes (the
   const { peer: second } = await f.next();
   assert.deepEqual(await checker(f, ok(b.pids.program))(item, second!), { ok: true, runs: true }, "the restart's new pid");
   // A stranger of this user outside the tree: a driver that left its parent (a double fork), so its parent is a subreaper.
-  await startTree(["-e", ORPHAN, DRIVER, f.sock], ["driver"]);
-  const { peer: stranger } = await f.next();
-  assert.deepEqual(await checker(f, ok(b.pids.program))(item, stranger!), { ok: false, word: "not_in_tree", text: PROGRAM_TEXT.rule("mj-worker", 2, PROGRAM_WHY.notInTree), reason: `rule 2: ${PROGRAM_WHY.notInTree}`, runs: true });
+  // Its driver connects while the double fork's parent may still be ending: under a full suite's load the peer's read can
+  // race that reparent, and the check refuses by rule 4 (fail closed). Then another stranger goes, at most 3.
+  let strangerGot: unknown = null;
+  for (let i = 0; i < 3; i++) {
+    await startTree(["-e", ORPHAN, DRIVER, f.sock], ["driver"]);
+    const { peer: stranger } = await f.next();
+    strangerGot = await checker(f, ok(b.pids.program))(item, stranger!);
+    const g = strangerGot as { ok: boolean; word?: string };
+    if (!(g.ok === false && g.word === "changed")) break;
+  }
+  assert.deepEqual(strangerGot, { ok: false, word: "not_in_tree", text: PROGRAM_TEXT.rule("mj-worker", 2, PROGRAM_WHY.notInTree), reason: `rule 2: ${PROGRAM_WHY.notInTree}`, runs: true });
   // A process that the service started is no program's: its walk reaches the service first.
   await startTree(["-e", DRIVER, f.sock], ["driver"]);
   const { peer: child } = await f.next();

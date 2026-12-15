@@ -1192,7 +1192,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           firstStart: () => seeds.first(key),
           beforeStart: (signal) => seeds.read(key, seedHostsFor(key), signal),
           beforeScopes: (signal) => seeds.write(key, seedTarget(key), signal),
-          ...(isTravelKey(key) ? {} : { sessionCookies: sessionCookieCalls(() => ownTab(key)) }),
+          // jobs: the read's fetch window would open at each stop of a jobs Chrome (C12, the session cookies across a stop).
+          ...(isTravelKey(key) || key === JOBS ? {} : { sessionCookies: sessionCookieCalls(() => ownTab(key)) }),
           offRead: () => {
             const r = receiverOff(join(paths.profile, "Default", "Preferences"));
             if (!("off" in r) || !r.off) return null;

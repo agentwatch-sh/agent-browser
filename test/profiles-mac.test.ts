@@ -19,8 +19,8 @@ import { WHY } from "../src/service/link/peer.ts";
 import { AGENT_VERSION, RECEIVER_ID } from "../src/service/package/pins.ts";
 import { sessionFiles, sweepProfiles } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
-import { MAC_FOLDER_RETRY_MS, MAC_FOLDER_TEXT, macProfileKit, MacProfilesFolder, type MacKit } from "../src/service/profiles/mac-kit.ts";
-import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { MAC_FOLDER_RETRY_MS, MAC_FOLDER_TEXT, macProfileKit, MacProfilesFolder, type MacKit, type MacKitOptions } from "../src/service/profiles/mac-kit.ts";
+import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "../src/service/profiles/registry.ts";
 import { ProfileSeeds, readSeedFile, readShared, type CdpCookie, type SeedTarget } from "../src/service/profiles/seed.ts";
 import { BOX_FAILED_TEXT, boxCause, boxFailedOperator, RepoProfilesPart, type LocalScope } from "../src/service/profiles/wiring.ts";
@@ -131,7 +131,8 @@ const SHARED: CdpCookie[] = [
  * receiver a fake whose private window needs the 'Allow in Incognito' in the shared profile's Secure Preferences; the
  * read waits for `gate` while that Chrome runs. The unit part is in the stage, with its loops.
  */
-async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { ready?: boolean; tm?: FakeTm; max?: number; noShim?: boolean; seed?: { hosts: Record<string, string[]>; incognito: boolean; gate?: Promise<void> } } = {}) {
+async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { ready?: boolean; tm?: FakeTm; max?: number; noShim?: boolean; seed?: { hosts: Record<string, string[]>; incognito: boolean; gate?: Promise<void> };
+  sessionCookies?: MacKitOptions["sessionCookies"] } = {}) {
   const w = new World();
   const logs = w.logs, log = (l: string) => { logs.push(l); };
   const run = join(w.dir, "run");
@@ -239,6 +240,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
     model: () => ({ notReady: () => null, named: () => true }), jobsSessions, update: () => null, log, disk: () => disk,
     tcp: (root) => { roots.set(`${roots.size}`, root); return () => []; },
     chrome: { kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), watchMs: 5 },
+    ...(o.sessionCookies ? { sessionCookies: o.sessionCookies } : {}),
   });
   let now = 0;
   const uses = new Set<string>();
@@ -295,7 +297,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   return {
     w, logs, state, run, linkSocket, opens, mac, u, unitPart, pkg, pkgDir, template, setUp, tm, folder, giveBack, peer, reader, kits, registry, part, blanket, stage, events, uses, config, sessions, pidOn,
     copies, clears, seen: (key: string) => seen.get(key) ?? [],
-    gate: (g: HeldAnswer | null) => { gate = g; }, disk: (d: string | null) => { disk = d; }, roots, advanceFolder: (ms: number) => { folderNow += ms; }, advance: (ms: number) => { now += ms; },
+    gate: (g: HeldAnswer | null) => { gate = g; }, disk: (d: string | null) => { disk = d; }, roots, advanceFolder: (ms: number) => { folderNow += ms; }, advance: (ms: number) => { now += ms; }, now: () => now,
   };
 }
 
@@ -812,4 +814,31 @@ test("the Mac's folder takes a folder of its own (the serving box's travel.noind
       assert.ok(logs.some((l) => l.includes(cause) && l.endsWith("no travel starts")), logs.join("\n"));
     } finally { w2.close(); }
   } finally { w.close(); }
+});
+
+test("the session cookies across a stop on the Mac: the kit gives a repo profile the Mac's bounds, 8 s for the read and 10 s for the set: a read that answers after 3 s is kept, and a set that answers after 6 s is in time", async (t) => {
+  // Names and values are made up.
+  const SESSION: CdpCookie = { name: "made-up-mac-sid", value: "made-up-mac-sid-value", domain: "example.com", path: "/", secure: true, session: true };
+  const calls: [string, string, number][] = [];
+  // The answer after `ms` on the registry's clock, which the part's own waits move.
+  const after = (ms: number) => new Promise<void>((res, rej) => {
+    const end = r.now() + ms;
+    let n = 0;
+    const tick = () => (r.now() >= end ? res() : ++n > 20_000 ? rej(new Error("the clock did not move")) : setTimeout(tick, 1));
+    tick();
+  });
+  const r: Rig = await rig(t, { sessionCookies: (key) => ({
+    read: async (ms) => { calls.push(["read", key, ms]); await after(3_000); return [{ ...SESSION }]; },
+    set: async (_cookies, ms) => { calls.push(["set", key, ms]); await after(6_000); },
+  }) });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  await r.registry.stopAll("stop");
+  assert.ok(r.logs.includes(`profile ${A}: kept 1 session cookies in memory for its next start`), r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.ok(r.logs.includes(`profile ${A}: set the 1 session cookies kept from its last stop`), r.logs.join("\n"));
+  assert.deepEqual(calls, [["read", A, PROFILE_SESSION_READ_MS_MAC], ["set", A, PROFILE_SESSION_SET_MS_MAC + PROFILE_SESSION_SET_LATE_MS]]);
+  assert.deepEqual([PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC], [8_000, 10_000]);
+  assert.ok(!r.logs.some((l) => l.includes(SESSION.name) || l.includes(SESSION.value)), "no log line names the cookie");
 });
