@@ -954,33 +954,6 @@ test("the agent template: profileRefusal() while not ready and during a set-up, 
   } finally { w.close(); }
 });
 
-test("the agent template: lastVersion() gives the template profile's Last Version in the form a.b.c.d, else null", () => {
-  const w = new World();
-  try {
-    const { t } = templateIn(w, fakeMac(w));
-    assert.equal(t.lastVersion(), null, "no file");
-    mkdirSync(t.profile, { recursive: true });
-    const file = join(t.profile, "Last Version");
-    writeFileSync(file, "158.0.8127.37");
-    assert.equal(t.lastVersion(), "158.0.8127.37");
-    const n19 = "9".repeat(19);
-    for (const bad of [`${n19}.${n19}.${n19}.${n19}`, "158.0.8127", "158.0.8127.37.1", "v158.0.8127.37", "158.0.8127.x", "158.0.8127.37 beta", ""]) {
-      writeFileSync(file, bad);
-      assert.equal(t.lastVersion(), null, JSON.stringify(bad));
-    }
-    // At most 64 bytes, and no link followed.
-    writeFileSync(file, "158.0.8127.37".padEnd(64, " "));
-    assert.equal(t.lastVersion(), "158.0.8127.37", "64 bytes");
-    writeFileSync(file, "158.0.8127.37".padEnd(65, " "));
-    assert.equal(t.lastVersion(), null, "65 bytes");
-    rmSync(file);
-    const target = join(w.dir, "version");
-    writeFileSync(target, "158.0.8127.37");
-    symlinkSync(target, file);
-    assert.equal(t.lastVersion(), null, "a link");
-  } finally { w.close(); }
-});
-
 test("the agent template: copyInto with replace writes both files new with mode 0600 through a rename; a link in place of Default/Preferences is replaced as a link, and its target keeps its bytes", () => {
   const w = new World();
   try {

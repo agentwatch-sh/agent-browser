@@ -2456,7 +2456,7 @@ test("receiverLoaded: the receiver runs from the agent package's folder only whe
   } finally { w.close(); }
 });
 
-test("the Mac's quiet start in the part: a start at a use (a request's wait, a send's) and an agent's op start (kind token) open no window when the receiver runs from the agent package's folder; the operator's op start and the service's own start keep the window; each case where Chrome would run with no window and no receiver keeps it too, with one line of why", async () => {
+test("the Mac's quiet start in the part: a start at a use (a request's wait, a send's) and an agent's op start (kind token) open no window when the receiver runs from the agent package's folder; the operator's op start and the service's own start keep the window; each case where Chrome would run with no window and no receiver keeps it too, with one line of why; a Chrome version change opens no window", async () => {
   const w = new World();
   try {
     const x = endPart(w, true);
@@ -2493,10 +2493,11 @@ test("the Mac's quiet start in the part: a start at a use (a request's wait, a s
     await use("the receiver is off", windowOpen, "Chrome turned the receiver off in the agent profile");
     receiverEntry(w, {}, false);
     await use("developer mode is off", windowOpen, "developer mode is off in the agent profile");
-    // A Chrome version change (the profile's Last Version is another one): Chrome can turn the receiver off at that start.
+    // A Chrome version change (the profile's Last Version is another one) opens no window and logs no line of why: the
+    // 15 s note covers an update that turns the receiver off.
     receiverEntry(w);
     writeFileSync(join(w.paths.profile, "Last Version"), "156.0.8078.74");
-    await use("a version change", windowOpen, "the start runs another Chrome version than the profile's last one");
+    await use("a version change", quietOpen);
     writeFileSync(join(w.paths.profile, "Last Version"), "156.0.8078.80");
     await use("the same version as the profile's last one", quietOpen);
     await x.part.stop();
@@ -2530,6 +2531,46 @@ test("the Mac's quiet start at a version change: the restart opens its window, a
       await part.stopBrowser(null);
     }
     await part.stop();
+  } finally { w.close(); }
+});
+
+test("the Mac's quiet start after a Chrome update: a start at a use at a version change opens no window and logs no line of why; when no receiver links on it by the watch's 15 s note, it starts again with its window (the 15 s line), and the next start opens its window until a receiver links", async () => {
+  const w = new World();
+  try {
+    let linked = false;
+    const x = endPart(w, true, { ready: () => linked });
+    receiverEntry(w);
+    const lastFile = join(w.paths.profile, "Last Version");
+    writeFileSync(lastFile, "156.0.8078.74\n");
+    const note = async () => { await x.part.watch.tick(); w.now += 15_000; await x.part.watch.tick(); };
+    const settled = async () => { for (let i = 0; i < 200 && x.part.startHolds; i++) await tick(); assert.equal(x.part.startHolds, false); };
+    assert.deepEqual(await x.part.ops.start(startReq(TOKEN_BY)), { data: {} });
+    assert.ok(quietOpen(x.calls[0].args), "the start at a version change opens no window");
+    assert.ok(!w.logs.some((l) => l.startsWith(WINDOW_LINE)), "no line of why");
+    assert.ok(w.logs.some((l) => l.startsWith('unit: the guarded settings at a Chrome version change (Chrome 156.0.8078.80, the profile "profile" last ran 156.0.8078.74), before the start: ')), "the version change's line before the start stays");
+    // Chrome writes Last Version at its start; no receiver links on it.
+    writeFileSync(lastFile, "156.0.8078.80\n");
+    const quiet = x.part.unit.chromePid();
+    const mark = x.events.length;
+    await note();
+    await settled();
+    assert.equal(x.calls.length, 2);
+    assert.ok(windowOpen(x.calls[1].args), "the 15 s note's restart opens its window");
+    assert.ok(!w.alive(quiet!), "the Chrome with no window stopped");
+    assert.equal(w.logs.filter((l) => l === "unit: no receiver linked on the agent Chrome with no window in 15 s; it starts again with its window, and later starts open one until a receiver links").length, 1);
+    assert.deepEqual(x.events.slice(mark).map((e) => e.ev), ["ready"], "ready, and no stopped");
+    await x.part.stopBrowser(null);
+    // The next start at a use opens its window, until a receiver links.
+    assert.equal(await x.part.wake(() => x.part.unit.running()), null);
+    assert.ok(windowOpen(x.calls[2].args));
+    assert.ok(w.logs.includes(WINDOW_LINE + "no receiver linked on an earlier agent Chrome with no window, and none has linked since"));
+    linked = true;
+    x.part.status();
+    await x.part.stopBrowser(null);
+    linked = false;
+    assert.equal(await x.part.wake(() => x.part.unit.running()), null);
+    assert.ok(quietOpen(x.calls[3].args), "after a link-up a start at a use opens no window again");
+    await x.part.stop();
   } finally { w.close(); }
 });
 

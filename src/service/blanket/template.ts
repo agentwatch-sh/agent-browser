@@ -37,8 +37,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openS
 import { join } from "node:path";
 import { errorKind } from "../lists/files.ts";
 import { RECEIVER_ID } from "../package/pins.ts";
-import { LAST_VERSION_MAX } from "../unit/access.ts";
-import { BLANKET_PACKAGE_FOLDER, MAC_VERSION_RE } from "../unit/mac-chrome.ts";
+import { BLANKET_PACKAGE_FOLDER } from "../unit/mac-chrome.ts";
 import type { Procs } from "../unit/procs.ts";
 import { sitePrefs } from "../unit/unit.ts";
 import { removeBlanketFolder, type BlanketProxy } from "./chrome.ts";
@@ -340,14 +339,6 @@ export class BlanketTemplate {
 
   profileRefusal(): string | null {
     return this.settingUp || !this.readyNow ? TEMPLATE_START.profile : null;
-  }
-
-  /** The template profile's `Last Version` in the form a.b.c.d, or null: a new copy's version for the quiet start (the Mac profiles design, 5.1). */
-  lastVersion(): string | null {
-    const b = readBounded(join(this.profile, "Last Version"), LAST_VERSION_MAX);
-    if (b === null || b instanceof Error) return null;
-    const v = b.toString("utf8").trim();
-    return MAC_VERSION_RE.test(v) ? v : null;
   }
 
   /**

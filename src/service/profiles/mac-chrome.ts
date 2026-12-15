@@ -12,7 +12,7 @@ import type { SharedPackageFolder } from "../blanket/package-folder.ts";
 import { proxyFlags, proxySwitchRefusal } from "../blanket/proxy.ts";
 import { readPrefsFile, TEMPLATE_START, type BlanketTemplate } from "../blanket/template.ts";
 import { errorKind } from "../lists/files.ts";
-import { lastVersion, receiverLoaded, type LoadedWhy } from "../unit/access.ts";
+import { receiverLoaded, type LoadedWhy } from "../unit/access.ts";
 import { BLANKET_PACKAGE_FOLDER, type GiveBackMember, type MacApp } from "../unit/mac-chrome.ts";
 import type { Procs } from "../unit/procs.ts";
 import { writeJsonDurable } from "../unit/record.ts";
@@ -41,7 +41,7 @@ export type MacProfileChromeDeps = {
   /** `open -n -g -a <bundle> --args <args>` (the unit's MacStart): its exit code. */
   open(bundle: string, args: string[]): Promise<number | null>;
   guard?(bundle: string): Promise<{ finish(ms: number): Promise<void> }>;
-  template: Pick<BlanketTemplate, "profileRefusal" | "copyInto" | "lastVersion" | "markOff" | "packageFolder" | "generation">;
+  template: Pick<BlanketTemplate, "profileRefusal" | "copyInto" | "markOff" | "packageFolder" | "generation">;
   pkg: Pick<SharedPackageFolder, "beforeStart" | "ended">;
   /** The profile's member of the service's give-back watcher set (unit/mac-chrome.ts, GiveBackSet). */
   watcher: GiveBackMember;
@@ -168,7 +168,7 @@ export class MacProfileChrome {
     try {
       let port: number;
       try { port = await this.d.proxy.start(); } catch (e) { throw new Error(`the address proxy could not start (${errorKind(e)})`); }
-      quiet = askQuiet && this.quietRule(pre.app.version);
+      quiet = askQuiet && this.quietRule();
       // C11, the switches on the Mac: the profile jobs can run a job, so its Chrome has no window switch.
       try { launch = this.d.launch(this.paths.profile, proxyFlags(port), { quiet, windowSwitches: this.key !== JOBS }); } catch (e) { throw new Error(plain(e)); }
       const late = launch ? proxySwitchRefusal(launch.chromeArgs, REPO_CHROME) : null;
@@ -233,21 +233,15 @@ export class MacProfileChrome {
   // ------------------------------------------------------------------ the quiet start and the 15 s note
 
   /** C12, the Mac: the start may go with no window; else one log line of why not. */
-  private quietRule(version: string): boolean {
-    const why = this.windowWhy(version);
+  private quietRule(): boolean {
+    const why = this.windowWhy();
     if (why !== null) this.d.log(`profile ${this.key}: the start opens a window: ${why}`);
     return why === null;
   }
 
-  private windowWhy(version: string): string | null {
+  /** A Chrome version change is no case: the 15 s note (windowRestart) covers an update that turns the receiver off. */
+  private windowWhy(): string | null {
     if (this.windowUntilLink) return "no receiver linked on an earlier Chrome of the profile with no window, and none has linked since";
-    const own = lastVersion(this.paths.profile);
-    if (own !== null && own !== version) return "the start runs another Chrome version than the profile's last one";
-    if (own === null) {
-      const t = this.d.template.lastVersion();
-      if (t === null) return "the profile and the agent template have no last Chrome version";
-      if (t !== version) return "the start runs another Chrome version than the agent template's last one";
-    }
     return this.receiverWhy(true);
   }
 

@@ -19,10 +19,11 @@ import { MacProfileChrome, MAC_PROFILE_FLAGS_TEXT, type MacProfileChromeDeps } f
 import { REPO_CHROME } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import { windowSwitched } from "../src/service/unit/unit.ts";
-import { ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
+import { PROFILE_TEXT, ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { BLANKET_PACKAGE_FOLDER, macVersionStop, type MacStart } from "../src/service/unit/mac-chrome.ts";
+import { USE_RETRY_MS, useFailed } from "../src/service/unit/part.ts";
 import { ChromeUnit } from "../src/service/unit/unit.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -68,7 +69,7 @@ class FakeProxy implements BlanketProxy {
   listening() { return this.on; }
 }
 
-function rig(o: { argv?: (args: string[]) => string[]; none?: () => boolean; ready?: boolean; templateVersion?: string | null } = {}) {
+function rig(o: { argv?: (args: string[]) => string[]; none?: () => boolean; ready?: boolean } = {}) {
   const w = new World();
   const f = fakeMac(w, o);
   const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac }));
@@ -83,7 +84,7 @@ function rig(o: { argv?: (args: string[]) => string[]; none?: () => boolean; rea
     writeLoad(t.profile, pkgDir);
     writeFileSync(join(t.profile, "Default", "Preferences"), JSON.stringify({ profile: { name: "Template" } }));
     writeFileSync(join(t.profile, "Default", "Cookies"), "never copied");
-    if (o.templateVersion !== null) writeFileSync(join(t.profile, "Last Version"), `${o.templateVersion ?? VERSION}\n`);
+    writeFileSync(join(t.profile, "Last Version"), `${VERSION}\n`);
     assert.ok(t.refresh());
   };
   if (o.ready !== false) setUp();
@@ -119,9 +120,11 @@ const secureOf = (profile: string) => readFileSync(join(profile, "Default", "Sec
 const prefsOf = (profile: string) => JSON.parse(readFileSync(join(profile, "Default", "Preferences"), "utf8"));
 
 test("the start: open -n -g with the profile's user-data-dir, the agent Chrome's flags, the proxy's four flags before chrome_args, then about:blank; the main process held by pid and start time; the guard; the member ticks the pid; display() and xDisplay() are null", async () => {
-  const r = rig({ templateVersion: null });
+  const r = rig();
   try {
     const a = r.mk(A), c = r.mk(C);
+    // An earlier Chrome of a.b reached the 15 s note with no receiver, so this start opens a window.
+    await a.chrome.windowRestart({ gated: false });
     await a.chrome.start();
     await c.chrome.start();
     assert.equal(r.f.calls.length, 2);
@@ -131,7 +134,7 @@ test("the start: open -n -g with the profile's user-data-dir, the agent Chrome's
     assert.deepEqual(r.f.calls[0].args, [`--user-data-dir=${a.paths.profile}`, "--no-first-run", "--no-default-browser-check", "--disable-backgrounding-occluded-windows",
       "--silent-debugger-extension-api", "--lang=en-US", "--window-position=0,0", "--window-size=1280,900",
       `--proxy-server=socks5://127.0.0.1:${a.proxy.port}`, "--proxy-bypass-list=<-loopback>", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic",
-      "--force-dark-mode", "about:blank"], "about:blank: no last Chrome version to compare");
+      "--force-dark-mode", "about:blank"], "about:blank: the start opens a window");
     assert.deepEqual(r.f.calls[0].args.slice(r.f.calls[0].args.indexOf(flags[0]), r.f.calls[0].args.indexOf(flags[0]) + 6), [...flags, "--force-dark-mode", "about:blank"]);
     assert.equal(r.f.calls[0].bundle, APP);
     assert.ok(r.f.calls[1].args.includes(`--user-data-dir=${c.paths.profile}`) && proxyFlags(c.proxy.port).every((x) => r.f.calls[1].args.includes(x)));
@@ -145,7 +148,7 @@ test("the start: open -n -g with the profile's user-data-dir, the agent Chrome's
     assert.deepEqual(a.chrome.macApp(), { binary: CHROME_STABLE_BIN, bundle: APP });
     assert.equal(a.chrome.version(), VERSION);
     assert.deepEqual(r.hostFiles, [A, C]);
-    assert.ok(r.w.logs.includes(`profile ${A}: the start opens a window: the profile and the agent template have no last Chrome version`));
+    assert.ok(r.w.logs.includes(`profile ${A}: the start opens a window: no receiver linked on an earlier Chrome of the profile with no window, and none has linked since`));
     assert.ok(r.w.logs.includes(`profile ${A}: Google Chrome ${VERSION} started through open -n -g (pid ${main.pid})`));
     // A start of a running Chrome changes nothing; the stop ends it, the proxy and then the member stop, the folder stays.
     await a.chrome.start();
@@ -234,11 +237,11 @@ test("each refused start leaves no Chrome on the profile and the proxy stopped: 
   } finally { r.done(); }
 });
 
-test("the quiet start: a receiver loaded from agent-package-blanket, developer mode on and the profile's Last Version give --no-startup-window; a new copy takes the template's Last Version; another version, folder or developer mode off opens a window and logs why", async () => {
+test("the quiet start: a receiver loaded from agent-package-blanket and developer mode on give --no-startup-window, also at a Chrome version change and for a new copy of a template of another version or of none; another folder or developer mode off opens a window and logs why", async () => {
   const r = rig();
   try {
     const a = r.mk(A);
-    // A new copy: no Last Version of its own, the template's is the start's version.
+    // A new copy: no Last Version of its own.
     await a.chrome.start();
     assert.ok(r.f.calls[0].args.includes("--no-startup-window") && !r.f.calls[0].args.includes("about:blank"));
     // The order: --no-startup-window before the proxy's four flags and chrome_args (a "--" there ends Chrome's switches).
@@ -260,9 +263,11 @@ test("the quiet start: a receiver loaded from agent-package-blanket, developer m
       assert.ok(r.w.logs.includes(`profile ${A}: the start opens a window: ${why}`), why);
       assert.equal(a.chrome.startedQuiet(), false);
     };
+    // A Chrome version change opens no window: the 15 s note covers an update that turns the receiver off.
     writeFileSync(join(a.paths.profile, "Last Version"), "157.0.1.1");
-    await restart();
-    opens("the start runs another Chrome version than the profile's last one");
+    assert.ok((await restart()).includes("--no-startup-window"), "a version change");
+    assert.equal(a.chrome.startedQuiet(), true);
+    assert.ok(!r.w.logs.some((l) => l.includes("the start opens a window")), "no line of why");
     writeFileSync(join(a.paths.profile, "Last Version"), VERSION);
     const other = join(r.w.dir, "other-folder");
     mkdirSync(other);
@@ -276,12 +281,18 @@ test("the quiet start: a receiver loaded from agent-package-blanket, developer m
     await restart();
     opens("Chrome turned the receiver off in the profile");
     await a.chrome.stop("idle");
-    // A new copy of a template whose Last Version is older.
+    // A new copy of a template whose Last Version is older, and one of a template with no Last Version: no window.
     writeFileSync(join(r.t.profile, "Last Version"), "157.0.1.1");
     const c = r.mk(C);
     await c.chrome.start();
-    assert.ok(r.w.logs.includes(`profile ${C}: the start opens a window: the start runs another Chrome version than the agent template's last one`));
+    assert.ok(r.f.calls.at(-1)!.args.includes("--no-startup-window") && c.chrome.startedQuiet(), "a template of an older version");
+    rmSync(join(r.t.profile, "Last Version"));
+    const e = r.mk("e.f");
+    await e.chrome.start();
+    assert.ok(r.f.calls.at(-1)!.args.includes("--no-startup-window") && e.chrome.startedQuiet(), "a template with no Last Version");
+    assert.ok(!r.w.logs.some((l) => l.startsWith(`profile ${C}: the start opens a window`) || l.startsWith("profile e.f: the start opens a window")));
     await c.chrome.stop("idle");
+    await e.chrome.stop("idle");
   } finally { r.done(); }
 });
 
@@ -318,6 +329,43 @@ test("the 15 s note: windowRestart() starts a.b again with about:blank, and its 
     held = null;
     a.chrome.linked();
     await a.chrome.stop("idle"); await c.chrome.stop("idle");
+  } finally { r.done(); }
+});
+
+test("a start after a Chrome update: at a version change the profile's Chrome starts with no window; when no receiver links on it by the 15 s note, the part logs its 15 s line and the Chrome starts again with its window; the next start opens its window until a receiver links", async () => {
+  const r = rig();
+  try {
+    const port = new FakePort();
+    let hello = false;
+    const m = r.mk(A, { open: async (b, a) => { const code = await r.f.mac.open(b, a); if (hello) setImmediate(() => port.hello()); return code; } });
+    const part = new ProfilePart({
+      key: A, chrome: m.chrome, port, model: () => ({ notReady: () => (port.up && port.lines.length ? null : "not ready"), named: () => true }),
+      log: (l) => r.w.logs.push(l), event: () => {}, use: () => ({ inUse: true, quietFor: 0 }), idleMs: () => 600_000,
+      clock: () => r.w.now, wall: () => r.w.now, sleep: (ms) => r.w.sleep(ms),
+    });
+    // The profile's last Chrome ran 157; the update gives VERSION.
+    await m.chrome.start();
+    await m.chrome.stop("idle");
+    writeFileSync(join(m.paths.profile, "Last Version"), "157.0.1.1");
+    const calls = r.f.calls.length;
+    assert.equal(await part.wake(), useFailed(PROFILE_TEXT.noHello));
+    assert.ok(r.f.calls[calls].args.includes("--no-startup-window") && !r.f.calls[calls].args.includes("about:blank"), "the start at a version change has no window");
+    assert.ok(!r.w.logs.some((l) => l.startsWith(`profile ${A}: the start opens a window`)), "no line of why at that start");
+    assert.ok(r.w.logs.includes(`profile ${A}: no receiver linked on the Chrome with no window in 15 s; it starts again with its window, and later starts open one until a receiver links`));
+    assert.equal(r.f.calls[calls + 1].args.at(-1), "about:blank", "the 15 s note's restart opens its window");
+    assert.ok(!r.f.calls[calls + 1].args.includes("--no-startup-window"));
+    // The next start (after the failed start's retry time) opens its window; its receiver links, and the start after it
+    // has no window again.
+    r.w.now += USE_RETRY_MS;
+    hello = true;
+    assert.equal(await part.wake(), null);
+    assert.equal(r.f.calls.at(-1)!.args.at(-1), "about:blank");
+    assert.ok(r.w.logs.includes(`profile ${A}: the start opens a window: no receiver linked on an earlier Chrome of the profile with no window, and none has linked since`));
+    await part.shutdown();
+    hello = false;
+    await m.chrome.start();
+    assert.ok(r.f.calls.at(-1)!.args.includes("--no-startup-window") && m.chrome.startedQuiet(), "after the link the start has no window");
+    await m.chrome.stop("idle");
   } finally { r.done(); }
 });
 

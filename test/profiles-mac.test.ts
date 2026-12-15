@@ -315,7 +315,7 @@ test("two repos' scopes start two Chromes through open -n -g, each on its own pr
   for (const [i, k] of [[0, a], [1, c]] as const) {
     assert.equal(r.opens[i].bundle, APP);
     assert.equal(r.opens[i].args[0], `--user-data-dir=${join(r.state, "profiles", k.chrome.key, "profile")}`);
-    assert.ok(r.opens[i].args.includes("--no-startup-window"), "the template's Last Version: a quiet start");
+    assert.ok(r.opens[i].args.includes("--no-startup-window"), "a new copy of the template with its receiver loaded: a quiet start");
   }
   const portOf = (args: string[]) => args.find((x) => x.startsWith("--proxy-server="));
   assert.ok(portOf(r.opens[0].args) && portOf(r.opens[0].args) !== portOf(r.opens[1].args), "an address proxy of its own");
