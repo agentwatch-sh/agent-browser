@@ -4208,8 +4208,8 @@ test("the repo profiles: C12's part holds exactly the items of REPO_C12, in orde
   const now = REPO_C12.map(profilesNow);
   now.splice(now.findIndex((x) => x.startsWith("The stops.")) + 1, 0, profilesItem("The repo profiles on the Mac"));
   now.splice(now.findIndex((x) => x.startsWith("The remote items.")) + 1, 0, ...travelItem("The travel (the Mac profiles design, part 3).").split(TRAVEL_SUB_ITEM));
-  // The job window design: each item as JOB_WINDOW changed it.
-  const items = now.map(jobWindowNow);
+  // The job window design: each item as JOB_WINDOW changed it; then as UPDATE_START changed it.
+  const items = now.map((x) => updateStartNow(jobWindowNow(x)));
   for (const s of items) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${REPO_HEADING}`);
@@ -4799,13 +4799,13 @@ const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).r
 /** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */
 const profilesItem = (start: string) => travelNow(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
-test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly (as part 3's TRAVEL and the job window's JOB_WINDOW changed it), each new item in its place, and no replaced text; no board ID", () => {
+test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly (as part 3's TRAVEL, the job window's JOB_WINDOW and UPDATE_START changed it), each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(MAC_PROFILES.length, 33);
   for (const e of MAC_PROFILES) {
-    assert.ok(says(C12, programsNow(jobWindowNow(travelNow(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, updateStartNow(programsNow(jobWindowNow(travelNow(e.text))))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(jobWindowNow(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`))), `right after its item: ${MAC_PROFILES[at].why}`);
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(updateStartNow(jobWindowNow(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)))), `right after its item: ${MAC_PROFILES[at].why}`);
   assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(MAC_PROFILES), BOARD_ID);
 });
@@ -5246,6 +5246,30 @@ test("the moves that wait for no client connection: C12's `uses` says, in its it
   assert.ok(flat(C12).includes(`the upgrades that wait for the browser. ${flat(MOVE_CLIENTS[0].text)} - \`calls\` counts the scope's MCP tool calls`), "in the item `cdp`, before the item `calls`");
   assert.equal(flat(C12).split(flat(MOVE_CLIENTS[0].old)).length, 2, "the old sentence once, at the start of the new text");
   assert.doesNotMatch(JSON.stringify(MOVE_CLIENTS), BOARD_ID);
+});
+
+// A start after a Chrome update on the Mac: a triggered job's cold start right after an update (2026-12-15) opened a
+// window that served nothing, as its receiver linked 7 s later. The quiet start has no condition on the Chrome version
+// now; the 15 s rule covers an update that turns the receiver off. The fourth entry maps the end of MAC_PROFILES' pin.
+const UPDATE_START: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C12", why: "the Mac's quiet start: no condition on the start's Chrome version", old: "and developer mode is on; the start's Chrome version is the profile's `Last Version` (Chrome 158's first start after 157 turned the unpacked receiver off); and no Chrome that started with no window", text: "and developer mode is on; and no Chrome that started with no window" },
+  { file: "C12", why: "the Mac's quiet start: a start after a Chrome update goes with no window, and the 15 s rule covers an update that turns the receiver off", old: "and later starts open one until a receiver links`. A `start` of `kind: operator`, the start of a wanted Chrome", text: "and later starts open one until a receiver links`. A start after a Chrome update also goes with no window: this 15 s rule covers an update that turns the receiver off, as Chrome 158's first start after 157 did. A `start` of `kind: operator`, the start of a wanted Chrome" },
+  { file: "C12", why: "the Mac's quiet start: the blanket Chrome keeps its window for its part with no 15 s note, not for a missing `Last Version`", old: "The blanket Chrome on the Mac keeps its window at a use: its folder is made new from the template's two preference files, so it has no `Last Version`, and its part has no 15 s note.", text: "The blanket Chrome on the Mac keeps its window at a use: its part has no 15 s note." },
+  { file: "C12", why: "the Mac's quiet start: the end of the blanket Chrome's sentence, as MAC_PROFILES pins it", old: "and its part has no 15 s note.", text: "its part has no 15 s note." },
+  { file: "C12", why: "the repo profiles on the Mac: the quiet start takes no `Last Version` of the template", old: "with that folder and, for a profile with no `Last Version`, the template's `Last Version` in its place; each profile has its own 15 s note.", text: "with that folder; each profile has its own 15 s note." },
+];
+/** A text of an earlier part as it is now: each old text of UPDATE_START reads as its new text. */
+const updateStartNow = (t: string) => UPDATE_START.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("a start after a Chrome update on the Mac: C12 says each text of UPDATE_START exactly, each old text is gone, no `Last Version` and no version condition in the quiet start; no board ID", () => {
+  assert.equal(UPDATE_START.length, 5);
+  for (const e of UPDATE_START) {
+    assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  assert.ok(!says(C12, "`Last Version`"), "C12 names no `Last Version`");
+  assert.ok(!says(C12, "Chrome version is the profile's"), "the quiet start has no version condition");
+  assert.doesNotMatch(JSON.stringify(UPDATE_START), BOARD_ID);
 });
 
 // ---- The programs (the operator's approval, 2026-12-13) ----
