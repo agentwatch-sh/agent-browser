@@ -683,11 +683,10 @@ export class UnitPart implements ServicePart {
   /**
    * Why a start on the Mac opens its window although it asks for none, or null. Each case is one where Chrome would run
    * with no window and no receiver that links: then nothing opens a tab, and the operator's Load unpacked steps have no
-   * window to be done in. A Chrome version change: Chrome 158's first start after 157 turned the unpacked receiver off
-   * (the stub of 2026-11-24), after the read before the start.
+   * window to be done in. A Chrome version change is no case: an update can turn the receiver off after the read before
+   * the start (Chrome 158's first start after 157, the stub of 2026-11-24), and quietNoLink covers that at the 15 s note.
    */
   private quietRefusal(): string | null {
-    if (this.versionChange !== null) return "the start runs another Chrome version than the profile's last one";
     if (this.windowUntilLink) return "no receiver linked on an earlier agent Chrome with no window, and none has linked since";
     let why: ReturnType<typeof receiverLoaded>;
     try { why = receiverLoaded(this.o.paths.preferences, join(this.o.paths.state, PACKAGE_FOLDER), true); } catch { why = "unread"; }
