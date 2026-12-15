@@ -1005,9 +1005,9 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   assert.deepEqual(all, Array.from({ length: 32 }, (_, i) => i + 1).filter((i) => !gone.includes(i)), "each point once; O15, O18 and O21 are gone");
   assert.ok(says(C13, "O15, O18 and O21 are gone: the operator's answer (2026-12-03) removed the pace, the wait for a tab of the kind's site and the open-job limit."));
   assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O10", "O11", "O12", "O13", "O14", "O16", "O17", "O19",
-    "O20", "O22", "O23", "O24", "O25", "O26", "O27", "O28", "O29", "O31"]);
+    "O20", "O22", "O23", "O24", "O25", "O26", "O27", "O28", "O29", "O30", "O31"]);
   for (const c of decided) assert.ok(["the daemon lead", "the operator (2026-12-03)", "the caller's lead and the daemon lead", "this repository's lead"].includes(c[1]), c[0]);
-  assert.deepEqual(open.map((c) => c[0]), ["O30", "O32"]);
+  assert.deepEqual(open.map((c) => c[0]), ["O32"]);
   for (const c of open) assert.equal(c[1], "this repository's lead", c[0]);
   assert.ok(says(C13, "The open rows are work before the first live run of a kind on a box, not before this file's merge."));
   assert.equal(decided.find((c) => c[0] === "O28")?.[1], "the caller's lead and the daemon lead");
@@ -1482,9 +1482,9 @@ const JOB_DOWNLOAD_LINK: { file: string; why: string; old: string; text: string 
   {"file": "C13", "why": "the kinds of v1 on a Mac: a URL that C11 refuses for a page's new window, by its scheme or its length, ends the job popup_not_supported (its review)", "old": "a URL of a scheme that C11 refuses for a page's new window,", "text": "a URL that C11 refuses for a page's new window (its scheme, or more than 8,192 characters),"},
   {"file": "C13", "why": "the kinds of v1 on a Mac, the stated limit: the queue's property is non-enumerable (its review)", "old": "has one more property (the queue's, which no enumeration lists)", "text": "has one more property (the queue's, a non-enumerable one)"},
 ];
-/** A text of an earlier part as this change makes it: each old text of JOB_DOWNLOAD_LINK reads as its new text. */
+/** A text of an earlier part as this change makes it: each old text of JOB_DOWNLOAD_LINK, then of O30_MEASURED, reads as its new text. */
 function jobDownloadLinkNow(t: string): string {
-  return JOB_DOWNLOAD_LINK.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+  return o30MeasuredNow(JOB_DOWNLOAD_LINK.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 }
 
 test("a link with download on the Mac: C13 says the text of JOB_DOWNLOAD_LINK exactly, in the paragraph of the job's download from the network, and no replaced text; no board ID", () => {
@@ -1539,4 +1539,31 @@ test("the job's press on a Mac and the second press of More: C13 says each text 
 test("the job's press on a Mac: the code's bound of a move's answer is C13's", async () => {
   const { MOVE_ANSWER_MS } = await import("../src/service/jobs/page.ts");
   assert.ok(says(part(C13, "The kinds of v1."), `it waits at most ${MOVE_ANSWER_MS} ms for Chrome's answer of that move`), "the bound");
+});
+
+// ---- O30 decided: the Mac measurements (run 6 on the Mac Studio; the fallback box's run of 2026-12-15) ----
+// Each changed text of C13, exactly; each old text is gone. O30's row moved from the open points to the decided points
+// with its first three cells and its whole text; its second text is the row's new end.
+const O30_MEASURED: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C13", "why": "the two boxes: the fallback box's item points to O30, which records the measurement", "old": "The measurement that this start and the job window show no window in front is an open point (O30) before the live run on that box.", "text": "O30 (below) records the measurement that this start and the job window show no window in front."},
+  {"file": "C13", "why": "O30, decided: run 6 on the Mac Studio passed the fix; on the fallback box a job through the real service started the agent Chrome with no window; the first start after Chrome's update showed one window with no focus, and C12's start after a Chrome update", "old": "before any job uses the job window on a Mac |", "text": "before any job uses the job window on a Mac. Run 6 on the Mac Studio (the harness) passed the fix. On the fallback box, a MacBook with Google Chrome 159 (2026-12-15), a `linkedin.profile-pdf` job through the real service started the agent Chrome with no window (`--no-startup-window`): no agent window on the screen and the front app never the agent Chrome; the Dock showed a second Google Chrome while the agent Chrome ran. The job before it, the first start after Chrome's update from 158 to 159, showed one window on the screen until the idle stop, with no focus; C12 now has a start after a Chrome update go with no window too (its 15 s rule covers an update that turns the receiver off). |"},
+];
+/** A text of an earlier part as this change makes it: each old text of O30_MEASURED reads as its new text. */
+function o30MeasuredNow(t: string): string {
+  return O30_MEASURED.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+}
+
+test("O30 decided: C13 says each text of O30_MEASURED exactly, the sentence in the fallback box's item and the row's new end in O30's row of the decided points, and no replaced text; no board ID", () => {
+  assert.equal(O30_MEASURED.length, 2);
+  for (const e of O30_MEASURED) {
+    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  assert.ok(says(part(C13, "The two boxes"), `the job waits \`browser_starting\`. ${O30_MEASURED[0].text}`), "in the item of the fallback box");
+  const o30 = rows(C13, "| # | Who decided | Point | The decision |").find((c) => c[0] === "O30");
+  assert.ok(o30, "O30 is a decided point");
+  assert.deepEqual(o30.slice(0, 3), ["O30", "this repository's lead", "The fallback box has the operator's screen: a job there opens no window in front and takes no focus"]);
+  assert.ok(`${o30[3]} |`.endsWith(flat(O30_MEASURED[1].text)), "the row's new end, in O30's row");
+  assert.ok(o30[3].startsWith("The job waits `browser_starting` while the agent browser starts; a measurement that this start shows no window, before the live run on that box."), "the row's present text stays");
+  assert.doesNotMatch(JSON.stringify(O30_MEASURED), TRAVEL_BOARD_ID);
 });
