@@ -55,6 +55,15 @@ export const PROFILE_VERSION_EVERY_MS = 60_000;
 export const PROFILE_SESSION_READ_MS = 2_000;
 /** C12, the session cookies across a stop: the set at the next start has at most 5 s. */
 export const PROFILE_SESSION_SET_MS = 5_000;
+/** The Mac's read (the Mac kit): the minimized fetch window alone can take up to 2 s (20 reads 100 ms apart). */
+export const PROFILE_SESSION_READ_MS_MAC = 8_000;
+/** The Mac's set (the Mac kit). */
+export const PROFILE_SESSION_SET_MS_MAC = 10_000;
+/**
+ * C12: a set that runs out holds the start until its own end, at most this long more, so it never lands in Chrome after
+ * the start's set_scopes or a send's import.
+ */
+export const PROFILE_SESSION_SET_LATE_MS = 10_000;
 
 /**
  * `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. `quiet`: a travel's
@@ -184,9 +193,10 @@ export type ProfileKit = {
   newerVersion?: () => string | null;
   /**
    * C12, the session cookies across a stop: the running Chrome's cookies of its default context, and a set of cookies
-   * into it, both through the profile's model (session-cookies.ts). A travel's kit has none.
+   * into it, both through the profile's model (session-cookies.ts). A travel's kit has none. `readMs` and `setMs`: the
+   * bounds of each call, PROFILE_SESSION_READ_MS and PROFILE_SESSION_SET_MS when absent (Linux); the Mac kit gives the Mac's.
    */
-  sessionCookies?: { read(waitMs: number): Promise<CdpCookie[]>; set(cookies: readonly CdpCookie[], waitMs: number): Promise<void> };
+  sessionCookies?: { read(waitMs: number): Promise<CdpCookie[]>; set(cookies: readonly CdpCookie[], waitMs: number): Promise<void>; readMs?: number; setMs?: number };
 };
 
 /**
@@ -754,13 +764,18 @@ export class ProfilePart {
 
   // ------------------------------------------------------------------ the session cookies across a stop
 
-  /** `f` within `ms` on the part's clock, while `alive`: its value, or why not. A late answer is dropped. */
-  private async within<T>(f: (ms: number) => Promise<T>, ms: number, alive: () => boolean = () => true): Promise<{ ok: true; value: T } | { ok: false; why: string }> {
+  /** One call of the session cookies: `ended()` gives its result once its own promise has settled, else null. */
+  private begin<T>(f: () => Promise<T>): { run: Promise<void>; ended: () => { ok: true; value: T } | { ok: false; why: string } | null } {
     const box: { r: { ok: true; value: T } | { ok: false; why: string } | null } = { r: null };
-    const run = Promise.resolve().then(() => f(ms)).then((value) => { box.r = { ok: true, value }; }, (e) => { box.r = { ok: false, why: cookieWhy(e) }; });
+    const run = Promise.resolve().then(f).then((value) => { box.r = { ok: true, value }; }, (e) => { box.r = { ok: false, why: cookieWhy(e) }; });
+    return { run, ended: () => box.r };
+  }
+
+  /** Waits for `call`'s end at most `ms` on the part's clock, while `alive`: true when it ended. */
+  private async waitEnd(call: { run: Promise<void>; ended: () => unknown }, ms: number, alive: () => boolean): Promise<boolean> {
     const end = this.clock() + ms;
-    while (box.r === null && alive() && this.clock() < end) await Promise.race([run, this.sleep(50)]);
-    return box.r ?? { ok: false, why: `no answer in ${ms / 1000} s` };
+    while (call.ended() === null && alive() && this.clock() < end) await Promise.race([call.run, this.sleep(50)]);
+    return call.ended() !== null;
   }
 
   private keptText(): string { return this.kept === null || this.kept.length === 0 ? "none are kept" : `the ${this.kept.length} kept before stay`; }
@@ -775,7 +790,11 @@ export class ProfilePart {
       return;
     }
     if (!this.o.port.isUp()) { this.o.log(`profile ${this.key}: its session cookies are not read before the stop (the extension is not linked); ${this.keptText()}`); return; }
-    const r = await this.within((ms) => io.read(ms), PROFILE_SESSION_READ_MS);
+    const ms = io.readMs ?? PROFILE_SESSION_READ_MS;
+    const call = this.begin(() => io.read(ms));
+    // A read that runs out is not waited for: a late Storage.getCookies changes nothing, and its Chrome stops next.
+    await this.waitEnd(call, ms, () => true);
+    const r = call.ended() ?? { ok: false, why: `no answer in ${ms / 1000} s` };
     if (!r.ok || !Array.isArray(r.value)) {
       this.o.log(`profile ${this.key}: its session cookies could not be read before the stop (${r.ok ? "no list of cookies" : r.why}); ${this.keptText()}`);
       return;
@@ -788,11 +807,20 @@ export class ProfilePart {
   private async setKept(still: () => boolean): Promise<void> {
     const io = this.o.sessionCookies, kept = this.kept;
     if (io && kept !== null && kept.length > 0) {
-      const r = await this.within((ms) => io.set(kept, ms), PROFILE_SESSION_SET_MS, still);
+      const ms = io.setMs ?? PROFILE_SESSION_SET_MS, n = kept.length;
+      const call = this.begin(() => io.set(kept, ms));
+      let late = false;
+      if (!(await this.waitEnd(call, ms, still)) && still()) {
+        // The bound drops a late answer, not the command: Chrome can still run it, so no set_scopes or import goes before its end.
+        late = true;
+        await this.waitEnd(call, PROFILE_SESSION_SET_LATE_MS, still);
+      }
       // A stop during the set: the set stays for the next start.
       if (!still()) return;
-      this.o.log(r.ok ? `profile ${this.key}: set the ${kept.length} session cookies kept from its last stop`
-        : `profile ${this.key}: the ${kept.length} session cookies kept from its last stop could not be set (${r.why})`);
+      const r = call.ended(), bound = ms / 1000;
+      this.o.log(r === null ? `profile ${this.key}: the ${n} session cookies kept from its last stop could not be set (no answer in ${bound} s, and no end of the set ${PROFILE_SESSION_SET_LATE_MS / 1000} s later); the start goes on`
+        : r.ok ? `profile ${this.key}: set the ${n} session cookies kept from its last stop${late ? `, after its ${bound} s bound (the start waited for the set's end)` : ""}`
+        : `profile ${this.key}: the ${n} session cookies kept from its last stop could not be set (${late ? `no answer in ${bound} s; the start waited for the set's end` : r.why})`);
     }
     this.setDue = false;
   }

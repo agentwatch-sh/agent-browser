@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
-import { FIRST_USE_TEXT, ProfileBoxCause, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
+import { FIRST_USE_TEXT, ProfileBoxCause, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
 import { ProfileChrome } from "../src/service/profiles/chrome.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
 import type { HeldAnswer } from "../src/service/starts-held.ts";
@@ -93,11 +93,14 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; hel
   const events: ProfileEvent[] = [], logs: string[] = [];
   const losses = new Map<string, { domain: string; at: string; imported: string }[]>();
   const box = { cause: (): string | null => null, takes: true };
+  /** after(): each runs once when the fake clock reaches its time. */
+  const timers: { at: number; f: () => void }[] = [];
+  const fire = () => { for (const t of timers.filter((x) => x.at <= now)) { timers.splice(timers.indexOf(t), 1); t.f(); } };
   const reg = new Profiles({
     cookieLoss: (key) => losses.get(key) ?? [],
     boxCause: () => box.cause(), takes: () => box.takes, ...(o.held ? { held: o.held } : {}), ...(o.boxCheck ? { boxCheck: o.boxCheck } : {}), ...(o.away ? { away: o.away } : {}),
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
-    sleep: async () => { now += 50; await settle(); }, helloWaitMs: o.helloWaitMs ?? 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
+    sleep: async () => { now += 50; fire(); await settle(); }, helloWaitMs: o.helloWaitMs ?? 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
     use: (key) => {
       const t = traffic.get(key);
@@ -121,7 +124,8 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; hel
   const failedClosed: ("on" | "off")[] = [];
   reg.onFailedClosed((s) => failedClosed.push(s));
   const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
-  return { reg, kit, uses, quiet, message: (key: string) => { traffic.set(key, now); }, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, failedClosed, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+  return { reg, kit, uses, quiet, message: (key: string) => { traffic.set(key, now); }, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, failedClosed, advance: (ms: number) => { now += ms; fire(); }, now: () => now,
+    after: (ms: number, f: () => void) => { timers.push({ at: now + ms, f }); }, done: () => reg.shutdown() };
 }
 
 test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
@@ -1497,20 +1501,38 @@ test("a quiet start leaves a failed start's 10 s answer, and a quiet start that 
 const SID = { name: "made-up-sid", value: "made-up-sid-value", domain: "suno.example", path: "/", secure: true, httpOnly: true, session: true };
 const KEEP = { name: "made-up-keep", value: "made-up-keep-value", domain: ".suno.example", path: "/", secure: true, httpOnly: false, session: false, expires: 2_000_000_000 };
 
-/** A jar for `key` behind its kit's sessionCookies; set before the key's first r.kit. */
-function jarFor(r: ReturnType<typeof rig>, key: string) {
+/**
+ * A jar for `key` behind its kit's sessionCookies; set before the key's first r.kit. `slow`: that call answers after `ms`
+ * on the rig's clock (a set lands in the jar then). `landed`: the port's ops before each set that landed. `mac`: the Mac
+ * kit's bounds.
+ */
+function jarFor(r: ReturnType<typeof rig>, key: string, o: { mac?: boolean } = {}) {
   const jar = { cookies: [] as any[], reads: 0, sets: [] as string[][], readFail: null as string | null, setFail: null as string | null, hang: null as "read" | "set" | null, setAt: [] as number[],
+    slow: null as { op: "read" | "set"; ms: number } | null, landed: [] as string[][], waits: [] as number[],
     /** A site sets a cookie: one of the same name goes. */
     put: (...cs: any[]) => { for (const c of cs) jar.cookies = [...jar.cookies.filter((x) => x.name !== c.name), structuredClone(c)]; } };
+  const land = (cookies: readonly any[]) => {
+    jar.landed.push(r.kit(key).port.requests.map((q) => q.op));
+    jar.sets.push(cookies.map((c) => c.name));
+    for (const c of cookies) jar.cookies = [...jar.cookies.filter((x) => x.name !== c.name), structuredClone(c)];
+  };
   r.extras.set(key, { sessionCookies: {
-    read: async () => { jar.reads++; if (jar.hang === "read") return new Promise(() => {}); if (jar.readFail) throw new Error(jar.readFail); return structuredClone(jar.cookies); },
-    set: async (cookies) => {
-      jar.setAt.push(r.kit(key).port.pushes().length);
+    read: async (ms) => {
+      jar.reads++; jar.waits.push(ms);
+      if (jar.hang === "read") return new Promise(() => {});
+      if (jar.readFail) throw new Error(jar.readFail);
+      const now = structuredClone(jar.cookies), slow = jar.slow;
+      return slow?.op === "read" ? new Promise((res) => r.after(slow.ms, () => res(now))) : now;
+    },
+    set: async (cookies, ms) => {
+      jar.setAt.push(r.kit(key).port.pushes().length); jar.waits.push(ms);
       if (jar.hang === "set") return new Promise(() => {});
       if (jar.setFail) throw new Error(jar.setFail);
-      jar.sets.push(cookies.map((c) => c.name));
-      for (const c of cookies) jar.cookies = [...jar.cookies.filter((x) => x.name !== c.name), structuredClone(c)];
+      const slow = jar.slow;
+      if (slow?.op === "set") return new Promise((res) => r.after(slow.ms, () => { land(cookies); res(); }));
+      land(cookies);
     },
+    ...(o.mac ? { readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC } : {}),
   } });
   const k = r.kit(key);
   const stop = k.chrome.stop.bind(k.chrome), crash = k.chrome.crash.bind(k.chrome);
@@ -1690,6 +1712,101 @@ test("the session cookies across a stop: a program's removal drops them, so its 
     assert.equal(await r.reg.wake(P), null);
     assert.deepEqual(again.jar.sets, [], "the removal dropped them");
     assert.ok(r.logs.includes(`profile ${P}: the profile's removal drops the 1 session cookies kept from its last stop`), r.logs.join("\n"));
+    noCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+/** The last log line of the start's set of the kept session cookies. */
+const setLine = (logs: string[]) => logs.filter((l) => l.includes("session cookies kept from its last stop") && !l.includes("Chrome stops before")).at(-1);
+
+test("the session cookies across a stop: the Mac kit's bounds (the read 8 s, the set 10 s) and Linux's (2 s, 5 s): a read that answers after 3 s is kept on a Mac part and runs out on a Linux part; a set that answers after 6 s is in time on a Mac part, and runs out on a Linux part, whose start waits for its end", async () => {
+  for (const mac of [true, false]) {
+    const r = rig(), w = mac ? "a Mac part" : "a Linux part";
+    try {
+      const { jar, k } = jarFor(r, A, { mac });
+      assert.equal(await r.reg.wake(A), null);
+      jar.put(SID);
+      jar.slow = { op: "read", ms: 3_000 };
+      const t0 = r.now();
+      await r.reg.stopAll("stop");
+      const took = r.now() - t0;
+      assert.equal(k.chrome.running(), false, `${w}: the stop`);
+      assert.ok(mac ? took >= 3_000 && took <= 3_100 : took <= 2_100, `${w}: the stop waited ${took} ms for the read`);
+      jar.slow = null;
+      assert.equal(await r.reg.wake(A), null);
+      assert.deepEqual(jar.sets, mac ? [[SID.name]] : [], `${w}: the read that answered after 3 s`);
+      assert.ok(r.logs.includes(mac ? `profile ${A}: kept 1 session cookies in memory for its next start` : `profile ${A}: its session cookies could not be read before the stop (no answer in 2 s); none are kept`), r.logs.join("\n"));
+      // A set that answers after 6 s.
+      jar.put(SID);
+      await r.reg.stopAll("stop");
+      jar.slow = { op: "set", ms: 6_000 };
+      const ops = k.port.requests.map((q) => q.op), t1 = r.now();
+      assert.equal(await r.reg.wake(A), null);
+      assert.ok(r.now() - t1 >= 6_000, `${w}: the start waited for the set`);
+      assert.deepEqual(jar.landed.at(-1), ops, `${w}: the set landed before the start's set_scopes`);
+      assert.equal(setLine(r.logs), mac ? `profile ${A}: set the 1 session cookies kept from its last stop`
+        : `profile ${A}: set the 1 session cookies kept from its last stop, after its 5 s bound (the start waited for the set's end)`, r.logs.join("\n"));
+      assert.deepEqual(jar.waits, mac ? [8_000, 10_000, 8_000, 10_000] : [2_000, 2_000, 5_000], `${w}: each call's own bound`);
+      noCookieInLogs(r.logs);
+    } finally { await r.done(); }
+  }
+});
+
+test("the session cookies across a stop: a set that runs out (no answer in 5 s) and lands later holds the start until its end, so it lands before the start's set_scopes and before a send's import", async () => {
+  const r = rig();
+  try {
+    const { jar, k } = jarFor(r, A);
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    jar.put(SID);
+    await r.reg.stopAll("stop");
+    jar.slow = { op: "set", ms: 6_000 };
+    const ops = k.port.requests.map((q) => q.op);
+    // A send (wiring.ts, sendOne): its start with no use, then its import.
+    assert.equal(await r.reg.wake(A, { use: false }), null);
+    await k.port.request("import", { state: {} });
+    // A set that the start did not wait for lands here, after both.
+    r.advance(PROFILE_SESSION_SET_LATE_MS);
+    assert.deepEqual(jar.landed, [ops], "the set landed before the start's set_scopes and the send's import");
+    assert.deepEqual(k.port.requests.map((q) => q.op).slice(ops.length), ["set_scopes", "import"]);
+    assert.equal(setLine(r.logs), `profile ${A}: set the 1 session cookies kept from its last stop, after its 5 s bound (the start waited for the set's end)`);
+    await r.reg.release(A);
+    noCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the session cookies across a stop: a set that never ends holds the start at most 10 s past its own 5 s, then the start goes on with one line and is ready; a stop during that hold keeps the set for the next start", async () => {
+  const r = rig();
+  try {
+    const { jar, k } = jarFor(r, A);
+    assert.equal(await r.reg.wake(A), null);
+    jar.put(SID);
+    await r.reg.stopAll("stop");
+    jar.hang = "set";
+    const pushes = k.port.pushes().length, t0 = r.now();
+    assert.equal(await r.reg.wake(A), null, "the start goes on");
+    const took = r.now() - t0;
+    assert.ok(took >= 5_000 + PROFILE_SESSION_SET_LATE_MS && took <= 5_000 + PROFILE_SESSION_SET_LATE_MS + 300, `the hold's cap: ${took} ms`);
+    assert.equal(k.port.pushes().length, pushes + 1, "the start's set_scopes after the cap");
+    assert.equal(r.reg.of(A).state(), "ready");
+    assert.equal(setLine(r.logs), `profile ${A}: the 1 session cookies kept from its last stop could not be set (no answer in 5 s, and no end of the set 10 s later); the start goes on`);
+    // A stop during the hold (past the set's 5 s): the set stays for the next start.
+    jar.hang = null;
+    jar.put(SID);
+    await r.reg.stopAll("stop");
+    jar.hang = "set";
+    const t1 = r.now();
+    const waking = r.reg.wake(A);
+    await until(() => r.now() - t1 > 6_000);
+    assert.ok(r.now() - t1 < 5_000 + PROFILE_SESSION_SET_LATE_MS, "in the hold");
+    const reads = jar.reads;
+    await r.reg.stopAll("stop");
+    assert.equal(await waking, null);
+    assert.equal(jar.reads, reads, "no read before that stop");
+    assert.ok(r.logs.includes(`profile ${A}: its Chrome stops before its start set the 1 session cookies kept from its last stop; they stay for its next start`), r.logs.join("\n"));
+    jar.hang = null;
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(jar.sets, [[SID.name]], "the start after it sets them");
     noCookieInLogs(r.logs);
   } finally { await r.done(); }
 });
