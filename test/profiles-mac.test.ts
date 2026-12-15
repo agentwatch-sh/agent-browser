@@ -872,3 +872,36 @@ test("the session cookies across a stop on the Mac with the receiver's ops: the 
   assert.deepEqual(tab, [], "no own-tab command: no fetch window on the Mac");
   assert.ok(!r.logs.some((l) => l.includes(SESSION.name) || l.includes(SESSION.value)), "no log line names the cookie");
 });
+
+test("the session cookies across a stop on the Mac: the kit of the profile jobs, and of a travel, has no session-cookie calls (no read at a stop, no set at a start, no own-tab or op call), while a repo profile's kit has them", async (t) => {
+  // Names and values are made up.
+  const SESSION = { name: "made-up-mac-jobs-sid", value: "made-up-mac-jobs-sid-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: false, sameSite: "lax", session: true };
+  const TRAVEL = "t-0123456789abcdef";
+  const made: string[] = [], calls: [string, string][] = [];
+  const r: Rig = await rig(t, { sessionCookies: (key) => {
+    made.push(key);
+    const own = { call: async (op: string): Promise<any> => { calls.push([key, op]); throw new Error("no own tab in this test"); }, fetchEnd: async () => { calls.push([key, "fetch_end"]); return {}; } };
+    const port = {
+      features: () => new Set([SESSION_COOKIES_FEATURE]),
+      request: async (op: string, body: Record<string, unknown>) => {
+        calls.push([key, op]);
+        return op === "session_cookies_read" ? { cookies: [{ ...SESSION }] } : { set: (body.cookies as unknown[]).length, failed: 0 };
+      },
+    };
+    return sessionCookieCalls(() => own, () => port, true);
+  } });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(JOBS), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  await r.registry.stopAll("stop");
+  assert.equal(await r.registry.wake(JOBS), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.deepEqual(calls, [[A, "session_cookies_read"], [A, "session_cookies_set"]], "only the repo profile reads and sets");
+  assert.ok(r.logs.includes(`profile ${A}: kept 1 session cookies in memory for its next start`), r.logs.join("\n"));
+  assert.ok(!r.logs.some((l) => l.startsWith(`profile ${JOBS}: `) && l.includes("session cookies")), r.logs.join("\n"));
+  // A travel's kit, made but not started.
+  r.registry.of(TRAVEL);
+  assert.deepEqual([JOBS, TRAVEL, A].map((key) => "sessionCookies" in r.kits.get(key)!), [false, false, true]);
+  assert.deepEqual(made, [A], "the kit asks for the calls only for the repo profile");
+});
