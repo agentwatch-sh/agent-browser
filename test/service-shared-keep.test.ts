@@ -11,7 +11,7 @@ import { COOKIES_KEEP_FEATURE, SESSION_COOKIES_FEATURE, sessionCookieCalls, type
 import { DISK_KEEP_EVERY_MS, DISK_KEEP_SHUTDOWN_MS, DISK_KEEP_SHUTDOWN_MS_MAC, keepEnd, keepEnds, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC } from "../src/service/profiles/part.ts";
 import type { CdpCookie } from "../src/service/profiles/seed.ts";
 import { ReceiverError } from "../src/service/receiver.ts";
-import { SharedKeep } from "../src/service/unit/shared-keep.ts";
+import { keptChrome, SharedKeep, writesBeforeStop } from "../src/service/unit/shared-keep.ts";
 import { UnitPart, type StopWhy } from "../src/service/unit/part.ts";
 import { Owner, type UnitState } from "../src/service/unit/owner.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
@@ -51,10 +51,11 @@ const setDetail = (c: Record<string, any>) => ({
 /**
  * The keep with its fakes. `recv.fail` refuses that op with a text that quotes a cookie, `recv.hang` never answers it,
  * `recv.hold` answers it (its cookies taken at the call) only at `recv.release()`. `t.auto`: each wait of the keep moves
- * the clock. `keep: false`: no cookies_keep in the hello; `box: false`: no box known; `mac`: the Mac's bounds.
+ * the clock by 50 ms, and then `t.hook` runs before the wait ends. `keep: false`: no cookies_keep in the hello; `box:
+ * false`: no box known; `mac`: the Mac's bounds.
  */
 function keepRig(o: { keep?: boolean; box?: boolean; mac?: boolean } = {}) {
-  const t = { now: 0, auto: false };
+  const t = { now: 0, auto: false, hook: null as (() => Promise<void>) | null };
   const jar = new FakeJar();
   const ops: { op: string; body: any; wait: number }[] = [];
   const logs: string[] = [];
@@ -88,7 +89,7 @@ function keepRig(o: { keep?: boolean; box?: boolean; mac?: boolean } = {}) {
   const io = { ...sessionCookieCalls(() => null, () => port, true, (l) => logs.push(`shared profile: ${l}`)), ...(o.mac ? { readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC, shutdownMs: DISK_KEEP_SHUTDOWN_MS_MAC } : {}) };
   const keep = new SharedKeep({
     io, chrome: () => st.chrome, up: () => st.up, boxCookie: () => (st.box ? boxOwn : null), log: (l) => logs.push(l),
-    clock: () => t.now, wall: () => T0 + t.now, sleep: () => new Promise((r) => setImmediate(() => { if (t.auto) t.now += 50; r(undefined); })),
+    clock: () => t.now, wall: () => T0 + t.now, sleep: () => new Promise((r) => setImmediate(async () => { if (t.auto) t.now += 50; await t.hook?.(); r(undefined); })),
   });
   const of = (name: string) => jar.cookies.find((c) => c.name === name);
   const cookieOps = () => ops.map((q) => q.op);
@@ -275,30 +276,127 @@ test("the service's own stop: one write within 2 s (8 s with the Mac's bounds), 
   assert.deepEqual([DISK_KEEP_SHUTDOWN_MS, DISK_KEEP_SHUTDOWN_MS_MAC], [2_000, 8_000]);
 });
 
+test("a stop waits for the keep's lock at most the write's own bound (7 s, 18 s with the Mac's bounds): behind a send's import that never answers it goes on with no write and one log line; a lock that comes in time gets the write; the fail-closed watch's stop never waits and never writes", async () => {
+  for (const [mac, bound] of [[false, 7_000], [true, 18_000]] as const) {
+    const r = keepRig({ mac });
+    r.jar.cookies = [{ ...SID }];
+    r.t.auto = true;
+    void r.keep.sendImport(() => new Promise(() => {}));
+    await r.keep.beforeStop("stop");
+    assert.ok(r.t.now >= bound && r.t.now <= bound + 100, `${mac ? "Mac" : "Linux"}: the stop waited ${r.t.now} ms`);
+    assert.deepEqual(r.ops, [], "no write");
+    assert.deepEqual(r.logs, [`shared profile: its cookies were not written to disk before its Chrome stops (stop) (the lock did not come in ${bound / 1000} s); the next write tries again`]);
+    const at = r.t.now;
+    await r.keep.beforeStop("watch");
+    assert.deepEqual([r.t.now, r.ops.length, r.logs.length], [at, 0, 1], "the watch's stop: at once, with no write");
+  }
+  const w = keepRig();
+  w.jar.cookies = [{ ...SID }];
+  await w.keep.beforeStop("watch");
+  assert.deepEqual(w.ops, [], "the watch's stop writes nothing, also with the lock free");
+  const r = keepRig();
+  r.jar.cookies = [{ ...SID }];
+  let answer!: (v: string) => void;
+  const send = r.keep.sendImport(() => new Promise<string>((res) => { answer = res; }));
+  const stop = r.keep.beforeStop("stop");
+  await settle();
+  assert.deepEqual(r.ops, [], "the stop waits behind the import");
+  answer("counts");
+  assert.equal(await send, "counts");
+  await stop;
+  assert.deepEqual(r.cookieOps(), ["session_cookies_read", "session_cookies_set", "session_cookies_read", "session_cookies_set"], "the import's write, then the stop's");
+  assert.equal(r.logs.at(-1), "shared profile: wrote the 1 cookies that it keeps on disk, each with the end 2027-01-16T00:00:00Z (before its Chrome stops (stop))");
+  noCookieInLogs([...r.logs, ...w.logs]);
+});
+
+test("the service's own stop: a step that gets the lock when the bound has run out reads nothing and logs no failure", async () => {
+  const r = keepRig();
+  r.jar.cookies = [{ ...SID }];
+  r.t.auto = true;
+  let free: (() => void) | null = null;
+  void r.keep.lock(() => new Promise<void>((res) => { free = res; }));
+  // The lock frees at the tick that reaches the bound, before the stop's own wait sees that tick.
+  r.t.hook = async () => { if (r.t.now >= DISK_KEEP_SHUTDOWN_MS && free) { free(); free = null; await settle(5); } };
+  await r.keep.shutdownWrite();
+  await settle();
+  assert.deepEqual(r.ops, []);
+  assert.deepEqual(r.logs, []);
+});
+
+test("the 10 min turn: a Chrome that changes between the turn's read and its set gets no set, with one line of counts", async () => {
+  const r = keepRig();
+  try {
+    r.jar.cookies = [{ ...SID }];
+    r.keep.turn();
+    r.t.now += DISK_KEEP_EVERY_MS;
+    r.recv.hold = "session_cookies_read";
+    r.keep.turn();
+    await settle();
+    r.st.chrome = "200:9";
+    r.recv.release!();
+    await settle();
+    assert.deepEqual(r.cookieOps(), ["session_cookies_read"], "no set");
+    assert.equal(r.of(SID.name)?.session, true);
+    assert.deepEqual(r.logs, ["shared profile: its cookies were not written to disk at its 10 min turn (another Chrome or none runs since the read; the 1 cookies of the read are not set); the next write tries again"]);
+    noCookieInLogs(r.logs);
+  } finally { r.recv.release?.(); }
+});
+
+test("the service's wiring: the keep's Chrome is none while a repo profile's copy runs in the shared Chrome, none for a service that no longer owns the unit, and none with no Chrome; the service's stop runs the shared write and the profiles' writes together", async () => {
+  const unit = (running: boolean) => ({ running: () => running, chromeId: () => (running ? { pid: 42, start: 7 } : null) });
+  assert.equal(keptChrome({ copying: false, unit: unit(true) }, true), "42:7");
+  assert.equal(keptChrome({ copying: true, unit: unit(true) }, true), null, "the copy's Chrome");
+  assert.equal(keptChrome({ copying: false, unit: unit(true) }, false), null, "no owner");
+  assert.equal(keptChrome({ copying: false, unit: unit(false) }, true), null, "no Chrome");
+  assert.equal(keptChrome(null, true), null, "no unit");
+  const began: string[] = [];
+  const ends: (() => void)[] = [];
+  const held = (name: string) => () => { began.push(name); return new Promise<void>((res) => { ends.push(res); }); };
+  let over = false;
+  const both = writesBeforeStop({ writeBeforeStop: held("profiles") }, { shutdownWrite: held("shared") }).then(() => { over = true; });
+  await settle();
+  assert.deepEqual(began.sort(), ["profiles", "shared"], "both began before either ended");
+  ends[0]();
+  await settle();
+  assert.equal(over, false, "the stop waits for both");
+  ends[1]();
+  await both;
+  await writesBeforeStop(null, undefined);
+});
+
 // ------------------------------------------------------------------ the unit part's stops
 
 const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
 const CONFIG = { enabled: true, control: true, chrome_bin: "/usr/bin/chromium", chrome_args: [] };
+/** Real time: only for what the unit part's own loop (its 5 ms naps) or a call that returns nothing does. */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** The unit part on the fake world with a keep that records each beforeStop at its end: its kind, and whether Chrome still ran and the unit's lock was held. */
-async function unitRig(o: { watchLimitMs?: number } = {}) {
+/**
+ * The unit part on the fake world. By default its keep is a fake that records each beforeStop at its end (after a wait
+ * on the world's clock): its kind, and whether Chrome still ran and the unit's lock was held. `real`: the real keep on
+ * the world's clock, with a stub of the receiver's ops that counts its calls.
+ */
+async function unitRig(o: { watchLimitMs?: number; real?: boolean } = {}) {
   const w = new World();
   const tools = new FakeTools();
   const logs: string[] = [];
   const calls: { why: StopWhy; alive: boolean; locked: boolean }[] = [];
+  const io = { calls: 0, read: async () => { io.calls++; return []; }, set: async () => { io.calls++; return { set: 0, failed: 0 }; }, keeps: () => true };
   let part!: UnitPart;
-  const keep = {
+  const fake = {
     turns: 0, throws: false,
     async beforeStop(why: StopWhy) {
       const id = part.unit.chromeId();
-      // A write takes time: the stop must wait for its end.
-      await sleep(20);
+      await w.sleep(20);
       calls.push({ why, alive: id !== null && w.alive(id.pid), locked: part.unit.locked });
-      if (keep.throws) throw new Error("made-up");
+      if (fake.throws) throw new Error("made-up");
     },
-    turn() { keep.turns++; },
+    turn() { fake.turns++; },
   };
+  const real = o.real ? new SharedKeep({
+    io, chrome: () => keptChrome(part, true), up: () => true, boxCookie: () => () => false, log: (l) => logs.push(l),
+    clock: () => w.now, wall: () => T0 + w.now, sleep: (ms) => w.sleep(ms),
+  }) : null;
   part = new UnitPart({
     paths: w.paths, procs: w.procs, tools, log: (l) => logs.push(l),
     owner: new Owner(async () => ACTIVE, (l) => logs.push(l)),
@@ -307,7 +405,7 @@ async function unitRig(o: { watchLimitMs?: number } = {}) {
     clock: () => w.now, wall: () => T0 + w.now,
     superviseMs: 10, watchMs: 5, watchLimitMs: o.watchLimitMs ?? 100 * 3_600_000, firstCheckMs: 100 * 3_600_000,
     use: { now: () => [], quietFor: () => Infinity },
-    keep,
+    keep: real ?? fake,
   });
   await part.begin();
   part.onConfig(CONFIG);
@@ -316,7 +414,7 @@ async function unitRig(o: { watchLimitMs?: number } = {}) {
     return w.named("chromium")[0].pid;
   };
   const gone = async (pid: number) => { for (let i = 0; i < 400 && w.alive(pid); i++) await sleep(5); assert.equal(w.alive(pid), false, "Chrome stopped"); };
-  return { w, part, logs, calls, keep, start, gone, close: async () => { await part.stop(); w.close(); } };
+  return { w, part, logs, calls, keep: fake, real, io, start, gone, close: async () => { await part.stop(); w.close(); } };
 }
 
 test("each stop of the shared Chrome by the service awaits the keep's write first, under the unit's lock while Chrome still runs: the daemon's stop, enabled false, the switch to repo profiles, the stop by use, the fail-closed watch and a move; a write that throws stops nothing less", async () => {
@@ -330,7 +428,7 @@ test("each stop of the shared Chrome by the service awaits the keep's write firs
     };
     let pid = await r.start();
     assert.deepEqual(await r.part.stopBrowser({ kind: "operator", user: "ann", via: "web" }), { data: {} });
-    await r.gone(pid);
+    assert.equal(r.w.alive(pid), false);
     check("stop");
     pid = await r.start();
     r.part.onConfig({ ...CONFIG, enabled: false });
@@ -339,7 +437,7 @@ test("each stop of the shared Chrome by the service awaits the keep's write firs
     r.part.onConfig(CONFIG);
     pid = await r.start();
     await r.part.stopForSwitch();
-    await r.gone(pid);
+    assert.equal(r.w.alive(pid), false);
     check("off");
     pid = await r.start();
     r.w.now += 10 * 60_000;
@@ -353,11 +451,11 @@ test("each stop of the shared Chrome by the service awaits the keep's write firs
     for (let i = 0; i < 400 && r.w.named("chromium").length === 0; i++) await sleep(5);
     pid = r.w.named("chromium")[0]?.pid ?? (await r.start());
     assert.deepEqual(await r.part.stopBrowser(null), { data: {} });
-    await r.gone(pid);
+    assert.equal(r.w.alive(pid), false);
     assert.equal(r.calls.at(-1)!.why, "stop", "a write that throws: the stop goes on");
     assert.ok(r.keep.turns > 0, "the watch's check gives the keep its turn");
   } finally { await r.close(); }
-  // The fail-closed watch's stop (here with no receiver: the keep then writes nothing, but its call comes first).
+  // The fail-closed watch's stop (here with no receiver): the call comes first; the real keep returns at once for it.
   const v = await unitRig({ watchLimitMs: 60_000 });
   try {
     const pid = await v.start();
@@ -365,5 +463,32 @@ test("each stop of the shared Chrome by the service awaits the keep's write firs
     v.w.now += 61_000;
     await v.gone(pid);
     assert.deepEqual(v.calls, [{ why: "watch", alive: true, locked: true }]);
+  } finally { await v.close(); }
+});
+
+test("with the real keep: a send's import that never answers delays the daemon's stop by the write's bound at most (the world's clock), and the stop then runs with no write; the fail-closed watch's stop with that lock held stops at once with no write", async () => {
+  const r = await unitRig({ real: true });
+  try {
+    const pid = await r.start();
+    void r.real!.sendImport(() => new Promise(() => {}));
+    const at = r.w.now;
+    assert.deepEqual(await r.part.stopBrowser({ kind: "operator", user: "ann", via: "web" }), { data: {} });
+    assert.equal(r.w.alive(pid), false, "the stop ran");
+    const waited = r.w.now - at;
+    assert.ok(waited >= 7_000 && waited < 8_000, `the stop waited ${waited} ms`);
+    assert.equal(r.io.calls, 0, "no write");
+    assert.ok(r.logs.includes("shared profile: its cookies were not written to disk before its Chrome stops (stop) (the lock did not come in 7 s); the next write tries again"), r.logs.join("\n"));
+  } finally { await r.close(); }
+  const v = await unitRig({ real: true, watchLimitMs: 60_000 });
+  try {
+    const pid = await v.start();
+    void v.real!.sendImport(() => new Promise(() => {}));
+    while (v.part.watch.missingFor() === null) await sleep(2);
+    v.w.now += 61_000;
+    const at = v.w.now;
+    await v.gone(pid);
+    assert.ok(v.w.now - at < 1_000, `the watch's stop waited ${v.w.now - at} ms`);
+    assert.equal(v.io.calls, 0, "no write");
+    assert.ok(!v.logs.some((l) => l.startsWith("shared profile:")), v.logs.join("\n"));
   } finally { await v.close(); }
 });

@@ -621,6 +621,21 @@ test("the session cookies on disk through the real service: a send into a repo p
   for (const c of DISK_COOKIES) assert.ok(!x.logs.some((l) => l.includes(c.name) || l.includes(c.value)), `no log line holds ${c.name}`);
 });
 
+test("the shared profile's write never reaches the copy's Chrome: a repo profile's first start copies through the shared Chrome with cookies_keep in its hello, and no cookie op goes on the main link, also at the copy's stop", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mainFetch: true, mainFeatures: ["session_cookies", "cookies_keep"], answer: diskAnswer });
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  await x.sessions([item("web-1", "owner/repo")]);
+  const c = await CDPConnection.connect(x.url("web-1"), 60_000);
+  try {
+    assert.deepEqual(x.shim("owner.repo")!.imports()[0].state.cookies.map((k: any) => k.name).sort(), ["dom", "sid"], "the copy ran");
+    assert.equal(x.onProfile(x.w.paths.profile), undefined, "the copy's Chrome stopped");
+    const ops = x.shims.get("main")!.flatMap((sh) => sh.ops());
+    assert.ok(ops.includes("fetch_end"), ops.join());
+    assert.deepEqual(ops.filter((op) => op.includes("cookies")), [], "no write into the copy's Chrome");
+  } finally { await c.close().catch(() => {}); }
+});
+
 test("the session cookies on disk: the profile jobs sends no cookie op, also with cookies_keep in its hello", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t, { jobs: true, profileFeatures: DISK, answer: diskAnswer });
   await x.config({ max_profiles: 4 });

@@ -98,7 +98,7 @@ import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
 import { isProfileKey, isProgramKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { DISK_KEEP_SHUTDOWN_MS_MAC, FIRST_USE_TEXT, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
-import { SharedKeep } from "./unit/shared-keep.ts";
+import { keptChrome, SharedKeep, writesBeforeStop } from "./unit/shared-keep.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
 import { KeepAwake, macTravelClock } from "./travel/mac-clock.ts";
@@ -735,10 +735,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...sessionCookieCalls(() => null, () => ({ features: () => link.features(), request: (op, body, ms) => link.request(op, body, ms) }), undefined, (l) => o.log(`shared profile: ${l}`)),
       ...(darwin ? { readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC, shutdownMs: DISK_KEEP_SHUTDOWN_MS_MAC } : {}),
     },
-    chrome: () => {
-      const u = part, id = u !== null && !u.copying && owner?.owns === true && u.unit.running() ? u.unit.chromeId() : null;
-      return id ? `${id.pid}:${id.start}` : null;
-    },
+    chrome: () => keptChrome(part, owner?.owns === true),
     up: () => port.isUp(),
     boxCookie: () => stage1c?.boxOwn() ?? null,
     log: o.log,
@@ -2032,7 +2029,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       jobsWindows?.stop();
       // C12, the session cookies on disk: the profiles' and the shared profile's writes before any Chrome stops, the
       // blanket Chrome's too; the shared profile's Chrome stays running.
-      await Promise.all([profiles?.writeBeforeStop(), sharedKeep?.shutdownWrite()]);
+      await writesBeforeStop(profiles, sharedKeep);
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();

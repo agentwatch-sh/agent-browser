@@ -17,6 +17,17 @@ export type SharedKeepOptions = {
   sleep?: (ms: number) => Promise<void>;
 };
 
+/** The copy's Chrome of a repo profile's seed runs on the shared profile, but no agent uses it: it gets no write (C12). */
+export function keptChrome(part: { copying: boolean; unit: { running(): boolean; chromeId(): { pid: number; start: number | null } | null } } | null, owns: boolean): string | null {
+  const id = part !== null && !part.copying && owns && part.unit.running() ? part.unit.chromeId() : null;
+  return id ? `${id.pid}:${id.start}` : null;
+}
+
+/** C12: the shutdown bound holds for these writes together, so they must not run one after the other. */
+export function writesBeforeStop(profiles: { writeBeforeStop(): Promise<void> } | null | undefined, shared: { shutdownWrite(): Promise<void> } | null | undefined): Promise<void> {
+  return Promise.all([profiles?.writeBeforeStop(), shared?.shutdownWrite()]).then(() => {});
+}
+
 export class SharedKeep {
   private readonly o: SharedKeepOptions;
   private readonly clock: () => number;
@@ -48,9 +59,18 @@ export class SharedKeep {
     });
   }
 
+  /**
+   * C12: the fail-closed watch's stop never waits for the lock; another stop waits for it at most the write's own bound,
+   * so a send's import that never answers cannot hold a stop.
+   */
   async beforeStop(why: string): Promise<void> {
-    if (this.closed || this.covers() === null) return;
-    await this.lock(() => this.safeWrite(`before its Chrome stops (${why})`));
+    if (this.closed || why === "watch" || this.covers() === null) return;
+    const ms = (this.o.io.readMs ?? PROFILE_SESSION_READ_MS) + (this.o.io.setMs ?? PROFILE_SESSION_SET_MS), end = this.clock() + ms;
+    let got = false, late = false, done = false;
+    const step = this.lock(async () => { if (late) return; got = true; await this.safeWrite(`before its Chrome stops (${why})`); }).finally(() => { done = true; });
+    while (!got && !done && this.clock() < end) await Promise.race([step, this.sleep(50)]);
+    if (!got && !done) { late = true; this.failed(`before its Chrome stops (${why})`, `the lock did not come in ${ms / 1000} s`); return; }
+    await step;
   }
 
   /** The unit part's watch calls it each second and must not wait for a write. */
@@ -72,7 +92,7 @@ export class SharedKeep {
     if (this.covers() === null) return;
     const end = this.clock() + (this.o.io.shutdownMs ?? DISK_KEEP_SHUTDOWN_MS);
     let over = false, done = false;
-    const step = this.lock(async () => { if (!over) await this.safeWrite("before the service stops", end - this.clock()); }).finally(() => { done = true; });
+    const step = this.lock(async () => { if (!over && end - this.clock() > 0) await this.safeWrite("before the service stops", end - this.clock()); }).finally(() => { done = true; });
     while (!done && this.clock() < end) await Promise.race([step, this.sleep(50)]);
     over = true;
   }
@@ -102,13 +122,16 @@ export class SharedKeep {
   /** `total` bounds the read and the set together. */
   private async write(why: string, total: number): Promise<void> {
     const io = this.o.io;
-    if (this.covers() === null) return;
+    if (!(total > 0) || this.covers() === null) return;
+    const chrome = this.o.chrome();
     this.keepAt = this.clock();
     const from = this.clock(), ms = Math.min(io.readMs ?? PROFILE_SESSION_READ_MS, total);
     const read = cookieCall(() => io.read(ms, keepEnds(this.wall())));
     await this.waitEnd(read, ms);
     const r = read.ended() ?? { ok: false, why: `no answer in ${ms / 1000} s` };
     if (!r.ok || !Array.isArray(r.value)) { this.failed(why, r.ok ? "the read gave no list of cookies" : `the read: ${r.why}`); return; }
+    // A set into another Chrome would give it the cookies of the Chrome that the read read.
+    if (this.o.chrome() !== chrome) { this.failed(why, `another Chrome or none runs since the read; the ${r.value.length} cookies of the read are not set`); return; }
     const covers = this.covers();
     if (covers === null) { this.failed(why, "the link or the box went away after the read"); return; }
     const mine = diskCookies(r.value, covers);
