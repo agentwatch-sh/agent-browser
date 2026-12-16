@@ -3608,7 +3608,7 @@ test("board ab-4wh.8: C12 says that a use of the blanket scope starts the unit's
   const blanketPart = read("src/service/blanket/part.ts");
   assert.ok(blanketPart.indexOf("const why = await unit()") < blanketPart.indexOf("await chrome.start(scope)"), "the unit first, then the blanket Chrome");
   const unitPart = read("src/service/unit/part.ts");
-  assert.ok(unitPart.includes("try { return await this.unit.stop({ keepXvfb: why === \"idle\", ...(begins ? { begins } : {}) }); }"), "only the stop by use keeps Xvfb");
+  assert.ok(unitPart.includes("try { return await this.unit.stop({ keepXvfb: why === \"idle\", ...(begins ? { begins } : {}), ...(before ? { before } : {}) }); }"), "only the stop by use keeps Xvfb");
 });
 
 test("board ab-4wh.24: C12 says that each Chrome's stop by use counts only the use of its own scopes; the service's main use signal reads the main model's traffic and the main Chrome's MCP tool calls, and the blanket Chrome's reads the blanket model's agents' traffic and the blanket scope's MCP tool calls (board ab-4wh.28)", () => {
@@ -3631,7 +3631,7 @@ test("board ab-4wh.25: C12 says each of its three texts of the unit's Xvfb while
     assert.ok(!says(C12, e.old), `C12, ${e.why}: the old text is gone`);
   }
   const unit = read("src/service/unit/unit.ts");
-  const stop = unit.slice(unit.indexOf("async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void } = {}): Promise<boolean> {"));
+  const stop = unit.slice(unit.indexOf("async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void; before?: () => Promise<void> } = {}): Promise<boolean> {"));
   assert.ok(stop.indexOf("const keep = o.keepXvfb === true && this.aliveChild(this.xvfb) && this.xvfbUsed();") < stop.indexOf("try { o.begins?.(keep); } catch {}") && stop.indexOf("try { o.begins?.(keep); } catch {}") < stop.indexOf("await this.stopChild(chrome"), "the choice first, under the lock");
   assert.ok(stop.includes("if (keep && this.aliveChild(this.xvfb)) {") && !unit.includes("stays: the blanket Chrome runs on it"), "the stop acts on that choice, with no second line");
   assert.ok(read("src/service/blanket/part.ts").includes("usesXvfb(): boolean { return this.starting !== null || this.o.chrome.running(); }"), "its start runs: a use of Xvfb");

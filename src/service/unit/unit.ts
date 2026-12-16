@@ -1304,9 +1304,11 @@ export class ChromeUnit {
    * lock, and the blanket Chrome's next start runs the stopped Chrome's binary on it. `begins` gets that choice there,
    * before anything stops (board ab-4wh.25). A blanket start that comes later waits for the lock in startForBlanket.
    */
-  async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void } = {}): Promise<boolean> {
+  async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void; before?: () => Promise<void> } = {}): Promise<boolean> {
     this.stops++;
     return this.lock.run(async () => {
+      // C12, the shared profile's write: under the lock, so no start comes between it and this stop.
+      if (o.before) { try { await o.before(); } catch {} }
       const keep = o.keepXvfb === true && this.aliveChild(this.xvfb) && this.xvfbUsed();
       try { o.begins?.(keep); } catch {}
       this.wantedFlag = false;

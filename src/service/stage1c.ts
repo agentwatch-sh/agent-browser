@@ -106,6 +106,8 @@ export type Stage1cOptions = {
   repoMode?: () => boolean;
   /** C12, the travel: the box serves travels, so no remote item is a row of the book (its scope goes on its travel's link only). */
   noRemote?: () => boolean;
+  /** C12, the shared profile's write (unit/shared-keep.ts): its lock holds each import into the shared profile. */
+  keep?: { sendImport<T>(f: () => Promise<T>): Promise<T>; lock<T>(f: () => Promise<T>): Promise<T> };
 };
 
 type C12Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token?: string | null };
@@ -154,6 +156,7 @@ export class Stage1c implements ServicePart {
   private readonly imported: (domain: string, cookiesSet: number) => void;
   private readonly repoMode: () => boolean;
   private readonly noRemote: () => boolean;
+  private readonly keep: NonNullable<Stage1cOptions["keep"]>;
   /** C13: the row of each job that runs, by the job, and the wait of each job for a line that names its scope. */
   private readonly jobs = new Map<string, SessionRow>();
   private readonly jobWaits = new Map<string, { scope: string; named: () => void; down: (e: Error) => void }>();
@@ -166,6 +169,7 @@ export class Stage1c implements ServicePart {
     this.imported = o.imported ?? (() => {});
     this.repoMode = o.repoMode ?? (() => false);
     this.noRemote = o.noRemote ?? (() => false);
+    this.keep = o.keep ?? { sendImport: (f) => f(), lock: (f) => f() };
     this.clock = o.clock ?? REAL_CLOCK;
     this.receiver = o.receiver ?? NO_RECEIVER;
     this.files = new ListFiles(o.listsFolder);
@@ -610,7 +614,7 @@ export class Stage1c implements ServicePart {
       if (failed !== null) return { error: sendText(state.domain, failed).text };
       if (!(await this.waitUp(RECEIVER_WAIT_MS))) return { error: sendText(state.domain, this.stopped ? NOT_CONNECTED_TEXT : this.missingText()).text };
       let counts: Record<string, unknown>;
-      try { counts = await this.receiver.request("import", { state }, IMPORT_WAIT_MS); }
+      try { counts = await this.keep.sendImport(() => this.receiver.request("import", { state }, IMPORT_WAIT_MS)); }
       catch (e) {
         const why = e instanceof ReceiverError ? (e.kind === "refused" ? e.message : e.kind === "down" ? NOT_CONNECTED_TEXT : TIMEOUT) : TIMEOUT;
         this.log(`signin: the sign-in for ${state.domain} was not imported (${e instanceof ReceiverError ? e.kind : "error"})`);
@@ -669,7 +673,7 @@ export class Stage1c implements ServicePart {
     const run = async (): Promise<boolean> => {
       if (!this.receiver.isUp()) { this.log(`signin: the sign-in for ${state.domain} was not imported (down)`); return false; }
       let counts: Record<string, unknown>;
-      try { counts = await this.receiver.request("import", { state }, IMPORT_WAIT_MS); }
+      try { counts = await this.keep.lock(() => this.receiver.request("import", { state }, IMPORT_WAIT_MS)); }
       catch (e) { this.log(`signin: the sign-in for ${state.domain} was not imported (${e instanceof ReceiverError ? e.kind : "error"})`); return false; }
       return this.importLine(state.domain, counts, dropped) === 0;
     };

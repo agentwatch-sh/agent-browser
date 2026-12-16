@@ -16,7 +16,7 @@ import { STAGE_1B1_OPS } from "../src/service/unit/part.ts";
 import { STAGE_1E1_OPS } from "../src/service/signins/part.ts";
 import { LEASE_OPS } from "../src/service/lease.ts";
 import { NO_RECEIVER, ReceiverError, type ReceiverEvents, type ReceiverPort } from "../src/service/receiver.ts";
-import { AGENT_LISTS_WAIT, DISMISS_WRITE_ERROR, IMPORT_WAIT_MS, LAUNCH_HELD_TEXT, LIST_DAMAGED_ERROR, LISTS_FOLDER_TEXT, PUSH_RETRY_MS, SCOPES_ERROR_TEXT, SET_SCOPES_WAIT_MS, Stage1c, STAGE_1C_OPS, UNREAD_LIST_ERROR, UNREAD_TEXT, type Clock } from "../src/service/stage1c.ts";
+import { AGENT_LISTS_WAIT, DISMISS_WRITE_ERROR, IMPORT_WAIT_MS, LAUNCH_HELD_TEXT, LIST_DAMAGED_ERROR, LISTS_FOLDER_TEXT, PUSH_RETRY_MS, SCOPES_ERROR_TEXT, SET_SCOPES_WAIT_MS, Stage1c, STAGE_1C_OPS, UNREAD_LIST_ERROR, UNREAD_TEXT, type Clock, type Stage1cOptions } from "../src/service/stage1c.ts";
 import { DAMAGED_TEXT } from "../src/service/lists/lists.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { RECEIVER_MISSING_TEXT, RECEIVER_OFF_SEND_TEXT, RECEIVER_WAIT_MS } from "../src/service/signin/send-text.ts";
@@ -95,12 +95,12 @@ class FakeReceiver implements ReceiverPort {
 type Rig = { dir: string; lists: string; state: string; clock: FakeClock; rx: FakeReceiver; part: Stage1c; svc: Stage1a; logs: string[]; evs: any[]; done: () => void;
   req: (op: string, fields?: Record<string, unknown>, kind?: string) => Promise<any> };
 let ids = 0;
-function rig(o: { receiver?: ReceiverPort; before?: (dir: string) => void; writeEnded?: (p: string, v: unknown) => void; foldCase?: boolean; receiverOff?: () => string | null } = {}): Rig {
+function rig(o: { receiver?: ReceiverPort; before?: (dir: string) => void; writeEnded?: (p: string, v: unknown) => void; foldCase?: boolean; receiverOff?: () => string | null; keep?: Stage1cOptions["keep"] } = {}): Rig {
   const dir = tempDir("ab-1c-");
   const lists = join(dir, "config", "browser", "lists"), state = join(dir, "state");
   o.before?.(dir);
   const clock = new FakeClock(), rx = new FakeReceiver(), logs: string[] = [], evs: any[] = [];
-  const part = new Stage1c({ listsFolder: lists, stateFolder: state, receiver: o.receiver ?? rx, log: (l) => logs.push(l), clock, wall: () => 1000 + clock.t / 1000, writeEnded: o.writeEnded, ...(o.receiverOff ? { receiverOff: o.receiverOff } : {}) });
+  const part = new Stage1c({ listsFolder: lists, stateFolder: state, receiver: o.receiver ?? rx, log: (l) => logs.push(l), clock, wall: () => 1000 + clock.t / 1000, writeEnded: o.writeEnded, ...(o.receiverOff ? { receiverOff: o.receiverOff } : {}), ...(o.keep ? { keep: o.keep } : {}) });
   // The second part lists remote_scopes (the MCP part's while its carrier rule can run; stage 5 T4), so status gives remote (C12's feature rule).
   const svc = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part, { ops: {}, features: () => ["remote_scopes"] }], foldCase: o.foldCase });
   svc.attach((ev) => evs.push(ev));
@@ -789,6 +789,39 @@ test("a failed import answers the Browser pane's text of the send: a step after 
   }
   assert.ok(!filesIn(r.lists).includes("site.localhost.json"));
 }));
+
+test("C12, the shared profile's write: a send's import runs inside the keep's sendImport (its write after the import, before the answer), also one that fails; the sign-in act's move runs under the keep's lock", async () => {
+  const calls: string[] = [];
+  let rx: FakeReceiver | null = null;
+  const keep: NonNullable<Stage1cOptions["keep"]> = {
+    sendImport: async <T>(f: () => Promise<T>): Promise<T> => {
+      calls.push(`send ${rx!.imports().length}`);
+      try { return await f(); } finally { await settle(); calls.push(`write ${rx!.imports().length}`); }
+    },
+    lock: async <T>(f: () => Promise<T>): Promise<T> => {
+      calls.push(`lock ${rx!.imports().length}`);
+      try { return await f(); } finally { calls.push(`unlock ${rx!.imports().length}`); }
+    },
+  };
+  const r = rig({ keep });
+  rx = r.rx;
+  try {
+    await setSessions(r, [W]);
+    r.rx.connect();
+    await settle();
+    const a = await r.req("import", { payload: payload() }).then((x) => { calls.push("answer"); return x; });
+    assert.deepEqual(a, { data: r.rx.importCounts });
+    assert.deepEqual(calls, ["send 0", "write 1", "answer"], "the import inside, the write before the answer");
+    calls.length = 0;
+    r.rx.importMode = new ReceiverError("timeout");
+    assert.match((await r.req("import", { payload: payload() })).error, /in time/);
+    assert.deepEqual(calls, ["send 1", "write 2"], "a failed import gets its write too");
+    calls.length = 0;
+    r.rx.importMode = "ok";
+    assert.equal(await r.part.moveSignIn(payload()), true);
+    assert.deepEqual(calls, ["lock 2", "unlock 3"], "the act's move under the lock, with no write of its own");
+  } finally { r.done(); }
+});
 
 test("an import waits at most 45 s for the receiver's hello: a hello at 30 s imports; none says the extension did not connect", withRig(async (r) => {
   await setSessions(r, [W]);
