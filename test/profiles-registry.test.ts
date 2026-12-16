@@ -10,7 +10,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
-import { FIRST_USE_TEXT, ProfileBoxCause, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, DISK_KEEP_END_DAYS, DISK_KEEP_EVERY_MS, DISK_KEEP_MARK_S, DISK_KEEP_SHUTDOWN_MS, DISK_KEEP_SHUTDOWN_MS_MAC, keepEnd, keepEnds, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
+import { FIRST_USE_TEXT, ProfileBoxCause, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, DISK_KEEP_END_DAYS, DISK_KEEP_ENDS_LEAD_S, DISK_KEEP_EVERY_MS, DISK_KEEP_MARK_S, DISK_KEEP_SHUTDOWN_MS, DISK_KEEP_SHUTDOWN_MS_MAC, keepEnd, keepEnds, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
 import { ProfileChrome } from "../src/service/profiles/chrome.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
 import type { HeldAnswer } from "../src/service/starts-held.ts";
@@ -2668,4 +2668,54 @@ test("the set's two requests (the cookies with an end, and the others): each run
   refuse = "both";
   await assert.rejects(calls.set([MINE, OTHER], 5_000, keep), ReceiverError);
   noKeepCookieInLogs(logged);
+});
+
+test("the read's ends are each at least 60 s ahead: a write in the last minute of a UTC day leaves out the end that comes at midnight", () => {
+  assert.equal(DISK_KEEP_ENDS_LEAD_S, 60);
+  const early = Date.parse("2026-12-05T23:58:59Z"), late = Date.parse("2026-12-05T23:59:30Z");
+  assert.equal(keepEnds(early).length, 31);
+  const ends = keepEnds(late);
+  assert.equal(ends.length, 30, "the end at midnight is 30.5 s ahead");
+  assert.ok(!ends.includes(Date.parse("2026-12-06T00:00:00Z") / 1000 + 0.5));
+  assert.ok(ends.every((e) => e >= late / 1000 + DISK_KEEP_ENDS_LEAD_S));
+});
+
+test("the write after a send's import never fails the send: its exception is logged with a fixed reason and the import's answer stands; a write that throws before a stop does not keep the Chrome from its stop", async () => {
+  const r = rig();
+  let boom = false;
+  try {
+    const x = keepJarFor(r, A, { repo: true, extra: { boxCookie: () => (c: { name: string }) => { if (boom) throw new Error(`boom ${MINE.name}=${MINE.value} ${c.name}`); return false; } } });
+    x.push();
+    assert.equal(await r.reg.wake(A, { use: false }), null);
+    boom = true;
+    const answer = await r.reg.of(A).sendImport(async () => { x.jar.cookies = structuredClone([MINE]); return { counts: { cookies_set: 1 } }; });
+    assert.deepEqual(answer, { counts: { cookies_set: 1 } }, "the send's answer stands");
+    assert.ok(r.logs.includes(`profile ${A}: its cookies were not written to disk after a send's import (an error (Error)); the next write tries again`), r.logs.join("\n"));
+    await r.reg.release(A);
+    assert.equal(x.k.chrome.running(), false, "the Chrome stopped");
+    assert.ok(r.logs.includes(`profile ${A}: its cookies were not written to disk before its Chrome stops (an error (Error)); the next write tries again`), r.logs.join("\n"));
+    noKeepCookieInLogs(r.logs);
+  } finally { boom = false; await r.done(); }
+});
+
+test("the write at the service's own stop catches its own failure: the step logs it with a fixed reason, shutdownWrite does not reject, and no rejection goes unhandled", async () => {
+  const unhandled: unknown[] = [];
+  const on = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", on);
+  const r = rig();
+  try {
+    const x = keepJarFor(r, A, { repo: true, extra: { boxCookie: () => () => { throw new Error(`boom ${MINE.name}=${MINE.value}`); } } });
+    x.push();
+    assert.equal(await r.reg.wake(A), null);
+    x.jar.cookies = structuredClone([MINE]);
+    // The read answers within the bound, and the set's step then throws.
+    x.recv.slow = { op: "session_cookies_read", ms: DISK_KEEP_SHUTDOWN_MS - 100 };
+    let threw = false;
+    await r.reg.of(A).shutdownWrite().catch(() => { threw = true; });
+    await settled(50);
+    assert.equal(threw, false, "shutdownWrite does not reject");
+    assert.deepEqual(unhandled, [], "no unhandled rejection");
+    assert.ok(r.logs.includes(`profile ${A}: its cookies were not written to disk before the service stops (an error (Error)); the next write tries again`), r.logs.join("\n"));
+    noKeepCookieInLogs(r.logs);
+  } finally { process.off("unhandledRejection", on); await r.done(); }
 });

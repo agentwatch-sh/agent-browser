@@ -81,9 +81,11 @@ export const DISK_KEEP_SHUTDOWN_MS_MAC = 8_000;
 const DAY_S = 86_400;
 /** The end of a write at the wall time `ms`: the start of its UTC day + DISK_KEEP_END_DAYS days + DISK_KEEP_MARK_S. */
 export const keepEnd = (ms: number): number => Math.floor(ms / (DAY_S * 1000)) * DAY_S + DISK_KEEP_END_DAYS * DAY_S + DISK_KEEP_MARK_S;
-/** The ends that the writes of the last DISK_KEEP_END_DAYS days gave, today's first, each still ahead of `ms`. */
+/** The receiver refuses an end that is not later than its clock (C4), so an end that near is not asked for. */
+export const DISK_KEEP_ENDS_LEAD_S = 60;
+/** The ends that the writes of the last DISK_KEEP_END_DAYS days gave, today's first, each at least DISK_KEEP_ENDS_LEAD_S ahead of `ms`. */
 export const keepEnds = (ms: number): number[] =>
-  Array.from({ length: DISK_KEEP_END_DAYS }, (_, i) => keepEnd(ms) - i * DAY_S).filter((e) => e > ms / 1000);
+  Array.from({ length: DISK_KEEP_END_DAYS }, (_, i) => keepEnd(ms) - i * DAY_S).filter((e) => e >= ms / 1000 + DISK_KEEP_ENDS_LEAD_S);
 
 /**
  * `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. `quiet`: a travel's
@@ -868,7 +870,10 @@ export class ProfilePart {
       }
       this.kept = r.value.filter((c) => c !== null && typeof c === "object" && c.session === true);
       this.o.log(`profile ${this.key}: kept ${this.kept.length} session cookies in memory for its next start`);
-      if (ends !== undefined) await this.keepSet("before its Chrome stops", r.value, from, Infinity, () => true, last);
+      if (ends === undefined) return;
+      // The stop goes on whatever the write does.
+      try { await this.keepSet("before its Chrome stops", r.value, from, Infinity, () => true, last); }
+      catch (e) { this.keepFailed("before its Chrome stops", cookieWhy(e)); }
     });
   }
 
@@ -987,7 +992,9 @@ export class ProfilePart {
   sendImport<T>(f: () => Promise<T>): Promise<T> {
     return this.lock(async () => {
       const r = await f();
-      await this.keepWrite("after a send's import");
+      // The send's answer stands whatever the write does.
+      try { await this.keepWrite("after a send's import"); }
+      catch (e) { this.keepFailed("after a send's import", cookieWhy(e)); }
       return r;
     });
   }
@@ -1002,7 +1009,9 @@ export class ProfilePart {
     this.shutdownWritten = true;
     const end = this.clock() + (io.shutdownMs ?? DISK_KEEP_SHUTDOWN_MS);
     let over = false, done = false;
-    const step = this.lock(async () => { if (!over) await this.keepWrite("before the service stops", end - this.clock()); }).finally(() => { done = true; });
+    // No one waits for a step that runs past the bound: its own catch logs a failure.
+    const step = this.lock(async () => { if (!over) await this.keepWrite("before the service stops", end - this.clock()); })
+      .catch((e) => this.keepFailed("before the service stops", cookieWhy(e))).finally(() => { done = true; });
     while (!done && this.clock() < end) await Promise.race([step, this.sleep(50)]);
     over = true;
   }
