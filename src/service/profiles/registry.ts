@@ -82,6 +82,7 @@ export class Profiles {
   private max: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  private writes: Promise<void> | null = null;
   /** A cause of the whole box held at the last check: its first detection stops each running profile. */
   private boxDown = false;
   /** C12, the event failed_closed. */
@@ -301,11 +302,21 @@ export class Profiles {
     await Promise.all([...this.parts.values()].map((p) => p.stopFor(why, by)));
   }
 
-  /** The service's stop: every profile's Chrome stops with no event, and each link closes. */
+  /**
+   * C12, the service's own stop: each profile's write of its cookies to disk, all together and each within its bound,
+   * before any Chrome stops (the service calls it before the blanket Chrome's stop too). One run for the stop.
+   */
+  writeBeforeStop(): Promise<void> {
+    this.writes ??= Promise.all([...this.parts.values()].map((p) => p.shutdownWrite().catch((e) => this.o.log(`profile ${p.key}: its write before the service's stop failed (${(e as Error).name})`)))).then(() => {});
+    return this.writes;
+  }
+
+  /** The service's stop: the writes first (writeBeforeStop), then every profile's Chrome stops with no event, and each link closes. */
   async shutdown(): Promise<void> {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await this.writeBeforeStop();
     await Promise.all([...this.parts.values()].map((p) => p.shutdown()));
   }
 

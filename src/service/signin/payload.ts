@@ -100,6 +100,11 @@ function boxGets(c: Record<string, any>, hosts: readonly string[]): boolean {
   return c.hostOnly ? hosts.includes(domain) : hosts.some((h) => covers(domain, h));
 }
 
+/** The box's own cookie by the import's rule: a name of `names` or one that starts with BOX_COOKIE_PREFIX, or one that a box host gets. */
+export function boxCookie(c: { name: string; domain: string; hostOnly: boolean }, hosts: readonly string[], names: readonly string[]): boolean {
+  return names.includes(c.name) || c.name.startsWith(BOX_COOKIE_PREFIX) || boxGets(c, hosts);
+}
+
 function checkCookie(c: unknown, at: string): Record<string, any> {
   if (!isObj(c)) refuse(at);
   const k = c as Record<string, any>;
@@ -212,7 +217,7 @@ export function checkPayload(payload: unknown, boxHosts: unknown, boxCookieNames
   (data.cookies as unknown[]).forEach((raw, i) => {
     const at = `cookies[${i}]`;
     const c = checkCookie(raw, at);
-    if (boxCookieNames.includes(c.name) || c.name.startsWith(BOX_COOKIE_PREFIX) || boxGets(c, hosts)) { dropped++; return; }
+    if (boxCookie(c as { name: string; domain: string; hostOnly: boolean }, hosts, boxCookieNames)) { dropped++; return; }
     if (!covers(domain, bare(c.domain))) refuse(`${at}.domain`);
     kept.push(c);
   });

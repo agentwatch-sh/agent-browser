@@ -20,7 +20,8 @@ import { PROFILE_NOT_READY, type RelayTransport } from "../../relay/endpoint.ts"
 import type { HeldAnswer } from "../starts-held.ts";
 import { listShaped, type ProfilePaths } from "./key.ts";
 import type { ProfileChrome } from "./chrome.ts";
-import type { CdpCookie } from "./seed.ts";
+import { droppedHosts, type ProgramHostsFile } from "./program-hosts.ts";
+import { cookieFor, type CdpCookie } from "./seed.ts";
 
 /** The receiver's feature that takes a set_scopes with "*" for each local scope (C11, the receiver's part). */
 export const RECEIVER_REPO_SCOPES = "repo_scopes";
@@ -64,6 +65,27 @@ export const PROFILE_SESSION_SET_MS_MAC = 10_000;
  * the start's set_scopes or a send's import.
  */
 export const PROFILE_SESSION_SET_LATE_MS = 10_000;
+/** C12, the session cookies on disk: a write's end is the start of its UTC day + this many days + DISK_KEEP_MARK_S. */
+export const DISK_KEEP_END_DAYS = 31;
+/** An HTTP Expires date has whole seconds, so the half second marks the service's own ends (C4, the field ends). */
+export const DISK_KEEP_MARK_S = 0.5;
+/** C12, the session cookies on disk: the write's turn while the Chrome runs and its link is up. */
+export const DISK_KEEP_EVERY_MS = 10 * 60_000;
+/**
+ * C12: the writes at the service's own stop, each read and set together, before any Chrome stops. The service's unit
+ * stops the service 10 s after its SIGTERM (TimeoutStopSec=10): this, then a Chrome's stop of at most 5 s + 2 s.
+ */
+export const DISK_KEEP_SHUTDOWN_MS = 2_000;
+/** The Mac: launchd stops the service 20 s after its SIGTERM (its default ExitTimeOut; the job's plist sets none). */
+export const DISK_KEEP_SHUTDOWN_MS_MAC = 8_000;
+const DAY_S = 86_400;
+/** The end of a write at the wall time `ms`: the start of its UTC day + DISK_KEEP_END_DAYS days + DISK_KEEP_MARK_S. */
+export const keepEnd = (ms: number): number => Math.floor(ms / (DAY_S * 1000)) * DAY_S + DISK_KEEP_END_DAYS * DAY_S + DISK_KEEP_MARK_S;
+/** The receiver refuses an end that is not later than its clock (C4), so an end that near is not asked for. */
+export const DISK_KEEP_ENDS_LEAD_S = 60;
+/** The ends that the writes of the last DISK_KEEP_END_DAYS days gave, today's first, each at least DISK_KEEP_ENDS_LEAD_S ahead of `ms`. */
+export const keepEnds = (ms: number): number[] =>
+  Array.from({ length: DISK_KEEP_END_DAYS }, (_, i) => keepEnd(ms) - i * DAY_S).filter((e) => e >= ms / 1000 + DISK_KEEP_ENDS_LEAD_S);
 
 /**
  * `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. `quiet`: a travel's
@@ -197,11 +219,35 @@ export type ProfileKit = {
    * counts. A travel's kit has none. `readMs` and `setMs`: the bounds of each call, PROFILE_SESSION_READ_MS and
    * PROFILE_SESSION_SET_MS when absent (Linux); the Mac kit gives the Mac's.
    */
-  sessionCookies?: { read(waitMs: number): Promise<CdpCookie[]>; set(cookies: readonly CdpCookie[], waitMs: number): Promise<SessionSetCounts | void>; readMs?: number; setMs?: number };
+  sessionCookies?: {
+    /** `ends` (C4, with `cookies_keep`): the read also gives the persistent cookies with one of these ends. */
+    read(waitMs: number, ends?: readonly number[]): Promise<CdpCookie[]>;
+    set(cookies: readonly CdpCookie[], waitMs: number, keep?: CookieKeep): Promise<SessionSetCounts | void>;
+    readMs?: number; setMs?: number;
+    /** The receiver's ops and its hello's `cookies_keep` (C4): `ends`, `keep` of a set and `remove` need both. */
+    keeps?(): boolean;
+    /** C4's `cookies_remove`. */
+    remove?(hosts: readonly string[], keep: readonly string[], waitMs: number): Promise<{ removed: number; failed: number }>;
+    /** DISK_KEEP_SHUTDOWN_MS when absent (Linux); the Mac kit gives the Mac's. */
+    shutdownMs?: number;
+  };
+  /**
+   * C12, the session cookies on disk: whether a cookie is the box's own (the import's rule, by the last set_sessions' box),
+   * or null before a box is known (then no write runs). A repo profile's and a program's kit have it.
+   */
+  boxCookie?: () => ((c: { name: string; domain: string }) => boolean) | null;
+  /**
+   * C12, a program's profile: the item of the last set_sessions with the profile's key while it has a profile, else null.
+   * Only a program's kit has it, and with it `programHosts`, the profile's program-hosts.json.
+   */
+  program?: () => { hosts: readonly string[]; sign_in: string } | null;
+  programHosts?: ProgramHostsFile;
 };
 
 /** The counts of a set of session cookies through the receiver's op (C4's `session_cookies_set`). */
 export type SessionSetCounts = { set: number; failed: number };
+/** A set's `expires` (seconds since 1970) for the cookies that `covers` takes (C12, the session cookies on disk). */
+export type CookieKeep = { expires: number; covers: (c: { name: string; domain: string }) => boolean };
 
 /**
  * The profile's use now (C12, the use): `inUse`, the ms since the last use, and that use's time on the box's clock (ms
@@ -320,6 +366,14 @@ export class ProfilePart {
   private kept: CdpCookie[] | null = null;
   /** The running Chrome's start has not run its set of `kept` yet: a stop then reads nothing, and `kept` stays. */
   private setDue = false;
+  /** C12, the session cookies on disk: the clock time of the last write, or of the start's ready; its turn is DISK_KEEP_EVERY_MS later. */
+  private keepAt: number | null = null;
+  /** C12: one lock orders the profile's writes, removals and send imports (always taken after `chain`, never before it). */
+  private cookieChain: Promise<unknown> = Promise.resolve();
+  /** A program's last item (memory only): the write before the stop at the end of a program uses it. */
+  private lastItem: { hosts: string[]; sign_in: string } | null = null;
+  /** The service's own stop: the writes ran (Profiles.writeBeforeStop). */
+  private shutdownWritten = false;
 
   constructor(o: ProfilePartOptions) {
     this.o = o;
@@ -368,6 +422,8 @@ export class ProfilePart {
   /** The profile's scopes now, in the order of `sessions`: the next set_scopes and line name only them. */
   push(scopes: readonly ProfileScope[]): void {
     this.scopes = scopes.map((s) => ({ scope: s.scope, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })), ...(s.list ? { list: { name: s.list.name, hosts: [...s.list.hosts] } } : {}) }));
+    if (this.o.program) this.programItem();
+    if (this.o.programHosts) void this.dropHosts();
     if (!this.o.port.isUp()) return;
     const body = this.body();
     if (this.confirmed !== null && isDeepStrictEqual(body, this.confirmed)) { this.writeLine(body); return; }
@@ -695,6 +751,8 @@ export class ProfilePart {
     if (this.holdScopes) {
       if (!ran && this.o.beforeScopes) await this.seedStep(signal);
       if (!ran && still()) await this.setKept(still);
+      if (still()) await this.dropHosts(still);
+      if (!ran && still() && this.first && this.seed.state === "done") await this.lock(() => this.keepWrite("after the seed's copy", Infinity, still));
       this.holdScopes = false;
       if (!still()) return null;
     }
@@ -705,6 +763,7 @@ export class ProfilePart {
     if (this.refusedBy !== 0) { const t = this.fail(PROFILE_TEXT.refused(this.refusedBy)); await stopIt(); return t; }
     if (!this.ready()) { const t = this.fail(chrome.running() ? PROFILE_TEXT.noConfirm : PROFILE_TEXT.exited); await stopIt(); return t; }
     this.stateNow = "ready";
+    this.keepAt = this.clock();
     if (!quiet) this.failTold = false;
     if (!quiet && !this.setDue) this.kept = null;
     if (use) this.used();
@@ -784,37 +843,51 @@ export class ProfilePart {
 
   private keptText(): string { return this.kept === null || this.kept.length === 0 ? "none are kept" : `the ${this.kept.length} kept before stay`; }
 
-  /** The read before a stop (C12, the session cookies across a stop): the running Chrome's session cookies replace `kept`. */
+  /**
+   * The read before a stop (C12, the session cookies across a stop): the running Chrome's session cookies replace `kept`,
+   * and the write to disk uses the same read, under the profile's lock.
+   */
   private async readKept(why: ProfileStop, quiet: boolean): Promise<void> {
     const io = this.o.sessionCookies;
-    // The service's own stop: its memory ends with it.
+    // The service's own stop: its memory ends with it, and its write ran before any Chrome stopped (shutdownWrite).
     if (!io || quiet || why === "shutdown" || !this.o.chrome.running()) return;
     if (this.setDue && this.kept !== null) {
       this.o.log(`profile ${this.key}: its Chrome stops before its start set the ${this.kept.length} session cookies kept from its last stop; they stay for its next start`);
       return;
     }
     if (!this.o.port.isUp()) { this.o.log(`profile ${this.key}: its session cookies are not read before the stop (the extension is not linked); ${this.keptText()}`); return; }
-    const ms = io.readMs ?? PROFILE_SESSION_READ_MS;
-    const call = this.begin(() => io.read(ms));
-    // A read that runs out is not waited for: a late Storage.getCookies changes nothing, and its Chrome stops next.
-    await this.waitEnd(call, ms, () => true);
-    const r = call.ended() ?? { ok: false, why: `no answer in ${ms / 1000} s` };
-    if (!r.ok || !Array.isArray(r.value)) {
-      this.o.log(`profile ${this.key}: its session cookies could not be read before the stop (${r.ok ? "no list of cookies" : r.why}); ${this.keptText()}`);
-      return;
-    }
-    this.kept = r.value.filter((c) => c !== null && typeof c === "object" && c.session === true);
-    this.o.log(`profile ${this.key}: kept ${this.kept.length} session cookies in memory for its next start`);
+    const last = why === "program";
+    await this.lock(async () => {
+      const ms = io.readMs ?? PROFILE_SESSION_READ_MS, from = this.clock();
+      const ends = this.keeper(last) !== null ? keepEnds(this.wall()) : undefined;
+      const call = this.begin(() => io.read(ms, ends));
+      // A read that runs out is not waited for: a late Storage.getCookies changes nothing, and its Chrome stops next.
+      await this.waitEnd(call, ms, () => true);
+      const r = call.ended() ?? { ok: false, why: `no answer in ${ms / 1000} s` };
+      if (!r.ok || !Array.isArray(r.value)) {
+        this.o.log(`profile ${this.key}: its session cookies could not be read before the stop (${r.ok ? "no list of cookies" : r.why}); ${this.keptText()}`);
+        return;
+      }
+      this.kept = r.value.filter((c) => c !== null && typeof c === "object" && c.session === true);
+      this.o.log(`profile ${this.key}: kept ${this.kept.length} session cookies in memory for its next start`);
+      if (ends === undefined) return;
+      // The stop goes on whatever the write does.
+      try { await this.keepSet("before its Chrome stops", r.value, from, Infinity, () => true, last); }
+      catch (e) { this.keepFailed("before its Chrome stops", cookieWhy(e)); }
+    });
   }
 
   /** The set at a start, after the receiver's hello and before the set_scopes. */
   private async setKept(still: () => boolean): Promise<void> {
-    const io = this.o.sessionCookies, kept = this.kept;
+    const io = this.o.sessionCookies, hosts = this.o.program ? this.programItem()?.hosts ?? null : null;
+    // A program's profile sets only the kept cookies of its item's hosts (C12): a host that left it gets none back.
+    const kept = this.kept !== null && hosts !== null ? this.kept.filter((c) => hosts.some((h) => cookieFor(c, h))) : this.kept;
     if (io && kept !== null && kept.length > 0) {
       const ms = io.setMs ?? PROFILE_SESSION_SET_MS, n = kept.length;
       // The command's own bound covers the hold too: a real call (seed.ts ownTabCommand, or the receiver's op) rejects at its
       // bound while Chrome can still run the set, so only a bound past the hold lets the call's end be Chrome's answer.
-      const call = this.begin(() => io.set(kept, ms + PROFILE_SESSION_SET_LATE_MS));
+      const covers = this.keeper();
+      const call = this.begin(() => io.set(kept, ms + PROFILE_SESSION_SET_LATE_MS, covers ? { expires: keepEnd(this.wall()), covers } : undefined));
       let late = false;
       if (!(await this.waitEnd(call, ms, still)) && still()) {
         // The bound drops a late answer, not the command: Chrome can still run it, so no set_scopes or import goes before its end.
@@ -841,6 +914,156 @@ export class ProfilePart {
 
   /** The profile's removal (C12, the session cookies across a stop): the kept set goes. */
   forgetKept(): void { this.dropKept("the profile's removal"); }
+
+  // ------------------------------------------------------------------ the session cookies on disk (C12)
+
+  /** `f` under the profile's lock of its cookie steps. */
+  private lock<T>(f: () => Promise<T>): Promise<T> {
+    const p = this.cookieChain.then(f, f);
+    this.cookieChain = p.catch(() => {});
+    return p;
+  }
+
+  /** A program's item of the last set_sessions; `last`: else the last item that the part saw (the end of a program). */
+  private programItem(last = false): { hosts: readonly string[]; sign_in: string } | null {
+    let x: { hosts: readonly string[]; sign_in: string } | null = null;
+    try { x = this.o.program?.() ?? null; } catch {}
+    if (x !== null) { this.lastItem = { hosts: [...x.hosts], sign_in: x.sign_in }; return x; }
+    return last ? this.lastItem : null;
+  }
+
+  /**
+   * Which cookies the profile writes to disk now, or null for no write: the receiver lists `cookies_keep`, the box is
+   * known, and the Chrome is no quiet one; a repo profile every cookie but the box's own, a program's profile (`sign_in`
+   * `seed` or `send`) the cookies that its item's hosts get by the seed's cookie rule.
+   */
+  private keeper(last = false): ((c: { name: string; domain: string }) => boolean) | null {
+    const io = this.o.sessionCookies;
+    if (!io?.keeps || this.quietRun || this.quietStart) return null;
+    let box: ((c: { name: string; domain: string }) => boolean) | null = null;
+    try { if (!io.keeps()) return null; box = this.o.boxCookie?.() ?? null; } catch { return null; }
+    if (box === null) return null;
+    const own = box;
+    if (!this.o.program) return (c) => !own(c);
+    const x = this.programItem(last);
+    if (x === null || (x.sign_in !== "seed" && x.sign_in !== "send")) return null;
+    const hosts = [...x.hosts];
+    return (c) => !own(c) && hosts.some((h) => cookieFor(c, h));
+  }
+
+  private keepFailed(why: string, what: string): void {
+    this.o.log(`profile ${this.key}: its cookies were not written to disk ${why} (${what}); the next write tries again`);
+  }
+
+  /** The write (C12), under the profile's lock: the read with the service's ends, then the set. `total`: both together. */
+  private async keepWrite(why: string, total = Infinity, alive: () => boolean = () => true, last = false): Promise<void> {
+    const io = this.o.sessionCookies;
+    if (!io || this.closed || this.keeper(last) === null || !this.o.chrome.running() || !this.o.port.isUp()) return;
+    this.keepAt = this.clock();
+    const from = this.clock(), ms = Math.min(io.readMs ?? PROFILE_SESSION_READ_MS, total);
+    const call = this.begin(() => io.read(ms, keepEnds(this.wall())));
+    await this.waitEnd(call, ms, alive);
+    const r = call.ended() ?? { ok: false, why: `no answer in ${ms / 1000} s` };
+    if (!r.ok || !Array.isArray(r.value)) { this.keepFailed(why, r.ok ? "the read gave no list of cookies" : `the read: ${r.why}`); return; }
+    await this.keepSet(why, r.value, from, total, alive, last);
+  }
+
+  /** The set of a write: the cookies of the read that the profile keeps now (read again here), each with today's end. */
+  private async keepSet(why: string, cookies: readonly CdpCookie[], from: number, total: number, alive: () => boolean, last: boolean): Promise<void> {
+    const io = this.o.sessionCookies, covers = this.keeper(last);
+    if (!io || covers === null) return;
+    this.keepAt = this.clock();
+    // The read gives a written cookie back as persistent; its set takes it in C2's session form, and `expires` gives the end.
+    const mine = cookies.filter((c) => c !== null && typeof c === "object" && (c.session === true || (typeof c.expires === "number" && c.expires > 0)) && covers(c))
+      .map((c) => (c.session === true ? c : { ...c, session: true, expires: -1 }));
+    if (mine.length === 0) return;
+    const ms = Math.min(io.setMs ?? PROFILE_SESSION_SET_MS, total - (this.clock() - from));
+    if (!(ms > 0)) { this.keepFailed(why, "no time is left for the set"); return; }
+    const end = keepEnd(this.wall());
+    const call = this.begin(() => io.set(mine, ms, { expires: end, covers }));
+    await this.waitEnd(call, ms, alive);
+    const r = call.ended() ?? { ok: false, why: `no answer in ${ms / 1000} s` };
+    if (!r.ok) { this.keepFailed(why, `the set: ${r.why}`); return; }
+    const n = mine.length, c = r.value, part = c && Number.isSafeInteger(c.set) && Number.isSafeInteger(c.failed) && c.set < n ? c : null;
+    this.o.log(`profile ${this.key}: wrote ${part ? `${part.set} of ` : ""}the ${n} cookies that it keeps on disk, each with the end ${isoOf(end * 1000)} (${why})${part ? `; ${part.failed} could not be set` : ""}`);
+  }
+
+  /** A send's import into the profile, under the profile's lock, then the write: the send's answer comes after both. */
+  sendImport<T>(f: () => Promise<T>): Promise<T> {
+    return this.lock(async () => {
+      const r = await f();
+      // The send's answer stands whatever the write does.
+      try { await this.keepWrite("after a send's import"); }
+      catch (e) { this.keepFailed("after a send's import", cookieWhy(e)); }
+      return r;
+    });
+  }
+
+  /**
+   * The service's own stop (C12): the write before any Chrome stops, the read and the set within the shutdown bound,
+   * also the wait for the lock. A step that gets the lock after the bound does nothing.
+   */
+  async shutdownWrite(): Promise<void> {
+    const io = this.o.sessionCookies;
+    if (this.shutdownWritten || !io || this.closed || !this.o.chrome.running() || !this.o.port.isUp() || this.keeper() === null) return;
+    this.shutdownWritten = true;
+    const end = this.clock() + (io.shutdownMs ?? DISK_KEEP_SHUTDOWN_MS);
+    let over = false, done = false;
+    // No one waits for a step that runs past the bound: its own catch logs a failure.
+    const step = this.lock(async () => { if (!over) await this.keepWrite("before the service stops", end - this.clock()); })
+      .catch((e) => this.keepFailed("before the service stops", cookieWhy(e))).finally(() => { done = true; });
+    while (!done && this.clock() < end) await Promise.race([step, this.sleep(50)]);
+    over = true;
+  }
+
+  /**
+   * The hosts that left the program: each host of program-hosts.json that no host of the item covers goes to
+   * cookies_remove with the item's hosts as `keep`, under the profile's lock, while the Chrome runs and its link is up.
+   */
+  private dropHosts(alive: () => boolean = () => true): Promise<void> {
+    return this.lock(() => this.dropHostsOnce(alive))
+      .catch((e) => this.o.log(`profile ${this.key}: the check of the hosts that left the program failed (${(e as Error)?.name ?? "Error"})`));
+  }
+
+  private writeHosts(file: ProgramHostsFile, hosts: readonly string[]): void {
+    try { file.write(hosts); } catch (e) { this.o.log(`profile ${this.key}: program-hosts.json cannot be written (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.name ?? "Error"})`); }
+  }
+
+  private async dropHostsOnce(alive: () => boolean): Promise<void> {
+    const io = this.o.sessionCookies, file = this.o.programHosts;
+    if (!io?.remove || !file || this.closed || !this.o.chrome.running() || !this.o.port.isUp()) return;
+    const x = this.programItem();
+    let on = false;
+    try { on = io.keeps?.() === true; } catch {}
+    if (x === null || !on) return;
+    const now = x.sign_in === "none" ? [] : [...x.hosts];
+    const had = file.read();
+    if ("error" in had) {
+      this.o.log(`profile ${this.key}: its program-hosts.json cannot be read (${had.error}); no cookie is removed, and the file gets the item's hosts`);
+      this.writeHosts(file, now);
+      return;
+    }
+    const dropped = droppedHosts(had.hosts, now);
+    if (dropped.length > 0) {
+      const ms = (io.setMs ?? PROFILE_SESSION_SET_MS) + PROFILE_SESSION_SET_LATE_MS;
+      const call = this.begin(() => io.remove!(dropped, now, ms));
+      await this.waitEnd(call, ms, alive);
+      const r = call.ended() ?? { ok: false, why: alive() ? `no answer in ${ms / 1000} s` : "a stop came first" };
+      if (!r.ok) {
+        this.o.log(`profile ${this.key}: the cookies of ${dropped.length} host(s) that left the program were not removed (${r.why}); program-hosts.json stays, and the next set_sessions or start tries again`);
+        return;
+      }
+      const gone = (c: { domain: string }) => dropped.some((h) => cookieFor(c, h)) && !now.some((h) => cookieFor(c, h));
+      if (this.kept !== null) this.kept = this.kept.filter((c) => !gone(c));
+      if (r.value.failed > 0) {
+        this.o.log(`profile ${this.key}: removed ${r.value.removed} cookies of ${dropped.length} host(s) that left the program, and ${r.value.failed} could not be removed; program-hosts.json stays, and the next set_sessions or start tries again`);
+        return;
+      }
+      this.o.log(`profile ${this.key}: removed ${r.value.removed} cookies of ${dropped.length} host(s) that left the program`);
+    }
+    if (isDeepStrictEqual(had.hosts, now)) return;
+    this.writeHosts(file, now);
+  }
 
   // ------------------------------------------------------------------ the stops
 
@@ -892,6 +1115,10 @@ export class ProfilePart {
         await this.stopFor("receiver_missing");
         return;
       }
+    }
+    if (this.o.port.isUp() && !this.setDue && this.keepAt !== null && this.clock() - this.keepAt >= DISK_KEEP_EVERY_MS && this.keeper() !== null) {
+      await this.serial(() => this.lock(() => this.keepWrite("at its 10 min turn")));
+      if (this.closed || this.starting || !this.o.chrome.running()) return;
     }
     let u: { inUse: boolean; quietFor: number };
     try { u = this.o.use(); } catch { u = { inUse: false, quietFor: Infinity }; }

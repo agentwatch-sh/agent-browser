@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
-import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { keepEnd, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { programKey, PROGRAMS_FEATURE } from "../src/service/programs/item.ts";
@@ -50,6 +50,17 @@ const prog = (name: string, o: { hosts?: string[]; sign_in?: "seed" | "send" | "
   hosts: o.hosts ?? ["example.com"], sign_in: o.sign_in ?? "seed",
 });
 
+/** The session cookies that a shim's session_cookies_read gives (C2's form; made-up names and values). */
+const SHIM_SESSION = [
+  { name: "made-up-shim-sid", value: "made-up-shim-sid-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+  { name: "made-up-shim-other", value: "made-up-shim-other-value", domain: "other.example", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+  // The box's own cookies (BOX's cookie_names, the prefix agentwatch): never written to disk.
+  { name: "box_login", value: "made-up-shim-box-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+  { name: "agentwatch-made-up", value: "made-up-shim-aw-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+];
+const shimData = (q: any) => (q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : q.op === "import" ? { cookies_set: 1 } : q.op === "session_cookies_read" ? { cookies: SHIM_SESSION }
+  : q.op === "session_cookies_set" ? { set: q.cookies.length, failed: 0 } : q.op === "cookies_remove" ? { removed: 1, failed: 0 } : {});
+
 /** A shim on `path` for a fake Chrome: its hello with `features`, a fake receiver behind its bridge, set_scopes answered ok. */
 function shimOn(path: string, features: string[]) {
   const fr = new FakeReceiver();
@@ -69,7 +80,7 @@ function shimOn(path: string, features: string[]) {
       const q = JSON.parse(Buffer.concat(parts).toString("utf8"));
       if (p.ch === "bridge") { fr.output.write(`${JSON.stringify(q)}\n`); continue; }
       main.push(q);
-      if (!s.destroyed) s.write(`${JSON.stringify({ t: "res", id: q.id, ok: true, data: q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : q.op === "import" ? { cookies_set: 1 } : {} })}\n`);
+      if (!s.destroyed) s.write(`${JSON.stringify({ t: "res", id: q.id, ok: true, data: shimData(q) })}\n`);
     }
   });
   fr.input.on("data", (d) => { if (!s.destroyed) s.write(d); });
@@ -405,6 +416,37 @@ test("the send to a program's profile: only a key of an item of the last set_ses
   assert.equal(x.onProfile(x.profileOf(n.key)), undefined, "no start for a refused key");
   const sendProfiles = await x.state.handle({ t: "req", id: "sp", op: "send_profiles", by: { kind: "daemon", user: "ann", via: "daemon" }, domain: "example.com" } as any) as any;
   assert.ok(!sendProfiles.data.profiles.some((k: string) => k.startsWith("prog-")), "send_profiles gives no program's key");
+});
+
+test("a program's profile keeps its sign-ins on disk through the real service: after a send's import its receiver gets session_cookies_read with the service's ends and session_cookies_set with today's end for the item's hosts only, none of the box; program-hosts.json (0600) holds the hosts; a set_sessions with fewer hosts sends cookies_remove with keep at the next start", { skip: linux, timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { features: ["scopes", RECEIVER_REPO_SCOPES, "session_cookies", "cookies_keep"] });
+  const b = prog("sender", { sign_in: "send", hosts: ["example.com", "example.net"] });
+  x.watch(b.key);
+  const v = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8")).repoProfiles.imports.find((i: any) => i.req.id === "rpi1");
+  await x.config({ max_profiles: 4 });
+  await x.sessions([], [b]);
+  const a = await x.state.handle({ t: "req", id: "i1", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload: v.req.payload, profiles: [b.key] } as any) as any;
+  assert.deepEqual(a.data.profiles.map((i: any) => [i.key, i.ok]), [[b.key, true]]);
+  const main = () => x.shims.get(b.key)!.flatMap((sh) => sh.main);
+  // The write after the import's answer, then the stop's read and write: the send's start had no use, so release stopped it.
+  assert.deepEqual(main().map((q) => q.op), ["set_scopes", "import", "session_cookies_read", "session_cookies_set", "session_cookies_read", "session_cookies_set"]);
+  const kept = main().filter((q) => q.op === "session_cookies_set");
+  const ends = [keepEnd(Date.now() - 60_000), keepEnd(Date.now())];
+  for (const q of kept) {
+    assert.deepEqual(q.cookies.map((c: any) => c.name), ["made-up-shim-sid"], "only the item's hosts, none of the box");
+    assert.ok(ends.includes(q.expires), `today's end: ${q.expires}`);
+  }
+  for (const q of main().filter((q) => q.op === "session_cookies_read")) assert.ok(Array.isArray(q.ends) && q.ends.length === 31 && ends.includes(q.ends[0]), "the read asks for the service's ends");
+  const file = join(x.w.paths.state, "profiles", b.key, "program-hosts.json");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { hosts: ["example.com", "example.net"] });
+  // The send's start stopped again; the item loses example.net, and the next start removes its cookies.
+  await until(() => !x.onProfile(x.profileOf(b.key)));
+  await x.sessions([], [{ ...b, hosts: ["example.com"] }]);
+  assert.equal(await x.profiles!.registry.wake(b.key, { agent: true }), null);
+  assert.deepEqual(main().filter((q) => q.op === "cookies_remove").map((q) => [q.hosts, q.keep]), [[["example.net"], ["example.com"]]]);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { hosts: ["example.com"] });
+  assert.ok(!x.logs.some((l) => SHIM_SESSION.some((c) => l.includes(c.name) || l.includes(c.value))), "no log line holds a cookie's name or value");
 });
 
 // ------------------------------------------------------------------ the removal

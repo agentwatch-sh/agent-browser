@@ -20,7 +20,7 @@ import { AGENT_VERSION, RECEIVER_ID } from "../src/service/package/pins.ts";
 import { sessionFiles, sweepProfiles } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import { MAC_FOLDER_RETRY_MS, MAC_FOLDER_TEXT, macProfileKit, MacProfilesFolder, type MacKit, type MacKitOptions } from "../src/service/profiles/mac-kit.ts";
-import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, DISK_KEEP_SHUTDOWN_MS_MAC, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "../src/service/profiles/registry.ts";
 import { ProfileSeeds, readSeedFile, readShared, type CdpCookie, type SeedTarget } from "../src/service/profiles/seed.ts";
 import { sessionCookieCalls, SESSION_COOKIES_FEATURE } from "../src/service/profiles/session-cookies.ts";
@@ -904,4 +904,6 @@ test("the session cookies across a stop on the Mac: the kit of the profile jobs,
   r.registry.of(TRAVEL);
   assert.deepEqual([JOBS, TRAVEL, A].map((key) => "sessionCookies" in r.kits.get(key)!), [false, false, true]);
   assert.deepEqual(made, [A], "the kit asks for the calls only for the repo profile");
+  // A program's write at the service's stop (C12): launchd stops the service 20 s after its SIGTERM.
+  assert.equal(r.kits.get(A)!.sessionCookies!.shutdownMs, DISK_KEEP_SHUTDOWN_MS_MAC);
 });

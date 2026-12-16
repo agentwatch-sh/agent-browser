@@ -29,7 +29,7 @@ import { ListDamagedError, ListFiles, type ListInfo } from "./lists/lists.ts";
 import { EndedFile, listOfRow, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
 import { profileKey } from "./profiles/key.ts";
 import { PromptBook, type Blocked, type PromptEvent, type Recipient, type Target } from "./prompts/prompts.ts";
-import { checkPayload, PayloadError, TooLargeError, type SignInState } from "./signin/payload.ts";
+import { boxCookie, checkBoxHosts, checkPayload, PayloadError, TooLargeError, type SignInState } from "./signin/payload.ts";
 import { NOT_CONNECTED_TEXT, RECEIVER_MISSING_TEXT, RECEIVER_WAIT_MS, sendText, TIMEOUT } from "./signin/send-text.ts";
 
 /** The ops that stage 1c adds (C12, "The ops of stage 1a"). */
@@ -688,6 +688,19 @@ export class Stage1c implements ServicePart {
       if (e instanceof PayloadError || e instanceof TooLargeError) return { error: e.message };
       throw e;
     }
+  }
+
+  /**
+   * C12, the session cookies on disk: whether a cookie is the box's own, by the import's rule and the last set_sessions'
+   * box; null before a box that the rule takes.
+   */
+  boxOwn(): ((c: { name: string; domain: string }) => boolean) | null {
+    const b = this.box;
+    if (b === null) return null;
+    let hosts: string[];
+    try { hosts = checkBoxHosts(b.hosts); } catch { return null; }
+    const names = [...b.cookie_names];
+    return (c) => boxCookie({ name: c.name, domain: c.domain, hostOnly: !c.domain.startsWith(".") }, hosts, names);
   }
 
   /** `f` in the turn of the imports: one at a time with the operator's sends and the sign-in act's moves. */
