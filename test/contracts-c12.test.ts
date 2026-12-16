@@ -5654,6 +5654,13 @@ test("the session cookies on disk: C12's text holds the decided values (the quan
     "and the service adds no `--use-mock-keychain` (the config's `chrome_args` could add it), so the key is the item \"Chrome Safe Storage\" of the user's login keychain, the same key as the operator's own Chrome",
     "for repo profiles the operator's answer of 2026-12-16: on disk, for repo profiles and programs, so that nothing is lost",
   ]) assert.ok(says(p, s), `C12 says: ${s}`);
+  const part = await import("../src/service/profiles/part.ts");
+  assert.deepEqual([part.DISK_KEEP_END_DAYS, part.DISK_KEEP_MARK_S, part.DISK_KEEP_EVERY_MS, part.DISK_KEEP_SHUTDOWN_MS, part.DISK_KEEP_SHUTDOWN_MS_MAC], [31, 0.5, 600_000, 2_000, 8_000], "the code's values of the text");
+  assert.deepEqual([part.PROFILE_SESSION_READ_MS, part.PROFILE_SESSION_SET_MS, part.PROFILE_SESSION_READ_MS_MAC, part.PROFILE_SESSION_SET_MS_MAC], [2_000, 5_000, 8_000, 10_000], "the read's 2 s and 8 s, the set's 5 s and 10 s: a send's answer waits at most 7 s more, 18 s on a Mac");
+  assert.deepEqual([part.PROFILE_SESSION_SET_MS + part.PROFILE_SESSION_SET_LATE_MS, part.PROFILE_SESSION_SET_MS_MAC + part.PROFILE_SESSION_SET_LATE_MS], [15_000, 20_000], "the removal's 15 s and 20 s");
+  const { PROGRAM_HOSTS_FILE } = await import("../src/service/profiles/program-hosts.ts");
+  const { COOKIES_KEEP_FEATURE } = await import("../src/service/profiles/session-cookies.ts");
+  assert.deepEqual([PROGRAM_HOSTS_FILE, COOKIES_KEEP_FEATURE], ["program-hosts.json", "cookies_keep"]);
   const unit = readFileSync(new URL("../src/service/unit/unit.ts", import.meta.url), "utf8");
   assert.match(unit, /const argv = \[binary, `--user-data-dir=\$\{profile\}`, \.\.\.AGENT_ARGS, "--password-store=basic",/, "Linux's agent Chrome: --password-store=basic");
   const src = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? src(new URL(`${d.name}/`, dir)) : d.name.endsWith(".ts") ? [readFileSync(new URL(d.name, dir), "utf8")] : []));

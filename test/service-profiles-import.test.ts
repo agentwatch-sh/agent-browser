@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import { checkRequest, type Req } from "../src/service/control.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
-import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { keepEnd, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { REMOVE_TEXT, sweepRemovedShared } from "../src/service/profiles/wiring.ts";
 import { manifestPath } from "../src/service/link/manifest.ts";
 import { KDF } from "../src/service/signins/seal.ts";
@@ -21,7 +21,7 @@ import { TEXT } from "../src/service/signins/store.ts";
 import { HISTORY_FILE } from "../src/service/unit/unit.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
-import { FakeReceiver } from "./fake-bridge.ts";
+import { FakeReceiver, until } from "./fake-bridge.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { paneSeal } from "./sign-in-seal.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -57,7 +57,7 @@ const counts = (state: any, errors: string[]) => ({
 });
 
 /** A shim on `path` for a fake Chrome: its hello with `features`, a fake receiver behind its bridge, and the main ops answered. */
-function shimOn(path: string, features: string[], importErrors: () => string[]) {
+function shimOn(path: string, features: string[], importErrors: () => string[], answer: (q: any) => any = () => undefined) {
   const fr = new FakeReceiver();
   fr.waitRule = true;
   const s = connect(path);
@@ -76,7 +76,7 @@ function shimOn(path: string, features: string[], importErrors: () => string[]) 
       const q = JSON.parse(Buffer.concat(parts).toString("utf8"));
       if (p.ch === "bridge") { fr.output.write(`${JSON.stringify(q)}\n`); continue; }
       main.push(q);
-      const data = q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : q.op === "import" ? counts(q.state, importErrors()) : {};
+      const data = q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : q.op === "import" ? counts(q.state, importErrors()) : answer(q) ?? {};
       if (!s.destroyed) s.write(`${JSON.stringify({ t: "res", id: q.id, ok: true, data })}\n`);
     }
   });
@@ -86,7 +86,8 @@ function shimOn(path: string, features: string[], importErrors: () => string[]) 
 }
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean; cookieGuard?: ServiceOptions["cookieGuard"]; onShim?: (key: string, sh: Shim) => void } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean; cookieGuard?: ServiceOptions["cookieGuard"]; onShim?: (key: string, sh: Shim) => void;
+  profileFeatures?: string[]; mainFeatures?: string[]; answer?: (q: any) => any } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-import-");
   mkdirSync(join(dir, "lists"));
@@ -126,7 +127,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
         if (key !== "main") peerOf.parent = c.pid;
         else mainManifest.push(existsSync(manifestPath(w.paths.profile)));
         list.at(-1)?.s.destroy();
-        const sh = shimOn(sock, key === "main" ? ["scopes", ...(o.mainFetch ? ["fetch"] : [])] : ["scopes", RECEIVER_REPO_SCOPES], () => errors.list);
+        const sh = shimOn(sock, key === "main" ? ["scopes", ...(o.mainFetch ? ["fetch"] : []), ...(o.mainFeatures ?? [])] : o.profileFeatures ?? ["scopes", RECEIVER_REPO_SCOPES], () => errors.list, o.answer);
         if (key === "main") {
           // The copy's read: a fetch window of the service's own, its tab, and Storage.getCookies of the shared profile.
           sh.fr.op = ({ op, args }) => {
@@ -589,4 +590,53 @@ test("the session cookies across a stop: the profile jobs keeps none: a stop of 
   assert.equal(x.profiles!.registry.has("jobs")!.chromeRunning(), false, "the jobs Chrome stopped");
   assert.deepEqual(seen, [], "no read of cookies and no fetch window at the stop");
   assert.ok(!x.logs.some((l) => l.startsWith("profile jobs:") && l.includes("session cookies")), x.logs.filter((l) => l.startsWith("profile jobs:")).join("\n"));
+});
+
+// C12, the session cookies on disk (the operator's answer of 2026-12-16): a repo profile writes every session cookie except
+// the box's own, with the service's ends and today's end; the profile jobs and the shared profile get no cookie op.
+const DISK = ["scopes", RECEIVER_REPO_SCOPES, "session_cookies", "cookies_keep"];
+const DISK_COOKIES = [
+  { name: "made-up-disk-sid", value: "made-up-disk-sid-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+  { name: "made-up-disk-other", value: "made-up-disk-other-value", domain: "other.example.org", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+  { name: "agentwatch-made-up", value: "made-up-disk-aw-value", domain: "example.com", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+  { name: "made-up-disk-box", value: "made-up-disk-box-value", domain: "box.example", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", session: true },
+];
+const diskAnswer = (q: any) => (q.op === "session_cookies_read" ? { cookies: DISK_COOKIES } : q.op === "session_cookies_set" ? { set: q.cookies.length, failed: 0 } : undefined);
+
+test("the session cookies on disk through the real service: a send into a repo profile is followed by a read with the service's ends and a set with today's end of every session cookie but the box's own (the prefix agentwatch, a box host's cookie); no line holds a cookie", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { profileFeatures: DISK, answer: diskAnswer });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("web-1", "owner/repo")]);
+  const v = vec("rpi1");
+  const a = await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
+  assert.deepEqual(a.data.profiles.map((p: any) => [p.key, p.ok]), [["owner.repo", true]], JSON.stringify(a));
+  const main = x.shims.get("owner.repo")!.flatMap((sh) => sh.main);
+  assert.deepEqual(main.map((q) => q.op), ["set_scopes", "import", "session_cookies_read", "session_cookies_set", "session_cookies_read", "session_cookies_set"], "after the import, and before the stop after the send");
+  const ends = [keepEnd(Date.now() - 60_000), keepEnd(Date.now())];
+  for (const q of main.filter((m) => m.op === "session_cookies_read")) assert.ok(q.ends.length === 31 && ends.includes(q.ends[0]), "the service's ends");
+  for (const q of main.filter((m) => m.op === "session_cookies_set")) {
+    assert.deepEqual(q.cookies.map((c: any) => c.name).sort(), ["made-up-disk-other", "made-up-disk-sid"], "every host, none of the box");
+    assert.ok(ends.includes(q.expires), `today's end: ${q.expires}`);
+  }
+  for (const c of DISK_COOKIES) assert.ok(!x.logs.some((l) => l.includes(c.name) || l.includes(c.value)), `no log line holds ${c.name}`);
+});
+
+test("the session cookies on disk: the profile jobs and the shared profile of the one-profile way send no cookie op, also with cookies_keep in their hello", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { jobs: true, profileFeatures: DISK, answer: diskAnswer });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("web-1", "owner/repo")]);
+  assert.equal(await x.profiles!.registry.wake("jobs"), null);
+  await x.profiles!.registry.stopAll("stop");
+  assert.deepEqual(x.shims.get("jobs")!.flatMap((sh) => sh.ops()).filter((op) => op.includes("cookies")), [], "the profile jobs");
+  const y = await svc(t, { mainFeatures: ["session_cookies", "cookies_keep"], answer: diskAnswer });
+  await y.config();
+  await y.sessions([item("web-1", "owner/repo")]);
+  await y.state.handle({ t: "req", id: "st", op: "start", by: { kind: "token", user: "ann", via: "cli" } } as any);
+  await until(() => y.shim("main"), "the shared profile's link");
+  const v = vec("rpi1");
+  await y.ask("import", sendOf(v), v.req.by);
+  await y.stop();
+  const ops = y.shims.get("main")!.flatMap((sh) => sh.ops());
+  assert.ok(ops.includes("import"), ops.join());
+  assert.deepEqual(ops.filter((op) => op.includes("cookies")), [], "the shared profile");
 });

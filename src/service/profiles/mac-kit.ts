@@ -23,7 +23,7 @@ import { travelPaths } from "../travel/serving.ts";
 import { REPO_CHROME } from "./chrome.ts";
 import { JOBS, profilePaths, type ProfilePaths } from "./key.ts";
 import { MacProfileChrome, type MacProfileChromeDeps } from "./mac-chrome.ts";
-import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, PROGRAM_KEEP_SHUTDOWN_MS_MAC, profileLink, RECEIVER_TRAVEL_SCOPES, type ProfileKit, type ProfileLink, type ProfileModelView } from "./part.ts";
+import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, DISK_KEEP_SHUTDOWN_MS_MAC, profileLink, RECEIVER_TRAVEL_SCOPES, type ProfileKit, type ProfileLink, type ProfileModelView } from "./part.ts";
 import type { ProfileSeeds, SeedTarget } from "./seed.ts";
 
 /** A profile's kit on the Mac: `link` is both the part's link and the service's (its port, carrier and transport). */
@@ -99,7 +99,7 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
       ...(travel ? { scopesFeature: RECEIVER_TRAVEL_SCOPES } : {}),
       chromeFacts: () => ({ version: c.version(), update: o.update() }),
       ...seed,
-      ...(!travel && key !== JOBS && o.sessionCookies ? { sessionCookies: { ...o.sessionCookies(key), readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC, shutdownMs: PROGRAM_KEEP_SHUTDOWN_MS_MAC } } : {}),
+      ...(!travel && key !== JOBS && o.sessionCookies ? { sessionCookies: { ...o.sessionCookies(key), readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC, shutdownMs: DISK_KEEP_SHUTDOWN_MS_MAC } } : {}),
       offRead: () => {
         const r = receiverOff(join(paths.profile, "Default", "Preferences"));
         if (!("off" in r) || !r.off) return null;

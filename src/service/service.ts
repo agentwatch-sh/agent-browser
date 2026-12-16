@@ -1117,7 +1117,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const cookieCalls = (key: string) => sessionCookieCalls(() => ownTab(key), () => {
       const k = profileKits.get(key);
       return k ? { features: () => k.link.port.features(), request: (op, body, ms) => k.link.link.request(op, body, ms) } : null;
-    });
+    }, undefined, (line) => o.log(`profile ${key}: ${line}`));
     const seedTarget = (key: string): SeedTarget => ({
       import: async (payload, ms) => {
         const k = profileKits.get(key);
@@ -1150,9 +1150,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const entry = repoPart?.seedHostsOf(key) ?? [];
       return isProgramKey(key) ? programsPart?.seedHosts(key, entry) ?? [] : entry;
     };
-    // C12, a program's profile keeps its sign-ins on disk: the item of the last set_sessions, and its program-hosts.json.
-    const programKit = (key: string, dir: string): Pick<ProfileKit, "program" | "programHosts"> =>
-      (isProgramKey(key) ? { program: () => programsPart?.byKey(key) ?? null, programHosts: programHostsFile(dir) } : {});
+    // C12, the session cookies on disk: the box's own cookies stay out of a write; a program's item and its program-hosts.json.
+    const programKit = (key: string, dir: string): Pick<ProfileKit, "program" | "programHosts" | "boxCookie"> => ({
+      ...(isTravelKey(key) || key === JOBS ? {} : { boxCookie: () => lists.boxOwn() }),
+      ...(isProgramKey(key) ? { program: () => programsPart?.byKey(key) ?? null, programHosts: programHostsFile(dir) } : {}),
+    });
     const macFolder = macRepo ? new MacProfilesFolder({ state: state0, uid: procs.uid, tm: macTimeMachine(), log: o.log }) : null;
     // C12, the travel: the serving box's folder of the travels, guarded as the folder of the profiles.
     const travelFolder = macRepo && travelOn ? new MacProfilesFolder({ state: state0, uid: procs.uid, tm: macTimeMachine(), log: o.log, folder: join(state0, TRAVEL_DIR) }) : null;
@@ -2012,6 +2014,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       serving?.stop();
       sharedWindows?.stop();
       jobsWindows?.stop();
+      // C12, the session cookies on disk: the profiles' writes before any Chrome stops, the blanket Chrome's too.
+      await profiles?.writeBeforeStop();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();

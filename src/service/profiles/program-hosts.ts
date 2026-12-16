@@ -2,9 +2,10 @@
 // holds the item's hosts that the service applied last, hosts only, never a cookie. The part (part.ts) compares it with
 // the item of the last set_sessions and sends the dropped hosts to the receiver's cookies_remove (C4).
 
-import { readFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { errorKind, writeJson } from "../lists/files.ts";
+import { errorKind } from "../lists/files.ts";
 import { covers, hostOrNull } from "../lists/hosts.ts";
 
 export const PROGRAM_HOSTS_FILE = "program-hosts.json";
@@ -12,7 +13,7 @@ export const PROGRAM_HOSTS_FILE = "program-hosts.json";
 export type ProgramHostsFile = {
   /** The file's hosts, [] with no file; or why the file cannot be read or is not `{"hosts":[...]}`. */
   read(): { hosts: string[] } | { error: string };
-  /** Replaces the file whole (mode 0600, writeJson). */
+  /** Replaces the file whole (mode 0600, then a rename), only in a folder that is there: it never makes the profile's folder. */
   write(hosts: readonly string[]): void;
 };
 
@@ -29,15 +30,17 @@ export function programHostsFile(dir: string): ProgramHostsFile {
       } catch {}
       return { error: "not {\"hosts\":[...]} of hosts" };
     },
-    write: (hosts) => writeJson(file, { hosts: [...hosts] }),
+    write: (hosts) => {
+      // No mkdir: a removal that still waits when program_remove deletes the folder must not make it again.
+      const tmp = join(dir, `.${PROGRAM_HOSTS_FILE}.${randomBytes(6).toString("hex")}.tmp`);
+      const fd = openSync(tmp, "wx", 0o600);
+      try {
+        try { writeSync(fd, `${JSON.stringify({ hosts: [...hosts] }, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+        renameSync(tmp, file);
+      } catch (e) { rmSync(tmp, { force: true }); throw e; }
+    },
   };
 }
 
 /** The hosts of `had` that no host of `now` covers (a host covers itself and each host under it, C5). */
 export const droppedHosts = (had: readonly string[], now: readonly string[]): string[] => had.filter((h) => !now.some((n) => covers(n, h)));
-
-/**
- * The dropped hosts that cookies_remove may take: cookies_remove takes each cookie of a host and of each host under it,
- * so a dropped host with a host of `now` under it would take that host's cookies too.
- */
-export const removableHosts = (dropped: readonly string[], now: readonly string[]): string[] => dropped.filter((d) => !now.some((n) => covers(d, n)));

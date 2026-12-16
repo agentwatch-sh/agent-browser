@@ -272,9 +272,10 @@ export class RepoProfilesPart implements ServicePart {
       if (why !== null) return no(why);
       const port = this.o.port(key);
       if (!port) return no(NOT_CONNECTED_TEXT);
-      const r = await send.importTo(port, checked, (domain, set) => this.o.imported?.(key, domain, set));
-      // C12, a program's profile keeps its sign-ins on disk: the write after the import's answer.
-      await this.o.profiles.has(key)?.afterImport().catch((e) => this.o.log(`profile ${key}: the write of its sign-ins after a send failed (${(e as Error).name})`));
+      const importTo = () => send.importTo(port, checked, (domain, set) => this.o.imported?.(key, domain, set));
+      // C12, the session cookies on disk: the import under the profile's lock, and the write before the send's answer.
+      const part = this.o.profiles.has(key);
+      const r = part ? await part.sendImport(importTo) : await importTo();
       return "error" in r ? { key, ok: false, error: r.error } : { key, ok: true, data: r.counts };
     } finally {
       await this.o.profiles.release(key).catch((e) => this.o.log(`profile ${key}: its stop after a send failed (${(e as Error).message})`));

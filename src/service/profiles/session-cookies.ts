@@ -9,7 +9,7 @@
 
 import { AGENT_SESSION_COOKIES } from "../package/pins.ts";
 import { cookieParams } from "../travel/bundle.ts";
-import { c2Cookie, ownTabCommand, seedCookies, type CdpCookie, type OwnTabChrome } from "./seed.ts";
+import { c2Cookie, ownTabCommand, type CdpCookie, type OwnTabChrome } from "./seed.ts";
 import type { CookieKeep, ProfileKit, SessionSetCounts } from "./part.ts";
 
 /** The receiver's hello feature of the ops `session_cookies_read` and `session_cookies_set` (C4). */
@@ -43,7 +43,19 @@ export function cdpSessionCookie(c: unknown): CdpCookie | null {
   return out;
 }
 
+/** cdpSessionCookie, and a persistent item of a read with `ends` (C4) with its end. */
+export function cdpReadCookie(c: unknown): CdpCookie | null {
+  if (!c || typeof c !== "object") return null;
+  const x = c as Record<string, unknown>;
+  if (x.session === true) return cdpSessionCookie(c);
+  if (x.session !== false || typeof x.expirationDate !== "number" || !Number.isFinite(x.expirationDate) || x.expirationDate <= 0) return null;
+  const out = cdpSessionCookie({ ...x, session: true });
+  return out === null ? null : { ...out, expires: x.expirationDate, session: false };
+}
+
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+/** A fixed reason for a log line: never an error's own text, which can quote a cookie. */
+const reasonOf = (e: unknown) => { const n = (e as Error)?.name; return `an error (${typeof n === "string" && /^[A-Za-z]{1,40}$/.test(n) ? n : "Error"})`; };
 /** c2Cookie carries this partitionKey (none, or an object with a string topLevelSite). */
 const carried = (pk: unknown) => pk === undefined || pk === null || (typeof pk === "object" && typeof (pk as Record<string, unknown>).topLevelSite === "string");
 
@@ -53,7 +65,7 @@ const carried = (pk: unknown) => pk === undefined || pk === null || (typeof pk =
  * then uses them while the current hello lists SESSION_COOKIES_FEATURE.
  */
 export function sessionCookieCalls(tab: () => OwnTabChrome | null, port: () => SessionCookiePort | null = () => null,
-  ops: boolean = AGENT_SESSION_COOKIES): NonNullable<ProfileKit["sessionCookies"]> {
+  ops: boolean = AGENT_SESSION_COOKIES, log: (line: string) => void = () => {}): NonNullable<ProfileKit["sessionCookies"]> {
   const own = (): OwnTabChrome => {
     const c = tab();
     if (!c) throw new Error("the profile has no model");
@@ -68,12 +80,13 @@ export function sessionCookieCalls(tab: () => OwnTabChrome | null, port: () => S
   const left = (ms: number) => { const end = performance.now() + ms; return () => Math.max(0, end - performance.now()); };
   const waitOf = (t: () => number) => { const ms = t(); if (!(ms > 0)) throw new Error("no time is left"); return ms; };
   return {
-    read: async (ms) => {
+    read: async (ms, ends) => {
       const t = left(ms), p = withOps();
       if (p) {
-        const r = await p.request("session_cookies_read", {}, waitOf(t));
+        const withEnds = ends !== undefined && ends.length > 0 && p.features().has(COOKIES_KEEP_FEATURE);
+        const r = await p.request("session_cookies_read", withEnds ? { ends: [...ends] } : {}, waitOf(t));
         if (!Array.isArray(r?.cookies)) throw new Error("session_cookies_read gave no cookies");
-        return (r.cookies as unknown[]).map(cdpSessionCookie).filter((c): c is CdpCookie => c !== null);
+        return (r.cookies as unknown[]).map(withEnds ? cdpReadCookie : cdpSessionCookie).filter((c): c is CdpCookie => c !== null);
       }
       const r = await ownTabCommand<any>(own(), "Storage.getCookies", {}, t);
       if (!Array.isArray(r?.cookies)) throw new Error("Storage.getCookies gave no cookies");
@@ -91,25 +104,32 @@ export function sessionCookieCalls(tab: () => OwnTabChrome | null, port: () => S
           .filter((c): c is Record<string, unknown> => c !== null);
         const dropped = cookies.length - list.length;
         if (list.length === 0) return { set: 0, failed: dropped };
-        // `expires` holds for a whole request (C4), so the cookies of the program's hosts go in a request of their own.
-        const kept = keep && p.features().has(COOKIES_KEEP_FEATURE) ? seedCookies(list as { domain: string }[], keep.hosts) : [];
-        const rest = list.filter((c) => !kept.includes(c as { domain: string }));
-        let set = 0, failed = dropped;
-        for (const [part, extra] of [[kept, { expires: keep?.expires }], [rest, {}]] as const) {
-          if (part.length === 0) continue;
-          const r = await p.request("session_cookies_set", { cookies: part, ...extra }, waitOf(t));
-          if (!count(r?.set) || !count(r?.failed)) throw new Error("session_cookies_set gave no counts");
-          set += r.set; failed += r.failed;
+        // `expires` holds for a whole request (C4), so the cookies that the profile keeps on disk go in a request of their own.
+        const kept = keep && p.features().has(COOKIES_KEEP_FEATURE) ? list.filter((c) => keep.covers(c as { name: string; domain: string })) : [];
+        const rest = list.filter((c) => !kept.includes(c));
+        const parts = ([[kept, { expires: keep?.expires }], [rest, {}]] as const).filter(([part]) => part.length > 0);
+        let set = 0, failed = dropped, first: unknown = null, errors = 0;
+        // Each request runs, also after the other failed; only when each failed does the set fail.
+        for (const [part, extra] of parts) {
+          try {
+            const r = await p.request("session_cookies_set", { cookies: part, ...extra }, waitOf(t));
+            if (!count(r?.set) || !count(r?.failed)) throw new Error("session_cookies_set gave no counts");
+            set += r.set; failed += r.failed;
+          } catch (e) {
+            errors++; first ??= e; failed += part.length;
+            if (parts.length > 1) log(`a session_cookies_set of ${part.length} cookies${"expires" in extra ? " with an end" : ""} failed (${reasonOf(e)}); its cookies count as not set`);
+          }
         }
+        if (errors > 0 && errors === parts.length) throw first;
         return { set, failed };
       }
       await ownTabCommand(own(), "Storage.setCookies", { cookies: cookieParams(cookies) }, t);
     },
     keeps: () => withKeep() !== null,
-    remove: async (hosts, ms) => {
+    remove: async (hosts, keep, ms) => {
       const p = withKeep();
       if (!p) throw new Error("the receiver has no cookies_remove");
-      const r = await p.request("cookies_remove", { hosts: [...hosts] }, ms);
+      const r = await p.request("cookies_remove", { hosts: [...hosts], keep: [...keep] }, ms);
       if (!count(r?.removed) || !count(r?.failed)) throw new Error("cookies_remove gave no counts");
       return { removed: r.removed, failed: r.failed };
     },
