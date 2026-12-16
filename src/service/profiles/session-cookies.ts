@@ -2,16 +2,20 @@
 // stop): the read of the running Chrome's session cookies before a stop, and their set at the next start. With a
 // receiver whose hello lists `session_cookies` (C4) they go through its ops of channel main, with no window; with an
 // older receiver through the profile's model on a tab session of the service's own (seed.ts, ownTabCommand). The kept
-// form is CDP's cookie (the part keeps them in memory only, part.ts); the ops' C2 form converts at this edge. No
-// cookie's name or value reaches a log line here.
+// form is CDP's cookie (the part keeps them in memory only, part.ts); the ops' C2 form converts at this edge. With
+// `cookies_keep` too, a program's profile sets the cookies of its hosts with `expires`, so Chrome keeps them on disk,
+// and `cookies_remove` takes the cookies of a host that left the program (C12). No cookie's name or value reaches a log
+// line here.
 
 import { AGENT_SESSION_COOKIES } from "../package/pins.ts";
 import { cookieParams } from "../travel/bundle.ts";
-import { c2Cookie, ownTabCommand, type CdpCookie, type OwnTabChrome } from "./seed.ts";
-import type { ProfileKit, SessionSetCounts } from "./part.ts";
+import { c2Cookie, ownTabCommand, seedCookies, type CdpCookie, type OwnTabChrome } from "./seed.ts";
+import type { CookieKeep, ProfileKit, SessionSetCounts } from "./part.ts";
 
 /** The receiver's hello feature of the ops `session_cookies_read` and `session_cookies_set` (C4). */
 export const SESSION_COOKIES_FEATURE = "session_cookies";
+/** The receiver's hello feature of `expires` on `session_cookies_set` and of `cookies_remove` (C4, receiver 0.3.30). */
+export const COOKIES_KEEP_FEATURE = "cookies_keep";
 
 /** The profile's link as the ops need it: its hello's features and one request of channel main. */
 export type SessionCookiePort = {
@@ -60,6 +64,7 @@ export function sessionCookieCalls(tab: () => OwnTabChrome | null, port: () => S
     const p = port();
     return p !== null && p.features().has(SESSION_COOKIES_FEATURE) ? p : null;
   };
+  const withKeep = (): SessionCookiePort | null => { const p = withOps(); return p !== null && p.features().has(COOKIES_KEEP_FEATURE) ? p : null; };
   const left = (ms: number) => { const end = performance.now() + ms; return () => Math.max(0, end - performance.now()); };
   const waitOf = (t: () => number) => { const ms = t(); if (!(ms > 0)) throw new Error("no time is left"); return ms; };
   return {
@@ -74,7 +79,7 @@ export function sessionCookieCalls(tab: () => OwnTabChrome | null, port: () => S
       if (!Array.isArray(r?.cookies)) throw new Error("Storage.getCookies gave no cookies");
       return r.cookies as CdpCookie[];
     },
-    set: async (cookies, ms): Promise<SessionSetCounts | void> => {
+    set: async (cookies, ms, keep?: CookieKeep): Promise<SessionSetCounts | void> => {
       const t = left(ms), p = withOps();
       if (p) {
         // c2Cookie gives a cookie whose `session` is true no expirationDate: the op refuses a list with one. One item
@@ -86,11 +91,27 @@ export function sessionCookieCalls(tab: () => OwnTabChrome | null, port: () => S
           .filter((c): c is Record<string, unknown> => c !== null);
         const dropped = cookies.length - list.length;
         if (list.length === 0) return { set: 0, failed: dropped };
-        const r = await p.request("session_cookies_set", { cookies: list }, waitOf(t));
-        if (!count(r?.set) || !count(r?.failed)) throw new Error("session_cookies_set gave no counts");
-        return { set: r.set, failed: r.failed + dropped };
+        // `expires` holds for a whole request (C4), so the cookies of the program's hosts go in a request of their own.
+        const kept = keep && p.features().has(COOKIES_KEEP_FEATURE) ? seedCookies(list as { domain: string }[], keep.hosts) : [];
+        const rest = list.filter((c) => !kept.includes(c as { domain: string }));
+        let set = 0, failed = dropped;
+        for (const [part, extra] of [[kept, { expires: keep?.expires }], [rest, {}]] as const) {
+          if (part.length === 0) continue;
+          const r = await p.request("session_cookies_set", { cookies: part, ...extra }, waitOf(t));
+          if (!count(r?.set) || !count(r?.failed)) throw new Error("session_cookies_set gave no counts");
+          set += r.set; failed += r.failed;
+        }
+        return { set, failed };
       }
       await ownTabCommand(own(), "Storage.setCookies", { cookies: cookieParams(cookies) }, t);
+    },
+    keeps: () => withKeep() !== null,
+    remove: async (hosts, ms) => {
+      const p = withKeep();
+      if (!p) throw new Error("the receiver has no cookies_remove");
+      const r = await p.request("cookies_remove", { hosts: [...hosts] }, ms);
+      if (!count(r?.removed) || !count(r?.failed)) throw new Error("cookies_remove gave no counts");
+      return { removed: r.removed, failed: r.failed };
     },
   };
 }

@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, createPublicKey, diffieHellman } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { hostOrNull } from "../src/service/lists/hosts.ts";
 import { checkBoxHosts } from "../src/service/signin/payload.ts";
 
@@ -5621,4 +5621,31 @@ test("the programs: the jobs and units that the check refuses are the code's: ag
   for (const l of [mac.MAC_DAEMON_LABEL, mac.MAC_SERVICE_LABEL, "com.agentwatch.gateway", "SH.AgentWatch.x", "com.example.mj-worker", "com.agentwatchx"]) assert.equal(reservedName("label", l), macReserved(l), l);
   for (const u of ["agentwatch.service", owner.SERVICE_UNIT, "Agentwatch.service", "example.service"]) assert.equal(reservedName("unit", u), linuxReserved(u), u);
   assert.ok(says(C12, "There `--daemon-unit` is agentwatch's launchd label, by default `com.agentwatch`."), "the control door's default label");
+});
+
+// C12, a program's profile keeps its sign-ins on disk (the operator's request of 2026-12-16): the text holds the code's
+// values, and the protection facts that it states hold in the code: Linux's agent Chrome runs with --password-store=basic,
+// and no Chrome of the service gets --use-mock-keychain.
+test("a program's profile keeps its sign-ins on disk: C12's text holds the code's values (the end, the turn, the stop's bounds, the removal's wait, the file, the feature), and the protection facts hold in the code", async () => {
+  const { PROGRAM_KEEP_DAYS, PROGRAM_KEEP_EVERY_MS, PROGRAM_KEEP_SHUTDOWN_MS, PROGRAM_KEEP_SHUTDOWN_MS_MAC, PROFILE_SESSION_SET_MS, PROFILE_SESSION_SET_MS_MAC, PROFILE_SESSION_SET_LATE_MS } = await import("../src/service/profiles/part.ts");
+  const { COOKIES_KEEP_FEATURE } = await import("../src/service/profiles/session-cookies.ts");
+  const { PROGRAM_HOSTS_FILE } = await import("../src/service/profiles/program-hosts.ts");
+  const p = REPO_PART();
+  for (const s of [
+    `and while the profile's receiver's hello lists \`${COOKIES_KEEP_FEATURE}\` (C4, the receiver 0.3.30)`,
+    `\`expires\` ${PROGRAM_KEEP_DAYS} days after the write`,
+    `and every ${PROGRAM_KEEP_EVERY_MS / 60_000} minutes while its Chrome runs and its link is up, but not while the start's set is still due.`,
+    `At the service's own stop the read and the set have at most ${PROGRAM_KEEP_SHUTDOWN_MS / 1000} s in all, ${PROGRAM_KEEP_SHUTDOWN_MS_MAC / 1000} s on a Mac`,
+    "(`TimeoutStopSec=10`)", "launchd's default `ExitTimeOut`: the job's plist sets none",
+    `\`<state>/profiles/<key>/${PROGRAM_HOSTS_FILE}\` (mode 0600,`,
+    `A removal that fails or gets no answer in ${(PROFILE_SESSION_SET_MS + PROFILE_SESSION_SET_LATE_MS) / 1000} s (${(PROFILE_SESSION_SET_MS_MAC + PROFILE_SESSION_SET_LATE_MS) / 1000} s on a Mac) leaves the file as it is`,
+    "A file that the service cannot read or parse: the service logs it, keeps the file as it is and removes nothing until a later read works",
+    "On Linux the agent Chrome runs with `--password-store=basic`, so Chrome encrypts the stored cookies with its fixed key, and any process of the same OS user can read them.",
+    "with no `--use-mock-keychain`, so the key is the item \"Chrome Safe Storage\" of the user's login keychain, the same key as the operator's own Chrome",
+    "the operator's request of 2026-12-16",
+  ]) assert.ok(says(p, s), `C12 says: ${s}`);
+  const unit = readFileSync(new URL("../src/service/unit/unit.ts", import.meta.url), "utf8");
+  assert.match(unit, /const argv = \[binary, `--user-data-dir=\$\{profile\}`, \.\.\.AGENT_ARGS, "--password-store=basic",/, "Linux's agent Chrome: --password-store=basic");
+  const src = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? src(new URL(`${d.name}/`, dir)) : d.name.endsWith(".ts") ? [readFileSync(new URL(d.name, dir), "utf8")] : []));
+  assert.ok(!src(new URL("../src/", import.meta.url)).some((t) => t.includes("mock-keychain")), "no Chrome of the service gets --use-mock-keychain");
 });

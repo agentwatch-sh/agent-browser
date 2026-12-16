@@ -6,10 +6,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
-import { FIRST_USE_TEXT, ProfileBoxCause, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
+import { FIRST_USE_TEXT, ProfileBoxCause, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_LATE_MS, PROFILE_SESSION_SET_MS_MAC, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, PROGRAM_KEEP_DAYS, PROGRAM_KEEP_EVERY_MS, PROGRAM_KEEP_SHUTDOWN_MS, PROGRAM_KEEP_SHUTDOWN_MS_MAC, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
 import { ProfileChrome } from "../src/service/profiles/chrome.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
 import type { HeldAnswer } from "../src/service/starts-held.ts";
@@ -19,8 +20,10 @@ import { FAIL_HOLD_TEXT, useFailed } from "../src/service/unit/part.ts";
 import { WHY } from "../src/service/link/peer.ts";
 import { NativeLink, LinkReceiverPort } from "../src/service/link/link.ts";
 import { c2Cookie, type CdpCookie, type OwnTabChrome } from "../src/service/profiles/seed.ts";
-import { cdpSessionCookie, sessionCookieCalls, SESSION_COOKIES_FEATURE, type SessionCookiePort } from "../src/service/profiles/session-cookies.ts";
+import { cdpSessionCookie, COOKIES_KEEP_FEATURE, sessionCookieCalls, SESSION_COOKIES_FEATURE, type SessionCookiePort } from "../src/service/profiles/session-cookies.ts";
+import { PROGRAM_HOSTS_FILE, programHostsFile, type ProgramHostsFile } from "../src/service/profiles/program-hosts.ts";
 import { FakeJar } from "../src/service/travel/fake.ts";
+import { tempDir } from "./temp-dirs.ts";
 
 const settle = () => new Promise((r) => setImmediate(r));
 const A = "acme.web", B = "other.tool", C = "third.repo";
@@ -2097,4 +2100,389 @@ test("the session cookies across a stop with the receiver's ops: the op set send
     noOpCookieInLogs(r.logs);
     assert.ok(!r.logs.some((l) => l.includes("made-up-op-odd") || l.includes("made-up-op-old-part")));
   } finally { await r.done(); }
+});
+
+// ---- C12, a program's profile keeps its sign-ins on disk (the receiver's cookies_keep) ----
+// The real sessionCookieCalls on a FakeJar behind a fake receiver with the three ops of C4: `expires` makes each cookie of
+// a set persistent, and a stop of the Chrome drops each session cookie and keeps each persistent one, as Chrome's disk
+// does. Names and values are made up.
+
+const PK = "prog-00112233aabbccdd", PSCOPE = "prog.vedlo-browser";
+const HOSTS = ["suno.example", "app.labs.example", "eleven.example"];
+const sc = (name: string, domain: string, o: Partial<CdpCookie> = {}): CdpCookie =>
+  ({ name, value: `${name}-value`, domain, path: "/", expires: -1, session: true, secure: true, httpOnly: true, sameSite: "Lax", ...o });
+const MINE = sc("made-up-keep-sid", "suno.example");
+const MINE_SUB = sc("made-up-keep-studio", ".studio.suno.example");
+/** A cookie of a parent domain of the host app.labs.example: the seed's cookie rule lets it in. */
+const PARENT = sc("made-up-keep-parent", ".labs.example");
+const ELEVEN = sc("made-up-keep-eleven", "eleven.example");
+const OTHER = sc("made-up-keep-other", "other.example");
+const LATER = sc("made-up-keep-later", "suno.example", { path: "/later" });
+const STORED = sc("made-up-keep-stored", ".suno.example", { session: false, expires: 2_000_000_000 });
+const ALL_KEEP = [MINE, MINE_SUB, PARENT, ELEVEN, OTHER, LATER, STORED];
+const DAY_S = 86_400;
+
+/** No log line holds a name or a value of the keep's cookies. */
+const noKeepCookieInLogs = (logs: string[]) => {
+  for (const s of ALL_KEEP.flatMap((c) => [c.name, c.value])) assert.ok(!logs.some((l) => l.includes(s)), `no log line holds ${s}`);
+};
+
+/**
+ * A program's profile `key` (set before its first r.kit) with the real sessionCookieCalls on a FakeJar. `item` is the
+ * program's item of the last set_sessions (null: none); `file` its program-hosts.json (a fake one by default: `files`);
+ * `recv.fail` refuses that op, `recv.hang` never answers it. `feature: false`: the hello has no cookies_keep. `mac`: the
+ * Mac kit's bounds.
+ */
+function keepJarFor(r: ReturnType<typeof rig>, key: string, o: { feature?: boolean; sign_in?: string; hosts?: string[]; jar?: FakeJar; file?: ProgramHostsFile; mac?: boolean; extra?: Partial<ProfileKit> } = {}) {
+  const jar = o.jar ?? new FakeJar(), ops: { op: string; body: any; wait: number; pushes: number }[] = [];
+  const recv = { fail: null as string | null, hang: null as string | null };
+  const item = { hosts: [...(o.hosts ?? HOSTS)], sign_in: o.sign_in ?? "send", gone: false };
+  const files = { hosts: null as string[] | null, bad: null as string | null, writes: 0 };
+  const file: ProgramHostsFile = o.file ?? {
+    read: () => (files.bad !== null ? { error: files.bad } : { hosts: [...(files.hosts ?? [])] }),
+    write: (h) => { files.hosts = [...h]; files.writes++; },
+  };
+  const port: SessionCookiePort = {
+    features: () => r.kit(key).port.features(),
+    request: async (op, body, wait) => {
+      ops.push({ op, body: structuredClone(body), wait, pushes: r.kit(key).port.pushes().length });
+      if (recv.hang === op) return new Promise(() => {});
+      if (recv.fail === op) throw new ReceiverError("refused", `cookies failed ${MINE.name}=${MINE.value}`);
+      if (op === "session_cookies_read") return { cookies: jar.cookies.filter((c) => c.session === true).map(asC2) };
+      if (op === "session_cookies_set") {
+        const list = body.cookies as Record<string, any>[];
+        // The receiver's rules (C4): C2's session form only; `expires` a time later than now and at most 400 days ahead.
+        const nowS = (T0 + r.now()) / 1000;
+        if (list.some((c) => "expirationDate" in c || c.session !== true) || (Object.hasOwn(body, "expires") && !(typeof body.expires === "number" && body.expires > nowS && body.expires - nowS <= 400 * DAY_S))) {
+          throw new ReceiverError("refused", "bad request");
+        }
+        jar.command("Storage.setCookies", { cookies: list.map((c) => ({ ...setDetail(c), ...(Object.hasOwn(body, "expires") ? { expires: body.expires } : {}) })) });
+        return { set: list.length, failed: 0 };
+      }
+      if (op === "cookies_remove") {
+        const hosts = body.hosts as string[];
+        const gone = jar.cookies.filter((c) => hosts.some((h) => { const d = c.domain.replace(/^\./, ""); return d === h || d.endsWith(`.${h}`); }));
+        jar.cookies = jar.cookies.filter((c) => !gone.includes(c));
+        return { removed: gone.length, failed: 0 };
+      }
+      throw new Error(`the fake receiver has no ${op}`);
+    },
+  };
+  const calls = sessionCookieCalls(() => null, () => port, true);
+  r.extras.set(key, {
+    sessionCookies: { ...calls, ...(o.mac ? { readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC, shutdownMs: PROGRAM_KEEP_SHUTDOWN_MS_MAC } : {}) },
+    program: () => (item.gone ? null : { hosts: [...item.hosts], sign_in: item.sign_in }), programHosts: file, ...o.extra,
+  });
+  const k = r.kit(key);
+  k.chrome.hello = [...k.chrome.hello!, SESSION_COOKIES_FEATURE, ...(o.feature === false ? [] : [COOKIES_KEEP_FEATURE])];
+  const stop = k.chrome.stop.bind(k.chrome), crash = k.chrome.crash.bind(k.chrome);
+  const drop = () => { jar.cookies = jar.cookies.filter((c) => c.session !== true); };
+  k.chrome.stop = async (why: string) => { const ran = await stop(why); drop(); return ran; };
+  k.chrome.crash = () => { crash(); drop(); };
+  /** A set_sessions that names the item: the registry's push of its scope with its list. */
+  const push = () => r.reg.of(key).push([{ scope: PSCOPE, roots: [], list: { name: key, hosts: [...item.hosts] } }]);
+  const stored = () => jar.cookies.filter((c) => c.session !== true).map((c) => c.name).sort();
+  const sets = () => ops.filter((q) => q.op === "session_cookies_set");
+  return { jar, k, ops, recv, item, files, push, stored, sets, names: () => jar.cookies.map((c) => c.name).sort() };
+}
+
+const byNames = (cs: readonly { name: string }[]) => cs.map((c) => c.name).sort();
+/** `expires` is 30 days after the rig's wall clock now, to the second (the fake sleep moves the clock 50 ms a turn). */
+const endNow = (r: ReturnType<typeof rig>) => Math.floor((T0 + r.now()) / 1000) + PROGRAM_KEEP_DAYS * DAY_S;
+const settled = async (n = 20) => { for (let i = 0; i < n; i++) await settle(); };
+
+test("a program's profile keeps its sign-ins on disk: after a send's import the write sets the session cookies of the item's hosts (a parent domain's by the seed's rule too) with expires 30 days ahead, none of another host; a stop writes the new ones too and keeps the set in memory; the start's set gives the hosts' kept cookies the same expires and the others none", async () => {
+  const r = rig();
+  try {
+    const x = keepJarFor(r, PK);
+    x.push();
+    assert.equal(await r.reg.wake(PK, { use: false }), null, "a send's start with no use");
+    x.jar.cookies = structuredClone([MINE, MINE_SUB, PARENT, ELEVEN, OTHER, STORED]);
+    await r.reg.of(PK).afterImport();
+    assert.deepEqual(x.ops.map((q) => q.op), ["session_cookies_read", "session_cookies_set"], "one read, one set");
+    const w = x.sets()[0];
+    assert.deepEqual(byNames(w.body.cookies), byNames([MINE, MINE_SUB, PARENT, ELEVEN]), "only the hosts' cookies");
+    assert.ok(Math.abs(w.body.expires - endNow(r)) <= 1, `30 days ahead: ${w.body.expires}`);
+    assert.equal(PROGRAM_KEEP_DAYS, 30);
+    assert.deepEqual(x.stored(), byNames([MINE, MINE_SUB, PARENT, ELEVEN, STORED]), "persistent now");
+    // The site sets a new session cookie; the release's stop reads, keeps and writes it.
+    x.jar.cookies.push(structuredClone(LATER));
+    x.ops.length = 0;
+    await r.reg.release(PK);
+    assert.equal(x.k.chrome.running(), false, "release stopped it");
+    assert.deepEqual(x.ops.map((q) => q.op), ["session_cookies_read", "session_cookies_set"]);
+    assert.deepEqual(byNames(x.ops[1].body.cookies), [LATER.name], "the stop's write: the new cookie of a host");
+    assert.deepEqual(x.names(), byNames([MINE, MINE_SUB, PARENT, ELEVEN, LATER, STORED]), "on disk across the stop; the other host's session cookie went");
+    assert.ok(r.logs.includes(`profile ${PK}: kept 2 session cookies in memory for its next start`), r.logs.join("\n"));
+    // The start's set of the kept set: the host's cookie with expires, the other one as a session cookie.
+    x.ops.length = 0;
+    const before = x.k.port.pushes().length;
+    assert.equal(await r.reg.wake(PK), null);
+    assert.deepEqual(x.ops.map((q) => [q.op, byNames(q.body.cookies ?? []), Object.hasOwn(q.body, "expires")]),
+      [["session_cookies_set", [LATER.name], true], ["session_cookies_set", [OTHER.name], false]]);
+    assert.ok(x.ops.every((q) => q.pushes === before), "before the start's first set_scopes");
+    assert.ok(x.jar.cookies.find((c) => c.name === LATER.name)!.session === false, "the start's set left the stored cookie persistent");
+    assert.ok(x.jar.cookies.find((c) => c.name === OTHER.name)!.session === true);
+    assert.ok(r.logs.some((l) => l === `profile ${PK}: wrote the 4 session cookies of the program's hosts to its profile, each with an end in 30 days (after a send's import)`), r.logs.join("\n"));
+    noKeepCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("a program's profile: the seed's copy for seed is written at once, before the start's set_scopes", async () => {
+  const r = rig();
+  try {
+    const x = keepJarFor(r, PK, { sign_in: "seed", extra: {
+      firstStart: () => true,
+      beforeScopes: async () => { x.jar.cookies.push(structuredClone(MINE), structuredClone(OTHER)); r.reg.of(PK).setSeed({ state: "done", hosts: ["suno.example"] }); },
+    } });
+    x.push();
+    assert.equal(await r.reg.wake(PK), null);
+    const w = x.sets();
+    assert.equal(w.length, 1, r.logs.join("\n"));
+    assert.deepEqual(byNames(w[0].body.cookies), [MINE.name]);
+    assert.equal(w[0].pushes, 0, "before the first set_scopes");
+    assert.ok(r.logs.includes(`profile ${PK}: wrote the 1 session cookies of the program's hosts to its profile, each with an end in 30 days (after the seed's copy)`), r.logs.join("\n"));
+    noKeepCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("a program's profile at the service's own stop: the write runs (the memory ends), within 4 s for the read and the set together (8 s with the Mac kit), and the Chrome stops after it; a repo profile's stop reads nothing", async () => {
+  assert.deepEqual([PROGRAM_KEEP_SHUTDOWN_MS, PROGRAM_KEEP_SHUTDOWN_MS_MAC], [4_000, 8_000]);
+  for (const mac of [false, true]) {
+    const r = rig();
+    try {
+      const x = keepJarFor(r, PK, { mac });
+      const repo = opJarFor(r, A);
+      x.push();
+      assert.equal(await r.reg.wake(PK), null);
+      assert.equal(await r.reg.wake(A), null);
+      x.jar.cookies = structuredClone([MINE, OTHER]);
+      repo.jar.cookies = structuredClone([OP_SID]);
+      await r.done();
+      assert.deepEqual(x.ops.map((q) => q.op), ["session_cookies_read", "session_cookies_set"], `${mac ? "Mac" : "Linux"}: the write`);
+      assert.deepEqual(x.stored(), [MINE.name], "on disk after the service's stop");
+      assert.equal(repo.ops.length, 0, "a repo profile: nothing");
+      assert.ok(r.logs.includes(`profile ${PK}: wrote the 1 session cookies of the program's hosts to its profile, each with an end in 30 days (before the service stops)`), r.logs.join("\n"));
+      noKeepCookieInLogs(r.logs);
+    } finally { await r.done(); }
+  }
+  // A set that never answers: the stop goes on at the bound of the read and the set together.
+  for (const [mac, bound] of [[false, PROGRAM_KEEP_SHUTDOWN_MS], [true, PROGRAM_KEEP_SHUTDOWN_MS_MAC]] as const) {
+    const r = rig();
+    try {
+      const x = keepJarFor(r, PK, { mac });
+      x.push();
+      assert.equal(await r.reg.wake(PK), null);
+      x.jar.cookies = structuredClone([MINE]);
+      x.recv.hang = "session_cookies_set";
+      const t0 = r.now();
+      await r.done();
+      assert.equal(x.k.chrome.running(), false, "the Chrome stopped");
+      assert.ok(r.now() - t0 >= bound - 100 && r.now() - t0 <= bound + 100, `${mac ? "Mac" : "Linux"}: within ${bound} ms: ${r.now() - t0}`);
+      assert.ok(x.ops[1].wait <= bound, `the set's own bound: ${x.ops[1].wait}`);
+      assert.ok(r.logs.some((l) => l.startsWith(`profile ${PK}: the program's sign-ins were not written to its profile before the service stops (the set: no answer in`)), r.logs.join("\n"));
+    } finally { await r.done(); }
+  }
+});
+
+test("a program's profile: every 10 minutes while its Chrome runs and its link is up the write runs; a write that fails logs a fixed reason and waits for the next turn", async () => {
+  const r = rig();
+  try {
+    const x = keepJarFor(r, PK);
+    r.uses.set(PK, true);
+    x.push();
+    assert.equal(await r.reg.wake(PK), null);
+    x.jar.cookies = structuredClone([MINE, OTHER]);
+    r.advance(PROGRAM_KEEP_EVERY_MS - 1_000);
+    await r.reg.idleCheck();
+    assert.equal(x.ops.length, 0, "no write before its turn");
+    r.advance(1_000);
+    await r.reg.idleCheck();
+    assert.deepEqual(x.ops.map((q) => q.op), ["session_cookies_read", "session_cookies_set"], "the turn's write");
+    assert.deepEqual(byNames(x.sets()[0].body.cookies), [MINE.name]);
+    assert.equal(PROGRAM_KEEP_EVERY_MS, 600_000);
+    // A read that fails: one line with a fixed reason, then nothing until the next turn.
+    x.jar.cookies.push(structuredClone(LATER));
+    x.recv.fail = "session_cookies_read";
+    x.ops.length = 0;
+    r.advance(PROGRAM_KEEP_EVERY_MS);
+    await r.reg.idleCheck();
+    assert.deepEqual(x.ops.map((q) => q.op), ["session_cookies_read"]);
+    assert.ok(r.logs.includes(`profile ${PK}: the program's sign-ins were not written to its profile at its 10 min turn (the read: an error (ReceiverError)); the next write tries again`), r.logs.join("\n"));
+    x.recv.fail = null;
+    r.advance(60_000);
+    await r.reg.idleCheck();
+    assert.equal(x.ops.length, 1, "it waits for the next turn");
+    r.advance(PROGRAM_KEEP_EVERY_MS - 60_000);
+    await r.reg.idleCheck();
+    assert.deepEqual(byNames(x.sets()[0].body.cookies), [LATER.name], "the next turn writes");
+    // The link down: no write at the turn.
+    x.ops.length = 0;
+    x.k.port.drop();
+    r.advance(PROGRAM_KEEP_EVERY_MS);
+    await r.reg.idleCheck();
+    assert.equal(x.ops.length, 0, "no write while the link is down");
+    noKeepCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("no write without the receiver's cookies_keep, for sign_in none, or with no item: the memory keep only, and the start's set has no expires", async () => {
+  for (const c of [{ feature: false }, { sign_in: "none" }, { gone: true }] as const) {
+    const r = rig();
+    try {
+      const x = keepJarFor(r, PK, "feature" in c ? { feature: false } : "sign_in" in c ? { sign_in: c.sign_in } : {});
+      if ("gone" in c) x.item.gone = true;
+      r.uses.set(PK, true);
+      x.push();
+      assert.equal(await r.reg.wake(PK), null);
+      x.jar.cookies = structuredClone([MINE, OTHER]);
+      await r.reg.of(PK).afterImport();
+      r.advance(PROGRAM_KEEP_EVERY_MS);
+      await r.reg.idleCheck();
+      assert.equal(x.ops.length, 0, `${JSON.stringify(c)}: no write after an import or at a turn`);
+      await r.reg.stopAll("stop");
+      assert.deepEqual(x.ops.map((q) => q.op), ["session_cookies_read"], "the stop's read for the memory keep only");
+      assert.deepEqual(x.stored(), [], "nothing on disk");
+      assert.equal(await r.reg.wake(PK), null);
+      assert.deepEqual(x.ops.slice(1).map((q) => [q.op, Object.hasOwn(q.body, "expires")]), [["session_cookies_set", false]], "the start's set as a repo profile's");
+      assert.equal(x.files.writes, 0, "no program-hosts.json");
+      noKeepCookieInLogs(r.logs);
+    } finally { await r.done(); }
+  }
+});
+
+test("a repo profile whose receiver has cookies_keep: its start's set has no expires, and no write runs after an import, at a 10 min turn or at the service's stop", async () => {
+  const r = rig();
+  try {
+    const repo = opJarFor(r, A);
+    repo.k.chrome.hello = [...repo.k.chrome.hello!, COOKIES_KEEP_FEATURE];
+    r.uses.set(A, true);
+    assert.equal(await r.reg.wake(A), null);
+    repo.jar.cookies = structuredClone([OP_SID, OP_KEEP]);
+    await r.reg.of(A).afterImport();
+    r.advance(PROGRAM_KEEP_EVERY_MS);
+    await r.reg.idleCheck();
+    assert.equal(repo.ops.length, 0, "no write");
+    await r.reg.stopAll("stop");
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(repo.ops.map((q) => [q.op, Object.hasOwn(q.body, "expires")]), [["session_cookies_read", false], ["session_cookies_set", false]]);
+    assert.deepEqual(repo.ops[1].body, { cookies: [OP_SID_C2] }, "no expires");
+    repo.ops.length = 0;
+    await r.done();
+    assert.equal(repo.ops.length, 0, "nothing at the service's stop");
+  } finally { await r.done(); }
+});
+
+test("the hosts that leave a program: while the Chrome runs a set_sessions with fewer hosts sends cookies_remove with the dropped hosts at once, and only then program-hosts.json takes the item's hosts; a host that a remaining host covers is no dropped host, and a dropped host with a remaining host under it is not sent", async () => {
+  const r = rig();
+  try {
+    const x = keepJarFor(r, PK, { hosts: ["suno.example", "studio.suno.example", "app.labs.example", "eleven.example"] });
+    x.push();
+    assert.equal(await r.reg.wake(PK), null);
+    assert.deepEqual(x.files.hosts, ["suno.example", "studio.suno.example", "app.labs.example", "eleven.example"], "a missing file: no hosts, none dropped; the file takes the item's hosts");
+    x.jar.cookies = structuredClone([MINE, MINE_SUB, PARENT, ELEVEN, sc("made-up-keep-eleven-sub", ".a.eleven.example", { session: false, expires: 2_000_000_000 }), OTHER]);
+    // studio.suno.example is under suno.example: no dropped host. eleven.example goes.
+    x.item.hosts = ["suno.example", "app.labs.example"];
+    x.push();
+    await settled();
+    const rm = x.ops.filter((q) => q.op === "cookies_remove");
+    assert.deepEqual(rm.map((q) => q.body), [{ hosts: ["eleven.example"] }]);
+    assert.deepEqual(x.names(), byNames([MINE, MINE_SUB, PARENT, OTHER]), "the dropped host's cookies and its subdomain's went, session or persistent");
+    assert.deepEqual(x.files.hosts, ["suno.example", "app.labs.example"]);
+    assert.ok(r.logs.includes(`profile ${PK}: removed 2 cookies of 1 host(s) that left the program`), r.logs.join("\n"));
+    // suno.example leaves and studio.suno.example comes: suno.example has a host of the item under it, so it is not sent.
+    x.item.hosts = ["studio.suno.example", "app.labs.example"];
+    x.push();
+    await settled();
+    assert.equal(x.ops.filter((q) => q.op === "cookies_remove").length, 1, "no removal");
+    assert.deepEqual(x.files.hosts, ["studio.suno.example", "app.labs.example"]);
+    assert.ok(r.logs.includes(`profile ${PK}: 1 host(s) that left the program have a host of the program under them; their cookies stay`), r.logs.join("\n"));
+    // The same hosts again: no file write.
+    const writes = x.files.writes;
+    x.push();
+    await settled();
+    assert.equal(x.files.writes, writes);
+    noKeepCookieInLogs(r.logs);
+  } finally { await r.done(); }
+});
+
+test("the hosts that leave a program: with the Chrome stopped the removal waits for its next start (after the hello, before its set_scopes), also after a restart of the service, whose file holds them; a removal that fails leaves the file, and a later one with an answer writes it", async () => {
+  const jar = new FakeJar();
+  const disk = { hosts: null as string[] | null, writes: 0 };
+  const file: ProgramHostsFile = { read: () => ({ hosts: [...(disk.hosts ?? [])] }), write: (h) => { disk.hosts = [...h]; disk.writes++; } };
+  const r = rig();
+  try {
+    const x = keepJarFor(r, PK, { jar, file });
+    x.push();
+    assert.equal(await r.reg.wake(PK), null);
+    assert.deepEqual(disk.hosts, HOSTS);
+    jar.cookies = structuredClone([MINE, ELEVEN]);
+    await r.reg.stopAll("stop");
+    assert.deepEqual(x.stored(), byNames([MINE, ELEVEN]), "the stop's write");
+    // A set_sessions while the Chrome is stopped: nothing yet.
+    x.item.hosts = ["suno.example", "app.labs.example"];
+    x.push();
+    await settled();
+    assert.equal(x.ops.filter((q) => q.op === "cookies_remove").length, 0);
+    assert.deepEqual(disk.hosts, HOSTS, "the file keeps the old hosts");
+  } finally { await r.done(); }
+  // A restart of the service: a new registry, the same disk (the persistent cookies and the file).
+  const r2 = rig();
+  try {
+    const y = keepJarFor(r2, PK, { jar, file, hosts: ["suno.example", "app.labs.example"] });
+    y.push();
+    y.recv.fail = "cookies_remove";
+    assert.equal(await r2.reg.wake(PK), null, "a removal that fails is no failed start");
+    assert.deepEqual(y.ops.filter((q) => q.op === "cookies_remove").map((q) => [q.body, q.pushes]), [[{ hosts: ["eleven.example"] }, 0]], "after the hello, before the first set_scopes");
+    assert.deepEqual(disk.hosts, HOSTS, "no answer: the file stays");
+    assert.ok(r2.logs.includes(`profile ${PK}: the cookies of 1 host(s) that left the program were not removed (an error (ReceiverError)); program-hosts.json stays, and the next set_sessions or start tries again`), r2.logs.join("\n"));
+    y.recv.fail = null;
+    y.push();
+    await settled();
+    assert.deepEqual(y.ops.filter((q) => q.op === "cookies_remove").length, 2, "the next set_sessions sends it again");
+    assert.deepEqual(y.names(), [MINE.name], "the dropped host's stored cookie went");
+    assert.deepEqual(disk.hosts, ["suno.example", "app.labs.example"], "after the answer");
+    noKeepCookieInLogs(r2.logs);
+  } finally { await r2.done(); }
+});
+
+test("the hosts that leave a program: a program-hosts.json that cannot be read removes nothing and stays as it is, with one line for its reason, until a later read works", async () => {
+  const r = rig();
+  try {
+    const x = keepJarFor(r, PK);
+    x.files.hosts = [...HOSTS];
+    x.push();
+    assert.equal(await r.reg.wake(PK), null);
+    x.jar.cookies = structuredClone([MINE, ELEVEN]);
+    x.files.bad = "EACCES";
+    x.item.hosts = ["suno.example"];
+    x.push();
+    await settled();
+    x.push();
+    await settled();
+    assert.equal(x.ops.filter((q) => q.op === "cookies_remove").length, 0, "nothing removed");
+    assert.equal(x.files.writes, 0, "the file stays");
+    assert.equal(r.logs.filter((l) => l.includes("program-hosts.json cannot be read")).length, 1, "one line for its reason");
+    assert.ok(r.logs.includes(`profile ${PK}: its program-hosts.json cannot be read (EACCES); the file stays as it is, and no cookie of a host that left the program goes until a read works`), r.logs.join("\n"));
+    x.files.bad = null;
+    x.push();
+    await settled();
+    assert.deepEqual(x.ops.filter((q) => q.op === "cookies_remove").map((q) => q.body), [{ hosts: ["app.labs.example", "eleven.example"] }]);
+    assert.deepEqual(x.files.hosts, ["suno.example"]);
+  } finally { await r.done(); }
+});
+
+test("program-hosts.json: mode 0600, the hosts only; a missing file is no hosts, and a damaged file or one of another form cannot be read", () => {
+  const dir = tempDir("program-hosts-");
+  const f = programHostsFile(dir);
+  assert.deepEqual(f.read(), { hosts: [] }, "a missing file");
+  f.write(["suno.example", "eleven.example"]);
+  const path = join(dir, PROGRAM_HOSTS_FILE);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { hosts: ["suno.example", "eleven.example"] });
+  assert.deepEqual(f.read(), { hosts: ["suno.example", "eleven.example"] });
+  for (const bad of ["{", "[]", "{\"hosts\":\"suno.example\"}", "{\"hosts\":[1]}", "{\"hosts\":[\"Suno.Example\"]}"]) {
+    writeFileSync(path, bad);
+    assert.ok("error" in f.read(), bad);
+  }
 });
