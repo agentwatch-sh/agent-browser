@@ -12,8 +12,16 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #73: the sender 0.2.3 (the receiver stays 0.3.29: agent/, release/agent.crx,
- * shared/ and test/vectors/ are the same as at b31ed4b). Its popup lets the operator pick the repos that get a send: it
+ * The merge commit of chrome-extension PR #74: receiver 0.3.30 (the sender stays 0.2.3: operator/ and shared/ are the
+ * same as at cf1e588). Its hello has the feature `cookies_keep` (C4, the session cookies): `session_cookies_set` takes
+ * `expires` (one end for the whole request, so each cookie of it is a persistent cookie), `session_cookies_read` takes
+ * `ends` (the answer then also holds each persistent cookie whose end is within 0.001 s of an item), and the new request
+ * `cookies_remove` of channel main (`hosts`, an optional `keep`) removes each cookie of the default context's store that
+ * a host of `hosts` gets by the seed's cookie rule and no host of `keep` gets, then sets back each other cookie that
+ * Chrome's removal by URL and name took too. A receiver without the feature answers `cookies_remove` `unknown op` and
+ * ignores `expires` and `ends`. Only agent-browser's service sends them (C12, the session cookies across a stop: the
+ * disk keep of repo profiles and programs, and the hosts that leave a program). It also holds the sender 0.2.3 of PR #73,
+ * whose popup lets the operator pick the repos that get a send: it
  * reads the repos of the chosen box, user and site from the gateway's `POST /api/browser/send-repos` (chrome-extension's
  * C9) and, after a shown list, the send's URL carries `&profiles=` with the ticked keys; with no list the send goes as
  * before. It also holds 0.3.29 of PR #72. Its hello has the feature
@@ -91,7 +99,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "cf1e588c27271e52d12a03c61a9f70d0affafcb2";
+export const CHROME_EXTENSION_COMMIT = "79726546272babbd813b807351fa3928498ab080";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -99,9 +107,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "3a359edede8bc34febe5810a81358a2832e269e2818ecf73e9073642c479ba07";
+export const AGENT_CRX_SHA256 = "080cf3b8f5848f5a20854790dd071c1933c16c8c0189c8e3d902709f25a2f60a";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.29";
+export const AGENT_VERSION = "0.3.30";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -116,7 +124,8 @@ export const AGENT_JOB = true;
 /**
  * The pinned receiver's hello has `session_cookies` (C4): the session cookies across a stop (C12) use its ops, with no
  * window, while the current hello lists it; a receiver that runs an older program keeps the tab session of the service's
- * own.
+ * own. `cookies_keep` (C4, the receiver 0.3.30) has no flag of its own: under this one, the disk keep (C12) reads it
+ * from the current hello only.
  */
 export const AGENT_SESSION_COOKIES = true;
 
@@ -127,7 +136,8 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.3 changes five files of the sender 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
+ * 0.2.3 is the same at 7972654 as at the old pin cf1e588: no file of operator/ changed between them. It changes five
+ * files of the sender 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
  * popup.js (the read of the repos and the ticks), send.js (the read of send-repos and the send's `profiles`) and
  * manifest.json (the version); it adds and removes no file. The sender 0.2.2 was the same at the old pins b31ed4b,
  * bc8e664, c213fdb, 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changed three
