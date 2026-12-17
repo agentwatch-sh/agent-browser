@@ -268,6 +268,8 @@ export type UnitPartOptions = {
    * the stopped or gone Chrome's link goes down; boards ab-b84.33, ab-b84.34, ab-b84.36 and ab-b84.37).
    */
   linkDown?: () => void;
+  /** C12, the shared profile's write (shared-keep.ts): the unit's stop awaits beforeStop while Chrome still runs. */
+  keep?: { beforeStop(why: StopWhy): Promise<void>; turn(): void };
   activity?: Partial<Activity>;
   /** The use signal (board ab-v16.94.11); with none, only the requests that wait (`wake`) are a use. */
   use?: UseSignal;
@@ -797,7 +799,9 @@ export class UnitPart implements ServicePart {
    */
   private async stopUnit(why: StopWhy, begins?: (xvfbStays: boolean) => void): Promise<boolean> {
     this.beforeStop(why);
-    try { return await this.unit.stop({ keepXvfb: why === "idle", ...(begins ? { begins } : {}) }); }
+    const keep = this.o.keep;
+    const before = keep ? async () => { try { await keep.beforeStop(why); } catch {} } : null;
+    try { return await this.unit.stop({ keepXvfb: why === "idle", ...(begins ? { begins } : {}), ...(before ? { before } : {}) }); }
     finally {
       this.linkDown();
       // The watch loop, which ticks the member, waits while a copy runs.
@@ -1468,6 +1472,7 @@ export class UnitPart implements ServicePart {
       const cur = this.chromeKey();
       if (this.failRun && cur && this.readyAt !== null && this.readyFor === cur && this.clock() - this.readyAt > (this.o.watchLimitMs ?? RECEIVER_MISSING_MS) + RUN_END_MARGIN_MS) this.failRun = false;
       await this.idleCheck();
+      try { this.o.keep?.turn(); } catch {}
       // Board ab-4wh.8 (Linux): an Xvfb on which no Chrome runs any more (the blanket Chrome exited by itself or its start
       // failed, while the main Chrome does not run) stops, the owner rule first.
       await this.releaseXvfb();

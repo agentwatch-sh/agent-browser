@@ -621,22 +621,61 @@ test("the session cookies on disk through the real service: a send into a repo p
   for (const c of DISK_COOKIES) assert.ok(!x.logs.some((l) => l.includes(c.name) || l.includes(c.value)), `no log line holds ${c.name}`);
 });
 
-test("the session cookies on disk: the profile jobs and the shared profile of the one-profile way send no cookie op, also with cookies_keep in their hello", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("the shared profile's write never reaches the copy's Chrome: a repo profile's first start copies through the shared Chrome with cookies_keep in its hello, and no cookie op goes on the main link, also at the copy's stop", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mainFetch: true, mainFeatures: ["session_cookies", "cookies_keep"], answer: diskAnswer });
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  await x.sessions([item("web-1", "owner/repo")]);
+  const c = await CDPConnection.connect(x.url("web-1"), 60_000);
+  try {
+    assert.deepEqual(x.shim("owner.repo")!.imports()[0].state.cookies.map((k: any) => k.name).sort(), ["dom", "sid"], "the copy ran");
+    assert.equal(x.onProfile(x.w.paths.profile), undefined, "the copy's Chrome stopped");
+    const ops = x.shims.get("main")!.flatMap((sh) => sh.ops());
+    assert.ok(ops.includes("fetch_end"), ops.join());
+    assert.deepEqual(ops.filter((op) => op.includes("cookies")), [], "no write into the copy's Chrome");
+  } finally { await c.close().catch(() => {}); }
+});
+
+test("the session cookies on disk: the profile jobs sends no cookie op, also with cookies_keep in its hello", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t, { jobs: true, profileFeatures: DISK, answer: diskAnswer });
   await x.config({ max_profiles: 4 });
   await x.sessions([item("web-1", "owner/repo")]);
   assert.equal(await x.profiles!.registry.wake("jobs"), null);
   await x.profiles!.registry.stopAll("stop");
   assert.deepEqual(x.shims.get("jobs")!.flatMap((sh) => sh.ops()).filter((op) => op.includes("cookies")), [], "the profile jobs");
+});
+
+test("the shared profile of the one-profile way writes through the real service: a send's import is followed by a read with the service's ends and a set with today's end of every session cookie but the box's own; the service's own stop writes once more and leaves the shared Chrome running; a hello with no cookies_keep gets no cookie op", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const y = await svc(t, { mainFeatures: ["session_cookies", "cookies_keep"], answer: diskAnswer });
   await y.config();
   await y.sessions([item("web-1", "owner/repo")]);
   await y.state.handle({ t: "req", id: "st", op: "start", by: { kind: "token", user: "ann", via: "cli" } } as any);
   await until(() => y.shim("main"), "the shared profile's link");
   const v = vec("rpi1");
-  await y.ask("import", sendOf(v), v.req.by);
+  const a = await y.ask("import", sendOf(v), v.req.by);
+  assert.ok(a.data && !("error" in a), JSON.stringify(a));
+  const main = () => y.shims.get("main")!.flatMap((sh) => sh.main).filter((q) => q.op !== "set_scopes");
+  assert.deepEqual(main().map((q) => q.op), ["import", "session_cookies_read", "session_cookies_set"], "the write after the import, before its answer");
+  const chrome = y.onProfile(y.w.paths.profile)!;
   await y.stop();
-  const ops = y.shims.get("main")!.flatMap((sh) => sh.ops());
+  assert.deepEqual(main().map((q) => q.op), ["import", "session_cookies_read", "session_cookies_set", "session_cookies_read", "session_cookies_set"], "the write at the service's own stop");
+  assert.ok(y.w.alive(chrome.pid), "the service's own stop leaves the shared Chrome running");
+  const ends = [keepEnd(Date.now() - 60_000), keepEnd(Date.now())];
+  for (const q of main().filter((m) => m.op === "session_cookies_read")) assert.ok(q.ends.length === 31 && ends.includes(q.ends[0]), "the service's ends");
+  for (const q of main().filter((m) => m.op === "session_cookies_set")) {
+    assert.deepEqual(q.cookies.map((c: any) => c.name).sort(), ["made-up-disk-other", "made-up-disk-sid"], "every host, none of the box");
+    assert.ok(ends.includes(q.expires), `today's end: ${q.expires}`);
+  }
+  assert.ok(y.logs.some((l) => l.startsWith("shared profile: wrote the 2 cookies that it keeps on disk") && l.endsWith("(before the service stops)")), y.logs.join("\n"));
+  for (const c of DISK_COOKIES) assert.ok(!y.logs.some((l) => l.includes(c.name) || l.includes(c.value)), `no log line holds ${c.name}`);
+  const z = await svc(t, { mainFeatures: ["session_cookies"], answer: diskAnswer });
+  await z.config();
+  await z.sessions([item("web-1", "owner/repo")]);
+  await z.state.handle({ t: "req", id: "st", op: "start", by: { kind: "token", user: "ann", via: "cli" } } as any);
+  await until(() => z.shim("main"), "the shared profile's link");
+  await z.ask("import", sendOf(v), v.req.by);
+  await z.stop();
+  const ops = z.shims.get("main")!.flatMap((sh) => sh.ops());
   assert.ok(ops.includes("import"), ops.join());
-  assert.deepEqual(ops.filter((op) => op.includes("cookies")), [], "the shared profile");
+  assert.deepEqual(ops.filter((op) => op.includes("cookies")), [], "no cookies_keep: no write");
 });

@@ -97,7 +97,8 @@ import { offFields, receiverOff } from "./unit/access.ts";
 import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
 import { isProfileKey, isProgramKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
-import { FIRST_USE_TEXT, profileLink, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
+import { DISK_KEEP_SHUTDOWN_MS_MAC, FIRST_USE_TEXT, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
+import { keptChrome, SharedKeep, writesBeforeStop } from "./unit/shared-keep.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
 import { KeepAwake, macTravelClock } from "./travel/mac-clock.ts";
@@ -728,6 +729,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     peer: L.peer ?? linkPeerCheck({ reader: "failed" in t ? { failed: t.failed } : t.reader, chrome: () => part?.unit.chromeId() ?? null, profile: o.unit.paths.profile, cmdline: (pid) => procs.cmdline(pid) }),
   }) : null;
   const port: LinkReceiverPort | null = link ? new LinkReceiverPort(link, carrier) : null;
+  // C12, the session cookies across a stop: the shared profile's write.
+  const sharedKeep = link && port && o.unit && o.lists ? new SharedKeep({
+    io: {
+      ...sessionCookieCalls(() => null, () => ({ features: () => link.features(), request: (op, body, ms) => link.request(op, body, ms) }), undefined, (l) => o.log(`shared profile: ${l}`)),
+      ...(darwin ? { readMs: PROFILE_SESSION_READ_MS_MAC, setMs: PROFILE_SESSION_SET_MS_MAC, shutdownMs: DISK_KEEP_SHUTDOWN_MS_MAC } : {}),
+    },
+    chrome: () => keptChrome(part, owner?.owns === true),
+    up: () => port.isUp(),
+    boxCookie: () => stage1c?.boxOwn() ?? null,
+    log: o.log,
+  }) : null;
   // The guard of the sent sign-ins' cookies (board ab-dbm; C12, `cookie_loss`): with the Chrome unit, the native link and
   // the lists. It reads this service's own agent profile only (the unit's profile path), never the blanket profile.
   const cookieGuard = link && o.unit && o.lists ? new CookieGuard({ stateFolder: o.unit.paths.state, profile: o.unit.paths.profile, log: o.log, busy: () => link.importing(), ...o.cookieGuard }) : null;
@@ -838,6 +850,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // Xvfb: only the daemon's stop and enabled false stop it with the agent Chrome (board ab-4wh.16).
       beforeStop: (why) => { world?.kill("unitStop"); if (why === "stop" || why === "off" || (!darwin && why !== "idle")) blanketPart?.stopFor(why); },
       linkDown: () => link.dropConnection(),
+      ...(sharedKeep ? { keep: sharedKeep } : {}),
     } : {}),
     // The Mac: the agent Chrome in the give-back watcher's set, and the agent's and the operator's Chrome versions.
     ...(darwin && giveBack ? {
@@ -1024,7 +1037,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const repoOn = () => repoPart?.on() ?? false;
   if (o.lists) stage1c = new Stage1c({ ...o.lists, ...(port ? { receiver: port } : {}), log: o.log, ...(part && port ? { wake: () => (part!.failClosedHold() ? Promise.resolve(NOT_CONNECTED_TEXT) : part!.wake(() => port.isUp(), { send: true })) } : {}),
     ...(part ? { receiverOff: () => part!.receiverOffText() } : {}), blanketScope: () => (repoOn() ? null : blanketPart?.holder() ?? null), repoMode: repoOn, noRemote: () => serving !== null,
-    ...(cookieGuard ? { imported: (domain: string, set: number) => cookieGuard.imported(domain, set) } : {}) });
+    ...(cookieGuard ? { imported: (domain: string, set: number) => cookieGuard.imported(domain, set) } : {}), ...(sharedKeep ? { keep: sharedKeep } : {}) });
   const blanketModel = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.blanketModel ?? null;
   if (blanketChrome && blanketPort && stage1c) {
     const lists = stage1c;
@@ -2014,8 +2027,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       serving?.stop();
       sharedWindows?.stop();
       jobsWindows?.stop();
-      // C12, the session cookies on disk: the profiles' writes before any Chrome stops, the blanket Chrome's too.
-      await profiles?.writeBeforeStop();
+      // C12, the session cookies on disk: the profiles' and the shared profile's writes before any Chrome stops, the
+      // blanket Chrome's too; the shared profile's Chrome stays running.
+      await writesBeforeStop(profiles, sharedKeep);
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();

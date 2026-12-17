@@ -303,12 +303,28 @@ export function profileLink(o: { key: string; paths: ProfilePaths; chrome: () =>
  * The reason of a failed cookie read or set for the log: a fixed text, never the error's own text (a CDP or receiver error
  * can quote a cookie, also cut or escaped, so no scrub of the text is safe).
  */
-function cookieWhy(e: unknown): string {
+export function cookieWhy(e: unknown): string {
   const text = String((e as Error)?.message ?? e);
   if (text === NOT_CONNECTED_TEXT || text === "not connected") return "not connected";
   const name = (e as Error)?.name;
   return `an error (${typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error"})`;
 }
+
+/** One call of the session cookies: `ended()` gives its result once its own promise has settled, else null. */
+export function cookieCall<T>(f: () => Promise<T>): { run: Promise<void>; ended: () => { ok: true; value: T } | { ok: false; why: string } | null } {
+  const box: { r: { ok: true; value: T } | { ok: false; why: string } | null } = { r: null };
+  const run = Promise.resolve().then(f).then((value) => { box.r = { ok: true, value }; }, (e) => { box.r = { ok: false, why: cookieWhy(e) }; });
+  return { run, ended: () => box.r };
+}
+
+/**
+ * The cookies of a read that a write sets (C12, the session cookies on disk): its session cookies and its persistent
+ * ones that `covers` takes. The read gives a written cookie back as persistent; its set takes it in C2's session form,
+ * and `expires` gives the end.
+ */
+export const diskCookies = (cookies: readonly CdpCookie[], covers: (c: { name: string; domain: string }) => boolean): CdpCookie[] =>
+  cookies.filter((c) => c !== null && typeof c === "object" && (c.session === true || (typeof c.expires === "number" && c.expires > 0)) && covers(c))
+    .map((c) => (c.session === true ? c : { ...c, session: true, expires: -1 }));
 
 export class ProfilePart {
   readonly key: string;
@@ -827,12 +843,7 @@ export class ProfilePart {
 
   // ------------------------------------------------------------------ the session cookies across a stop
 
-  /** One call of the session cookies: `ended()` gives its result once its own promise has settled, else null. */
-  private begin<T>(f: () => Promise<T>): { run: Promise<void>; ended: () => { ok: true; value: T } | { ok: false; why: string } | null } {
-    const box: { r: { ok: true; value: T } | { ok: false; why: string } | null } = { r: null };
-    const run = Promise.resolve().then(f).then((value) => { box.r = { ok: true, value }; }, (e) => { box.r = { ok: false, why: cookieWhy(e) }; });
-    return { run, ended: () => box.r };
-  }
+  private begin<T>(f: () => Promise<T>) { return cookieCall(f); }
 
   /** Waits for `call`'s end at most `ms` on the part's clock, while `alive`: true when it ended. */
   private async waitEnd(call: { run: Promise<void>; ended: () => unknown }, ms: number, alive: () => boolean): Promise<boolean> {
@@ -973,9 +984,7 @@ export class ProfilePart {
     const io = this.o.sessionCookies, covers = this.keeper(last);
     if (!io || covers === null) return;
     this.keepAt = this.clock();
-    // The read gives a written cookie back as persistent; its set takes it in C2's session form, and `expires` gives the end.
-    const mine = cookies.filter((c) => c !== null && typeof c === "object" && (c.session === true || (typeof c.expires === "number" && c.expires > 0)) && covers(c))
-      .map((c) => (c.session === true ? c : { ...c, session: true, expires: -1 }));
+    const mine = diskCookies(cookies, covers);
     if (mine.length === 0) return;
     const ms = Math.min(io.setMs ?? PROFILE_SESSION_SET_MS, total - (this.clock() - from));
     if (!(ms > 0)) { this.keepFailed(why, "no time is left for the set"); return; }
