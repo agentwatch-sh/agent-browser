@@ -11,7 +11,4 @@ button { font: inherit; padding: 4px 10px; cursor: pointer; }
 .status { margin: 8px 0; font-weight: 600; }
 .rows { list-style: none; margin: 0; padding: 0; }
 .rows li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; overflow-wrap: anywhere; }
-fieldset { margin: 8px 0; padding: 4px 8px; border: 1px solid; border-radius: 4px; }
-legend { padding: 0 4px; }
-#repo-rows label { display: flex; align-items: center; gap: 6px; margin: 0; }
 [hidden] { display: none !important; }

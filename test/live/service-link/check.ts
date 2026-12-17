@@ -5,8 +5,8 @@
 // MainPID of `--test` is the service's parent: this process, with its own expected command file). No stand-in daemon
 // runs: the service itself is the receiver's far side.
 //
-// The agent package is the REAL one: the service's pinned release/agent.crx of chrome-extension 93f386f (the receiver
-// 0.3.31, with the job window's check on a Mac and the job's background tab, the hello's features job (the job window), export_storage (the storage export) and travel_scopes (a remote scope's "*" in the
+// The agent package is the REAL one: the service's pinned release/agent.crx of chrome-extension a4f8859 (the same CRX as
+// at 93f386f: the receiver 0.3.31, with the job window's check on a Mac and the job's background tab, the hello's features job (the job window), export_storage (the storage export) and travel_scopes (a remote scope's "*" in the
 // repo shape), the worker's onStartup listener and the import's restore tab in a window of its own when no normal window
 // has a tab, rule 91 for the orphan set's popups and replaced tabs, the hello's feature repo_scopes and the repo-shaped set_scopes, the opener look-up that gives a popup with no navigation target its opener's scope while the eager
 // attach is on, the import's removal and the act's cookie reads that keep only the cookies of their domain and the
