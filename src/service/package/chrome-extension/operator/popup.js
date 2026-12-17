@@ -5,7 +5,8 @@ import {
   siteOrigins, userChoices, visibleStatus,
 } from "./send.js";
 
-export const PICK_TEXT = "Pick at least one repo.";
+export const PICK_TEXT = "Pick a repo or program.";
+export const PLACEHOLDER_TEXT = "Pick a repo or program";
 export const ACCESS_OFF_TEXT = " (access off)";
 
 // ---- the repo pick (C9) ----
@@ -13,7 +14,18 @@ export const ACCESS_OFF_TEXT = " (access off)";
 const sameChoice = (a, b) => a.box === b.box && a.user === b.user && a.domain === b.domain;
 
 export function repoRowView(row) {
-  return { key: row.key, text: row.label + (row.access ? "" : ACCESS_OFF_TEXT), checked: row.ticked && row.access };
+  return { key: row.key, text: row.label + (row.access ? "" : ACCESS_OFF_TEXT), ticked: row.ticked && row.access };
+}
+
+export function repoOptions(rows) {
+  const views = rows.map(repoRowView);
+  const ticked = rows.filter((_, i) => views[i].ticked);
+  const options = views.map((v) => ({ text: v.text, keys: [v.key] }));
+  if (ticked.length === 1) return { options, first: views.findIndex((v) => v.ticked) };
+  const head = ticked.length === 0
+    ? { text: PLACEHOLDER_TEXT, keys: null }
+    : { text: `All ${ticked.length}: ${ticked.map((r) => r.label).join(", ")}`, keys: ticked.map((r) => r.key) };
+  return { options: [head, ...options], first: 0 };
 }
 
 export class RepoPick {
@@ -48,25 +60,27 @@ export class RepoPick {
     }
     // Only the last read counts, and only while its box, user and site are still the chosen ones.
     if (seq !== this.#seq || !sameChoice(this.#chosen(), at)) return;
-    this.state = r.kind === "list"
-      ? { ...r, ...at, picked: new Set(r.rows.filter((x) => x.ticked && x.access).map((x) => x.key)) }
-      : { ...r, ...at };
+    if (r.kind === "list") {
+      const { options, first } = repoOptions(r.rows);
+      this.state = { ...r, ...at, options, choice: first };
+    } else {
+      this.state = { ...r, ...at };
+    }
     this.#render();
   }
 
-  tick(key, on) {
+  choose(index) {
     const s = this.state;
-    if (s.kind !== "list" || !s.rows.some((x) => x.key === key)) return;
-    if (on) s.picked.add(key);
-    else s.picked.delete(key);
+    if (s.kind !== "list" || !Number.isInteger(index) || index < 0 || index >= s.options.length) return;
+    s.choice = index;
     this.#render();
   }
 
-  // A list with no tick gives [], which the worker refuses: it never falls back to the default receivers.
+  // The placeholder gives [], which the worker refuses: it never falls back to the default receivers.
   profiles() {
     const s = this.state;
     if (s.kind !== "list" || !sameChoice(s, this.#chosen())) return null;
-    return s.rows.filter((x) => s.picked.has(x.key)).map((x) => x.key);
+    return [...(s.options[s.choice].keys ?? [])];
   }
 }
 
@@ -74,7 +88,7 @@ export class RepoPick {
 export function sendControl(ready, repos, chosen) {
   if (repos.kind === "reading" || !sameChoice(repos, chosen)) return { disabled: true, note: "" };
   if (repos.kind === "list") {
-    const none = repos.picked.size === 0;
+    const none = repos.options[repos.choice].keys === null;
     return { disabled: !ready || none, note: none ? PICK_TEXT : "" };
   }
   const out = { disabled: !ready, note: typeof repos.text === "string" ? repos.text : "" };
@@ -82,24 +96,20 @@ export function sendControl(ready, repos, chosen) {
   return out;
 }
 
-// A label is only ever text, never markup.
-export function renderRepoRows(doc, list, pick) {
+// An option's value is its index, never a row key: a key can take any text. A label is only ever text, never markup.
+export function renderRepoPick(doc, select, pick) {
   const s = pick.state;
-  const rows = s.kind === "list" ? s.rows : [];
-  list.replaceChildren(...rows.map((row) => {
-    const v = repoRowView(row);
-    const li = doc.createElement("li");
-    const label = doc.createElement("label");
-    const box = doc.createElement("input");
-    box.type = "checkbox";
-    box.checked = s.picked.has(v.key);
-    box.addEventListener("change", () => pick.tick(v.key, box.checked));
-    const text = doc.createElement("span");
-    text.textContent = v.text;
-    label.append(box, text);
-    li.append(label);
-    return li;
+  const options = s.kind === "list" ? s.options : [];
+  select.replaceChildren(...options.map((o, i) => {
+    const el = doc.createElement("option");
+    el.value = String(i);
+    el.textContent = o.text;
+    el.disabled = o.keys === null;
+    el.selected = i === s.choice;
+    return el;
   }));
+  if (s.kind === "list") select.value = String(s.choice);
+  select.onchange = () => pick.choose(Number(select.value));
 }
 
 // The Send click. permissions.request is the first statement, before any
@@ -149,7 +159,7 @@ async function start() {
   const userNote = $("user-note");
   const siteNote = $("site-note");
   const reposGroup = $("repos");
-  const repoRows = $("repo-rows");
+  const repoSel = $("repo-pick");
   const reposNote = $("repos-note");
   let tab = null;
   let host = "";
@@ -167,7 +177,7 @@ async function start() {
     render: () => {
       if (pick.state !== shown) {
         shown = pick.state;
-        renderRepoRows(document, repoRows, pick);
+        renderRepoPick(document, repoSel, pick);
         reposGroup.hidden = shown.kind !== "list";
       }
       refreshSend();

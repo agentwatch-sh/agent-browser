@@ -12,8 +12,12 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #75: receiver 0.3.31 (the sender stays 0.2.3: operator/ and shared/ are the
- * same as at 7972654). Its import (C6 step 1) sets back each cookie of the default context's store that Chrome's
+ * The merge commit of chrome-extension PR #76: the sender 0.2.4 (the receiver stays 0.3.31: agent/, release/agent.crx,
+ * shared/ and test/vectors/ are the same as at 93f386f). Its popup picks the repo or the program of a send from one
+ * dropdown list "Repo or program" in place of the tick boxes of 0.2.3 (chrome-extension's C9): one option for each row
+ * of send-repos, a first option "All N" for 2 or more ticked rows, and a first "Pick a repo or program" (no choice, Send
+ * off) for none; the send's `&profiles=` carries the keys of the choice. It also holds 0.3.31 of PR #75. Its import (C6
+ * step 1) sets back each cookie of the default context's store that Chrome's
  * removal by URL and name took outside the removal set (a cookie of the same name of a parent domain or of a shorter
  * path, or the host-only or domain twin), as `cookies_remove` does: it reads the store before and after the removals
  * and sets back each such cookie that the second read misses; after a failed second read it sets back none. No new op
@@ -104,7 +108,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "93f386fead33a966cdbc34bbd4e152a601014e45";
+export const CHROME_EXTENSION_COMMIT = "a4f885932cdde6c47fd3579283d01071e6fcdd2f";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -141,8 +145,11 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.3 is the same at 93f386f as at the old pins 7972654 and cf1e588: no file of operator/ changed between them. It
- * changes five files of the sender 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
+ * 0.2.4 changes four files of the sender 0.2.3: popup.html (the dropdown list in place of the Repos group), popup.css
+ * (the Repos group's styles go: it has the bytes of the sender 0.2.2's again), popup.js (the options and the choice in
+ * place of the ticks) and manifest.json (the version); it adds and removes no file. The sender 0.2.3 was the same at the
+ * old pins 93f386f, 7972654 and cf1e588: no file of operator/ changed between them. It changed five files of the sender
+ * 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
  * popup.js (the read of the repos and the ticks), send.js (the read of send-repos and the send's `profiles`) and
  * manifest.json (the version); it adds and removes no file. The sender 0.2.2 was the same at the old pins b31ed4b,
  * bc8e664, c213fdb, 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changed three
@@ -163,12 +170,12 @@ export const OPERATOR_BLOBS: Readonly<Record<string, string>> = Object.freeze({
   "lib/cookies.js": "4de72e74a4f18c461a6de45323cfe89d8e7aea04",
   "lib/domains.js": "5b5d807dc42c971f1eaecb340f16501294c96691",
   "lib/read-page.js": "956d612454b65ccda2c25d0b10048ee716fed8c9",
-  "manifest.json": "56f5c80768599d18fec2a9c5f9cbb2d1608fb3ee",
+  "manifest.json": "b3b6582870390ea6a0a73008ac229002a3609ef0",
   "options.html": "c80acb0a9bf4be9f92e60bc67ee4ad5fd6092d91",
   "options.js": "2f79ac282710bcbae43d95db36c98201ff0e6b2d",
-  "popup.css": "d9d85f5380196f8c5e6c25aa52221656c9d06aca",
-  "popup.html": "50c2ba5a6c610636f732d0d9a65fef1cc098607b",
-  "popup.js": "ec3db8a0dc1fadeb418ad538a4bb37933371506e",
+  "popup.css": "3e00112d9b314c1650d4fe97e0263c44f37b2d75",
+  "popup.html": "896a0160153951997a6d5dede6d9b9b2c9e9bfdc",
+  "popup.js": "de401370fb93193b618546ea4794a70d58950298",
   "send.js": "b0794d093e0e11a4f3f939d1f088d7c003b8cae1",
   "sw.js": "b5c72bb6cbe2d684b22efc5bc78f74136a7659fe",
 });

@@ -51,14 +51,14 @@ function copyIn(tools: string, version = "158.0.7100.1-1") {
 // ------------------------------------------------------------------ the pins and the shipped files
 
 test("the pins name the CRX of the pinned commit: its SHA-256, its size, its file list, its header ID and its manifest key's ID, version 0.3.31", () => {
-  assert.equal(CHROME_EXTENSION_COMMIT, "93f386fead33a966cdbc34bbd4e152a601014e45");
+  assert.equal(CHROME_EXTENSION_COMMIT, "a4f885932cdde6c47fd3579283d01071e6fcdd2f");
   assert.equal(AGENT_CRX_SHA256, "292f83ea7751283926c771b94470c82604b76d8d2643483c9d2fc5d360567d1c");
   assert.equal(AGENT_VERSION, "0.3.31");
   assert.equal(sha(REAL), AGENT_CRX_SHA256);
   assert.equal(REAL.length, 124208);
   assert.equal(crxManifest(REAL).version, "0.3.31");
-  // The ZIP of chrome-extension 93f386f:release/agent.crx has 33 entries: these 31 files (the same names as at b31ed4b)
-  // and the folder entries lib/ and rules/.
+  // The ZIP of chrome-extension a4f8859:release/agent.crx (the same bytes as at 93f386f) has 33 entries: these 31 files
+  // (the same names as at b31ed4b) and the folder entries lib/ and rules/.
   assert.deepEqual([...crxFiles(REAL).keys()].sort(), [
     "act.js", "allowlist.js", "attach.js", "bridge.js", "dnr.js", "exporter.js", "fetch-window.js", "guard.js", "hold.js", "importer.js", "job-window.js",
     "lib/codec.js", "lib/cookies.js", "lib/domains.js", "lib/read-page.js", "link.js", "manifest.json", "page-state.js", "popups.js",
@@ -313,13 +313,13 @@ test("a symlinked tools folder does not refuse a valid copy, and a symlinked ext
 test("the sender package: the sender's ID, the operator manifest's version, and a zip of the operator/ folder that reads back", () => {
   const s = senderData();
   assert.equal(s.id, SENDER_ID);
-  assert.equal(s.version, "0.2.3");
-  assert.equal(s.package.name, "agentwatch-sender-0.2.3.zip");
-  // The sender 0.2.3 of cf1e588, the same at 7972654 and 93f386f: the popup's repo pick changed popup.html, popup.css,
-  // popup.js, send.js and manifest.json; the page reader stays in lib/ (since the sender 0.2.2 of cc3705c), and no file
-  // came or went.
+  assert.equal(s.version, "0.2.4");
+  assert.equal(s.package.name, "agentwatch-sender-0.2.4.zip");
+  // The sender 0.2.4 of a4f8859: the popup's dropdown list changed popup.html, popup.css (the bytes of the sender 0.2.2's
+  // again), popup.js and manifest.json; send.js stays as in the sender 0.2.3 of cf1e588, the page reader stays in lib/
+  // (since the sender 0.2.2 of cc3705c), and no file came or went.
   assert.deepEqual(["popup.html", "popup.css", "popup.js", "send.js", "manifest.json", "lib/read-page.js", "read-page.js"].map((f) => OPERATOR_BLOBS[f]),
-    ["50c2ba5a6c610636f732d0d9a65fef1cc098607b", "d9d85f5380196f8c5e6c25aa52221656c9d06aca", "ec3db8a0dc1fadeb418ad538a4bb37933371506e", "b0794d093e0e11a4f3f939d1f088d7c003b8cae1", "56f5c80768599d18fec2a9c5f9cbb2d1608fb3ee", "956d612454b65ccda2c25d0b10048ee716fed8c9", undefined]);
+    ["896a0160153951997a6d5dede6d9b9b2c9e9bfdc", "3e00112d9b314c1650d4fe97e0263c44f37b2d75", "de401370fb93193b618546ea4794a70d58950298", "b0794d093e0e11a4f3f939d1f088d7c003b8cae1", "b3b6582870390ea6a0a73008ac229002a3609ef0", "956d612454b65ccda2c25d0b10048ee716fed8c9", undefined]);
   assert.equal(Object.keys(OPERATOR_BLOBS).length, 17);
   const zip = Buffer.from(s.package.base64, "base64");
   assert.equal(sha(zip), s.package.sha256);
