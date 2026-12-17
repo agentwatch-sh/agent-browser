@@ -12,8 +12,13 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #74: receiver 0.3.30 (the sender stays 0.2.3: operator/ and shared/ are the
- * same as at cf1e588). Its hello has the feature `cookies_keep` (C4, the session cookies): `session_cookies_set` takes
+ * The merge commit of chrome-extension PR #75: receiver 0.3.31 (the sender stays 0.2.3: operator/ and shared/ are the
+ * same as at 7972654). Its import (C6 step 1) sets back each cookie of the default context's store that Chrome's
+ * removal by URL and name took outside the removal set (a cookie of the same name of a parent domain or of a shorter
+ * path, or the host-only or domain twin), as `cookies_remove` does: it reads the store before and after the removals
+ * and sets back each such cookie that the second read misses; after a failed second read it sets back none. No new op
+ * and no new hello feature. It also holds 0.3.30 of PR #74. Its hello has the feature `cookies_keep` (C4, the session
+ * cookies): `session_cookies_set` takes
  * `expires` (one end for the whole request, so each cookie of it is a persistent cookie), `session_cookies_read` takes
  * `ends` (the answer then also holds each persistent cookie whose end is within 0.001 s of an item), and the new request
  * `cookies_remove` of channel main (`hosts`, an optional `keep`) removes each cookie of the default context's store that
@@ -99,7 +104,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "79726546272babbd813b807351fa3928498ab080";
+export const CHROME_EXTENSION_COMMIT = "93f386fead33a966cdbc34bbd4e152a601014e45";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -107,9 +112,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "080cf3b8f5848f5a20854790dd071c1933c16c8c0189c8e3d902709f25a2f60a";
+export const AGENT_CRX_SHA256 = "292f83ea7751283926c771b94470c82604b76d8d2643483c9d2fc5d360567d1c";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.30";
+export const AGENT_VERSION = "0.3.31";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -136,8 +141,8 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.3 is the same at 7972654 as at the old pin cf1e588: no file of operator/ changed between them. It changes five
- * files of the sender 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
+ * 0.2.3 is the same at 93f386f as at the old pins 7972654 and cf1e588: no file of operator/ changed between them. It
+ * changes five files of the sender 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
  * popup.js (the read of the repos and the ticks), send.js (the read of send-repos and the send's `profiles`) and
  * manifest.json (the version); it adds and removes no file. The sender 0.2.2 was the same at the old pins b31ed4b,
  * bc8e664, c213fdb, 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changed three
