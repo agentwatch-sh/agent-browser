@@ -34,6 +34,8 @@
 //   net::ERR_SOCKS_CONNECTION_FAILED (a network error to the page), and the log gets one line with the kind of host and
 //   the reason: never a host, an address, a URL path or a query (at most LOG_LINES lines in LOG_WINDOW_MS, then one line
 //   with the count).
+// - `agent-browser page-capture` with the allow file's asset setting runs its own proxy for its own Chromium
+//   (src/page-capture-assets.ts) and names the hosts that it serves; the blanket Chrome's proxy names none.
 
 import { BlockList, connect as netConnect, createServer, isIP, type AddressInfo, type Server, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -201,6 +203,8 @@ export type AddressProxyOptions = {
    * after its request, with no lookup and no connect. Nothing passes, so no peer check runs.
    */
   closed?: boolean;
+  /** Absent for the blanket Chrome and the repo profiles (C11: their proxy serves every host that the address rule passes). */
+  hosts?: (host: string, port: number) => boolean;
   /** The service's uid: the only uid whose client the proxy admits. */
   uid?: number;
   /** The box's own addresses, read at each connection (an address can change). */
@@ -484,6 +488,7 @@ export class AddressProxy {
 
   private async serve(client: Socket, host: string, port: number, rest: Buffer, run: number): Promise<void> {
     if (this.o.closed) { this.refusal("a connection: the closed proxy of the blanket template's set-up passes none"); this.refuse(client, reply(REPLY.notAllowed)); return; }
+    if (this.o.hosts && !this.o.hosts(host, port)) { this.refusal("a connection: its host is not one that this proxy serves"); this.refuse(client, reply(REPLY.notAllowed)); return; }
     // The client's end, error or close during the check ends its use of the lookup at once (board ab-4wh.14): a waiting
     // lookup whose clients all went leaves the queue then, so no getaddrinfo starts for a closed connection. The client is
     // paused, but its stream still sees its end and a reset (its bytes after the request stay in the stream for the pipe;

@@ -33,8 +33,8 @@ import { basename, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { UsageError } from "./errors.ts";
 import { WindowLock } from "./service/fetch/lock.ts";
-import { AllowFileError, hostsOf, parseAllowFile } from "./service/fetch/fetch-list.ts";
-import { FetchRefusal, FETCH_LIMITS, PageFetch, type FetchAnswer, type FetchList, type FetchModelPort, type FetchReceiver, type FetchStep, type FetchStepOutcome } from "./service/fetch/page-fetch.ts";
+import { AllowFileError, hostsOf, parseAllowFileText } from "./service/fetch/fetch-list.ts";
+import { FetchRefusal, FETCH_LIMITS, PageFetch, type FetchAnswer, type FetchAssets, type FetchList, type FetchModelPort, type FetchReceiver, type FetchStep, type FetchStepOutcome } from "./service/fetch/page-fetch.ts";
 import type { Resolve } from "./service/fetch/address.ts";
 
 export const PAGE_FETCH_USAGE = "usage: agent-browser page-fetch <url> --allow-file FILE [--mode main|whole] [--offset N] [--max-chars N] [--chrome PATH] [--json]";
@@ -65,7 +65,7 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
  * command (board ab-v16.114: the owner of a file can change its mode and its text at any time). Each refusal is a
  * UsageError (exit 2). `euid` is process.geteuid() (none on a system without it: then no owner check).
  */
-export function readAllowFile(path: string, euid: number | undefined = process.geteuid?.()): FetchList & { entries: string[] } {
+export function readAllowFile(path: string, euid: number | undefined = process.geteuid?.()): AllowList {
   let fd: number;
   try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
   catch (e) {
@@ -95,9 +95,13 @@ export function readAllowFile(path: string, euid: number | undefined = process.g
     catch { throw new UsageError("--allow-file: the allow file is not UTF-8"); }
   } finally { closeSync(fd); }
   // The name in the texts: printable ASCII only (a file name can hold a newline), at most 100 characters.
-  try { return { entries: parseAllowFile(text), name: basename(path).replace(/[^\x20-\x7e]/g, "?").slice(0, 100) }; }
-  catch (e) { if (e instanceof AllowFileError) throw new UsageError(`--allow-file: ${e.reason}`); throw e; }
+  try {
+    const { entries, assets } = parseAllowFileText(text);
+    return { entries, name: basename(path).replace(/[^\x20-\x7e]/g, "?").slice(0, 100), ...(assets !== null ? { assets } : {}) };
+  } catch (e) { if (e instanceof AllowFileError) throw new UsageError(`--allow-file: ${e.reason}`); throw e; }
 }
+
+export type AllowList = FetchList & { entries: string[]; assets?: "public" };
 
 // ------------------------------------------------------------------ Chrome
 
@@ -116,12 +120,17 @@ export const CHROME_DISABLED_FEATURES = [
 /**
  * Chrome's arguments: headless, the new profile, the debugging pipe, the host resolver rules of the list's hosts (every
  * other host is NOTFOUND: no DNS lookup and no connect), Chrome's background services off, and the report uploads off.
+ * With `proxy` (the flags of page-capture's address proxy on 127.0.0.1) Chrome resolves no host at all.
  */
-export function chromeArgs(o: { profile: string; hosts: readonly string[] }): string[] {
+export function chromeArgs(o: { profile: string; hosts: readonly string[]; proxy?: readonly string[] }): string[] {
   if (o.hosts.length === 0 || o.hosts.some((h) => !/^[a-z0-9.-]+$/.test(h))) throw new Error("the hosts must be normalized hosts");
   return [
-    "--headless", `--user-data-dir=${o.profile}`, "--remote-debugging-pipe", "--no-proxy-server",
-    `--host-resolver-rules=MAP * ~NOTFOUND, ${o.hosts.map((h) => `EXCLUDE ${h}`).join(", ")}`,
+    "--headless", `--user-data-dir=${o.profile}`, "--remote-debugging-pipe",
+    ...(o.proxy
+      // MAP * applies to the proxy's own 127.0.0.1 too (measured on Chromium 156: without the EXCLUDE every request
+      // failed with net::ERR_PROXY_CONNECTION_FAILED). A proxied host goes to the proxy unresolved.
+      ? [...o.proxy, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
+      : ["--no-proxy-server", `--host-resolver-rules=MAP * ~NOTFOUND, ${o.hosts.map((h) => `EXCLUDE ${h}`).join(", ")}`]),
     "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-component-extensions-with-background-pages",
     "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-domain-reliability",
     "--disable-client-side-phishing-detection", "--safebrowsing-disable-auto-update", "--disable-breakpad", "--no-pings", "--dns-prefetch-disable",
@@ -479,10 +488,17 @@ export type FetchCommand<P, T> = {
   flags: readonly string[];
   /** Its own flags (a UsageError each), after page-fetch's and before the allow file. */
   check(values: Values): P;
+  /** Its own network path for this allow file (a UsageError refuses the file), or null for page-fetch's. */
+  network?(list: AllowList, p: P, log: (l: string) => void): FetchNetwork | null;
   step(p: P): FetchStep<T>;
   /** The output of a fetched page (Chrome has ended) and the exit status. */
   fetched(a: FetchAnswer & { step: FetchStepOutcome<T> | null }, p: P, o: { json: boolean; io: IO }): Promise<number>;
 };
+/**
+ * A command's own network path for its Chrome (page-capture's asset setting): `start` runs after the profile folder is
+ * made and before Chrome starts, and gives Chrome's proxy flags; `stop` runs in the cleanup, after Chrome has ended.
+ */
+export type FetchNetwork = { start(profile: string): Promise<string[]>; stop(): Promise<void>; assets: FetchAssets };
 export type Values = Record<string, string | boolean | undefined>;
 export type IO = { stdout: Writable; stderr: Writable };
 export const write = (w: Writable, text: string) => new Promise<void>((r) => { w.write(text, () => r()); });
@@ -530,17 +546,18 @@ export function runFetchCommand<P, T>(cmd: FetchCommand<P, T>, values: Values, r
 async function runFetch<P, T>(cmd: FetchCommand<P, T> | null, values: Values, rest: string[], io: IO, deps: PageFetchDeps): Promise<number> {
   const json = values.json === true;
   const name = cmd?.name ?? "page-fetch";
-  let o: ReturnType<typeof parse>, list: FetchList, p: P | null = null;
+  const log = (l: string) => { io.stderr.write(`${l}\n`); };
+  let o: ReturnType<typeof parse>, list: AllowList, p: P | null = null, net: FetchNetwork | null = null;
   try {
     o = parse(values, rest, name, cmd?.usage ?? PAGE_FETCH_USAGE, cmd ? new Set([...TAKES, ...cmd.flags]) : TAKES);
     if (cmd) p = cmd.check(values);
     list = readAllowFile(o.file, deps.euid ?? process.geteuid?.());
+    net = cmd?.network?.(list, p as P, log) ?? null;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await (json ? write(io.stdout, `${JSON.stringify({ ok: false, code: "usage", message })}\n`) : write(io.stderr, `agent-browser: ${message}\n`));
     return 2;
   }
-  const log = (l: string) => { io.stderr.write(`${l}\n`); };
   let launched: Launched | null = null, launching: Promise<Launched> | null = null, profile: string | null = null;
   let stopped: string | null = null, force: NodeJS.Timeout | null = null, cleaning: Promise<void> | null = null;
   // One cleanup for the whole call: it waits for a launch that runs, ends Chrome and waits for its exit, and only then
@@ -550,6 +567,7 @@ async function runFetch<P, T>(cmd: FetchCommand<P, T> | null, values: Values, re
     const l = launched;
     launched = null;
     if (l) await l.close().catch(() => {});
+    if (net !== null) await net.stop().catch(() => {});
     if (profile !== null) {
       const p = profile;
       profile = null;
@@ -570,7 +588,13 @@ async function runFetch<P, T>(cmd: FetchCommand<P, T> | null, values: Values, re
     // The one line that names the profile folder, before Chrome starts: a route that kills the command (SIGKILL, or the
     // forced exit after the cleanup's limit) removes that one folder itself (board ab-v16.114).
     log(`${PROFILE_LINE}${profile}`);
-    launching = (deps.launch ?? launchChrome)({ chrome: o.chrome, args: chromeArgs({ profile, hosts: hostsOf(list.entries) }), home: profile, log });
+    const dir = profile;
+    // One promise for the proxy's start and Chrome's, so that the cleanup waits for both, and no Chrome starts after it.
+    launching = (async () => {
+      const proxy = net !== null ? await net.start(dir) : undefined;
+      if (stopped !== null || cleaning !== null) throw new Error(stopped ?? `${name} ended`);
+      return (deps.launch ?? launchChrome)({ chrome: o.chrome, args: chromeArgs({ profile: dir, hosts: hostsOf(list.entries), ...(proxy ? { proxy } : {}) }), home: dir, log });
+    })();
     const l = await launching;
     launched = l;
     if (stopped !== null) throw new Error(stopped);
@@ -594,6 +618,7 @@ async function runFetch<P, T>(cmd: FetchCommand<P, T> | null, values: Values, re
     model, receiver, lock: new WindowLock(), screen: null, log,
     ...(deps.resolve ? { resolve: deps.resolve } : {}),
     fetchList: () => list,
+    ...(net !== null ? { assets: net.assets } : {}),
     limits: { partChars: o.maxChars, ...deps.limits },
   });
   const caller = { scope: name, admission: "local" } as const, args = { url: o.url, mode: o.mode, offset: o.offset };

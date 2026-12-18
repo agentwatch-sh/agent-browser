@@ -19,7 +19,7 @@ export class FakeBrowser implements Cdp {
   status = 200;
   title = "A test page";
   failing = new Set<string>();
-  requests: { url: string; method?: string; session?: "frame" | "popup" | "shared" | "sw" | "socket" | "worklet" }[] = [];
+  requests: { url: string; method?: string; type?: string; session?: "frame" | "popup" | "shared" | "sw" | "socket" | "worklet" }[] = [];
   /** The requests that left before their guard (as Chrome sends them when nothing holds the target). */
   readonly leaked: string[] = [];
   /** The sessions on which the code sent Runtime.runIfWaitingForDebugger, and those that it detached. */
@@ -129,7 +129,7 @@ export class FakeBrowser implements Cdp {
         } else if (q.session === "socket") {
           this.emit("Network.webSocketCreated", { requestId: `ws-${++this.n}`, url: q.url }, "S1");
           await new Promise((r) => setTimeout(r, 20));
-        } else await this.pause(q.url, "S1", "Script", q.method ?? "GET");
+        } else await this.pause(q.url, "S1", q.type ?? "Script", q.method ?? "GET");
       }
       this.emit("Network.loadingFinished", { requestId: "hold" }, "S1");
     })();

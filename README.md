@@ -1029,6 +1029,9 @@ file. `--allow-file` is required. An example:
 - What the command does not check: the folders of its path. It opens the file with `O_NOFOLLOW`, which covers only the
   last part of the path: a symbolic link in a parent folder is followed. So the main guard stays the route's own: the
   route keeps the file **and each of its parent folders** out of the run's reach.
+- The file can also hold `"assets": "public"`, page-capture's setting (next section). page-fetch accepts the key and
+  ignores it: all of its strict rules stay. Any other value of the key is refused (exit 2), so one file serves both
+  commands.
 
 **What it does.**
 
@@ -1166,18 +1169,84 @@ agent-browser page-capture <url> --allow-file FILE --shot FILE [--max-height N] 
   photos can use several hundred MB in the command's process for a short time (measured: about 600 MB at 16,384 px of
   random pixels).
 - **What the image can lack.** The allow file holds for every request of the page, so a site's styles, fonts, scripts
-  and images on hosts that are not on it do not load: the image can lack styles and images. Lazy images below the
-  first screen can be missing (the capture does not scroll, and it does not wait for them). A page taller than
-  `--max-height` is cut.
+  and images on hosts that are not on it do not load: the image can lack styles and images, unless the allow file
+  has the asset setting (below). Lazy images below the first screen can be missing (the capture does not scroll, and
+  it does not wait for them). A page taller than `--max-height` is cut.
 - **Not captured.** A PDF (the core's kind `pdf`) gets no image (exit 1, code `pdf`). Every page that page-fetch answers
   with exit 0 gets its image, also a page with the check page's note or with blocked requests: the caller decides, and
   the JSON's `checkPage` carries the core's rule of that note.
 
+**Images, styles, fonts and scripts from other hosts: `"assets": "public"`.** A site built on Wix, Squarespace or
+Shopify keeps its styles, fonts and images on CDN hosts, so its image is unstyled under the list's strict rules. The
+allow file's one optional key turns on these assets for page-capture only:
+
+```json
+{"allow": ["www.example-shop.com"], "assets": "public"}
+```
+
+- The key is in the allow file, which belongs to the host-side route, and never a command-line flag. `"public"` is its
+  only value: any other value or type is refused before Chrome starts (exit 2, `usage`; the text does not echo the
+  value). page-fetch accepts the key and ignores it. Without the key, page-capture is exactly as above.
+- **Which requests pass.** The main document must still be on the list. A request whose URL is off the list passes the
+  guard only when all of these hold: its method is `GET`; Chrome's resource type is `Image`, `Stylesheet`, `Font` or
+  `Script`; it is no document of any frame; its URL is `https:` on the default port, with no user name or password; and
+  its host passes the address rule (never the box itself, never a private network), within the fetch's limit of 64
+  hosts. Every other off-list request fails as before and counts as blocked: an XHR, a `fetch`, an `EventSource`, a
+  ping or beacon, a frame's document, media, a manifest, `Other`, a `HEAD`, a `POST` of any type.
+- **A list host outside its path entry.** The setting also lets a host on the list serve such assets outside a path
+  entry (for example `/static/logo.png` of a host whose entry is `host/docs`), and these requests carry that host's
+  cookies.
+- **The network path.** Chrome reaches the network only through an address proxy in the command's own process (the
+  blanket Chrome's proxy, `src/service/blanket/proxy.ts`): SOCKS5 on 127.0.0.1, started before Chrome and stopped in
+  the same cleanup that ends Chrome, with its log lines (`page-capture: the address proxy ...`, never a host) on
+  standard error. It serves a connection only to a host on the list or to a host whose asset the guard passed in this
+  run (each host is added before its request goes on), and only on port 443; every other host gets no lookup and no
+  connect, so a preconnect, a prefetch or a socket to a host that no passed asset named stays dead. The command itself
+  resolves each asset host (at most 64 hosts in one fetch) for the address rule of the guard; no other off-list host
+  gets a lookup. The address rule
+  runs again at each connect, for the list's hosts too, and the proxy connects only to the addresses that it checked
+  (no DNS rebinding). Chrome gets the proxy's flags in place of `--no-proxy-server`, and
+  `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, so Chrome resolves no host itself (measured on Chromium
+  156: without the `EXCLUDE` every request failed with `net::ERR_PROXY_CONNECTION_FAILED`, because the rule also maps
+  the proxy's own address).
+- **Referer and Origin.** The asset requests carry the page's `Referer` and, where the browser sends one, its `Origin`
+  to the asset hosts, as in a normal browser.
+- **No cookie to another host.** The new profile's content settings block cookies by default and allow them only for
+  the list's hosts, so Chrome neither stores nor sends a cookie for any other host. Measured on Chromium 156 with local
+  servers: a host off the list but on the same site as the page (`cdn.example.test` for `pages.example.test`) got its
+  own cookies and the page's `Domain=` cookie on its next requests with no such settings, and none with them. Two ways
+  that do not work: `Fetch.continueRequest` with the `Cookie` header left out (Chrome adds cookies after the pause),
+  and removing `Set-Cookie` at the response stage (Fetch's paused response does not show that header).
+- **Sockets.** A WebSocket or a WebTransport whose URL is not on the list ends the fetch, `refused`, as in page-fetch,
+  and from that moment the proxy serves no host at all. No CDP command stops a socket in Chromium 156: measured with a
+  local server, `Network.setBlockedURLs` (both forms, also with the pattern `*`, which blocked every other request)
+  let a WebSocket to an asset host complete its handshake, from the page and from a worker, and a
+  `Content-Security-Policy` header added to the document at the response stage was not applied. WebTransport over
+  HTTP/3 fails through any proxy.
+- **Known gaps.** A socket to a host whose asset passed can connect to that host before the fetch ends: measured for 6
+  sockets, Chrome's socket event came 6 to 10 ms before the proxy's connect to the host, but nothing guarantees that
+  order. Not measured: the CORS preflight (`OPTIONS`) of a `fetch` that the guard then fails, a speculation-rules
+  prefetch, and a WebSocket over an HTTP/2 connection that is already open (RFC 8441), which the proxy would not see.
+  Each such channel reaches only a public host whose asset passed (or a host on the list), and it carries no cookie
+  to a host off the list.
+- **Linux only.** The proxy admits only Chrome's own connections, which it finds on Linux by `/proc/net/tcp`. On the
+  Mac its check reads the processes of a Chrome that the agent browser's service holds, which this command does not
+  have, so the setting is refused there with exit 2 before Chrome starts.
+- **The counts.** `requests` counts each off-list request that the guard passed (Chromium 156 pauses a font's request
+  twice, and the font's host sees one `GET`); `hosts` counts the off-list hosts with at least one passed request (a
+  list host's off-list path counts as a request, not as another host). Measured with real Chromium 156 and two local
+  hosts (`test/page-capture-chromium.test.ts`): the image shows the other host's stylesheet and script, that host saw
+  the four `GET`s of the stylesheet, the font, the image and the script and nothing else (the page's `fetch`, beacon
+  and `POST` failed), and none of them carried a cookie; with no setting the same page was unstyled and that host saw
+  nothing.
+
 **The output.** Without `--json`: page-fetch's text, then one line `Shot: <path> (<width>x<height> pixels, <bytes>
-bytes)` (with `; the page is taller: cut at --max-height N` for a cut image). With `--json`, a captured page gives
-page-fetch's document plus `"checkPage"` (true or false) and `"shot": {"path","bytes","width","height","cut"}` (the
-absolute path); a failure gives `{"ok":false,"code","message"}`, where the message starts with `Not fetched (<code>)`
-for page-fetch's codes and with `Not captured (<code>)` for `pdf`, `capture_failed` and `write_failed`.
+bytes)` (with `; the page is taller: cut at --max-height N` for a cut image), and with the asset setting one more line
+`Assets: <requests> requests from <hosts> other hosts`. With `--json`, a captured page gives page-fetch's document
+plus `"checkPage"` (true or false), `"shot": {"path","bytes","width","height","cut"}` (the absolute path) and
+`"assets": {"on","hosts","requests"}` (`{"on":false,"hosts":0,"requests":0}` with no setting); a failure gives
+`{"ok":false,"code","message"}`, where the message starts with `Not fetched (<code>)` for page-fetch's codes and with
+`Not captured (<code>)` for `pdf`, `capture_failed` and `write_failed`.
 
 | Exit | Meaning | Codes |
 | --- | --- | --- |
