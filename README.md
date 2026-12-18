@@ -7,7 +7,8 @@ The **agent browser** is agentwatch's: a separate Chrome on its own profile, whi
 service starts (see **The self-contained agent browser's service**). Every command reaches it through
 **agent mode's endpoint** (`cdpUrl`, CLI `--cdp-url`, Python `cdp_url=`, from `agentwatch browser
 endpoint`; see **Agent mode's endpoint**): the only way to drive it. The tab commands start no Chrome
-and no proxy (`page-fetch` starts its own Chromium: **PageFetch without agentwatch**), and no "Allow remote
+and no proxy (`page-fetch` and `page-capture` start their own Chromium: **PageFetch without
+agentwatch**, **PageCapture without agentwatch**), and no "Allow remote
 debugging?" prompt appears (board task ab-v16.9.3; the operator's
 decision ab-ag0: "No backward compat. We move everything over to the new browser so that operator
 approvals are not required."). The CDP proxy, the agent Chrome that agent-browser started itself
@@ -1126,6 +1127,57 @@ Measured on the Linux server (Chromium 156, headless, 2026-11-18): https://www.m
 two entries gave its text (1,291 characters of markdown) in about 4 s, with 20 requests blocked; https://example.com/
 was refused before Chrome started; with the host resolver rules of `www.marketdata.app` only, a navigation to
 `https://marketdata.app/` failed with `net::ERR_NAME_NOT_RESOLVED` in 43 ms (no DNS lookup).
+
+## PageCapture without agentwatch (`agent-browser page-capture`)
+
+The rendered image of one public page, for a caller that keeps it as evidence (the first caller is the support agent,
+which puts the image into a PDF of its own). It runs page-fetch's whole run with every guard of the section above, and
+adds one capture of the page.
+
+```bash
+agent-browser page-capture <url> --allow-file FILE --shot FILE [--max-height N] [--mode main|whole] [--offset N] [--max-chars N] [--chrome PATH] [--json]
+```
+
+- **The capture.** After the ready wait and the conversion, before the fetch window ends, a step of PageFetch's core
+  (`FetchStep` in `src/service/fetch/page-fetch.ts`) reads the page's CSS content height (`Page.getLayoutMetrics`) and
+  takes one `Page.captureScreenshot`: format `png`, `captureBeyondViewport: true`, a clip from the top left at the
+  window's 1280 px width and the content height, scale 1 (the headless Chrome's device scale factor is 1). The guard
+  stays on during the capture, and the step can send only these two commands: no input, no script, no change of the
+  guard. A navigation of the main frame or an end of the fetch during the capture gives `capture_failed` (the image
+  could show another page). The service's PageFetch passes no step and is unchanged.
+- **`--shot FILE`** (required): the PNG's path. It must not exist (no file, folder or symbolic link, also a dangling
+  one), and its folder must exist; else exit 2 before Chrome starts. The command writes one new file
+  (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0600 under any umask) and never overwrites one. If the write fails after the open,
+  the command removes the file that it made. A SIGKILL during the write can leave a part of the file: a route that
+  kills the command removes the file itself.
+- **`--max-height N`**: the most pixels of the image's height (default 10000, at least 1, at most 16384). A taller page
+  is cut at that height, and the answer says so (`cut`). The image's size comes from the PNG's own header (IHDR).
+- page-fetch's flags work as there; the profile folder and its line (`page-fetch: profile <path>`) are page-fetch's.
+- **Limits.** The capture has 30 s and the PNG at most 32 MiB, else `capture_failed`. Measured on the Linux server
+  (Chromium 156, headless, a local HTTPS page, 2026-12-17), the whole command: a page of coloured rows 16,384 px tall
+  in 3.8 s (a PNG of 0.58 MB); random pixels (the largest PNG there is) 8,050 px tall in 5.0 s (30.8 MB); random
+  pixels 16,384 px tall refused as larger than 32 MiB after 7.4 s. Chrome's capture of random pixels alone took 1.2 s
+  at 4,096 px (15.8 MB) and 4.4 s at 16,384 px (63 MB).
+- **What the image can lack.** The allow file holds for every request of the page, so a site's styles, fonts, scripts
+  and images on hosts that are not on it do not load: the image can lack styles and images. Lazy images below the
+  first screen can be missing (the capture does not scroll, and it does not wait for them). A page taller than
+  `--max-height` is cut.
+- **Not captured.** A PDF (the core's kind `pdf`) gets no image (exit 1, code `pdf`). Every page that page-fetch answers
+  with exit 0 gets its image, also a page with the check page's note or with blocked requests: the caller decides, and
+  the JSON's `checkPage` carries the core's rule of that note.
+
+**The output.** Without `--json`: page-fetch's text, then one line `Shot: <path> (<width>x<height> pixels, <bytes>
+bytes)` (with `; the page is taller: cut at --max-height N` for a cut image). With `--json`, a captured page gives
+page-fetch's document plus `"checkPage"` (true or false) and `"shot": {"path","bytes","width","height","cut"}` (the
+absolute path); a failure gives `{"ok":false,"code","message"}`, where the message starts with `Not fetched (<code>)`
+for page-fetch's codes and with `Not captured (<code>)` for `pdf`, `capture_failed` and `write_failed`.
+
+| Exit | Meaning | Codes |
+| --- | --- | --- |
+| 0 | fetched, and the PNG written | |
+| 1 | not fetched, or a PDF; no PNG | page-fetch's (`refused`, `blocked`, `timeout`, `too_large`, `unavailable`), `pdf` |
+| 2 | a usage error, before Chrome starts | `usage` |
+| 3 | fetched, but the capture or the write failed; no PNG file | `capture_failed`, `write_failed` |
 
 ## Tab scopes
 
