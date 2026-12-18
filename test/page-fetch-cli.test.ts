@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
 import { main } from "../src/cli.ts";
-import { CHROME_ENV_KEYS, chromeArgs, chromeEnv, directPorts, launchChrome, runPageFetchCommand, PROFILE_PREFIX, readAllowFile, type Cdp, type Launched, type PageFetchDeps } from "../src/page-fetch-cli.ts";
+import { CHROME_ENV_KEYS, chromeArgs, chromeEnv, directPorts, launchChrome, PipeCdp, runPageFetchCommand, PROFILE_PREFIX, readAllowFile, type Cdp, type Launched, type PageFetchDeps } from "../src/page-fetch-cli.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const URL1 = "https://pages.example.test/docs/a-secret-path?token=test-query-value#test-fragment";
@@ -790,4 +790,32 @@ test("page-fetch (review-215 note 8): the removal of the profile folder retries 
   // The removal retries (Node's rmSync retries ENOTEMPTY and EBUSY only with maxRetries).
   const code = readFileSync(new URL("../src/page-fetch-cli.ts", import.meta.url), "utf8");
   assert.ok(code.includes("rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })"));
+});
+
+test("the pipe's reader: a message in many parts, several messages in one part, a part that ends at a NUL, and a line that is no JSON; a message of 32 MB in parts of 64 KiB reads in linear time (one concat of the whole buffer per part took 1.2 s for 20 MB and 34 s for 80 MB)", async () => {
+  const input = new PassThrough(), out = new PassThrough();
+  const sent: string[] = [];
+  out.on("data", (d) => sent.push(String(d)));
+  const cdp = new PipeCdp(out, input);
+  const events: string[] = [];
+  cdp.listen((m) => events.push(m.method));
+  const a = cdp.send("A.one"), b = cdp.send("A.two"), c = cdp.send("A.three");
+  const msg = (o: unknown) => Buffer.from(`${JSON.stringify(o)}\0`);
+  const one = msg({ id: 1, result: { v: "x".repeat(100) } });
+  input.write(one.subarray(0, 10));
+  input.write(one.subarray(10, 50));
+  input.write(one.subarray(50));
+  input.write(Buffer.concat([msg({ method: "E.first" }), Buffer.from("not json\0"), msg({ id: 2, result: { v: 2 } }), msg({ method: "E.second" }).subarray(0, 5)]));
+  input.write(Buffer.concat([msg({ method: "E.second" }).subarray(5), msg({ id: 3, error: { code: -1 } })]));
+  assert.deepEqual(await a, { v: "x".repeat(100) });
+  assert.deepEqual(await b, { v: 2 });
+  await assert.rejects(c, /"code":-1/);
+  assert.deepEqual(events, ["E.first", "E.second"]);
+  assert.equal(sent.length, 3);
+  const big = cdp.send("A.big");
+  const data = Buffer.concat([Buffer.from('{"id":4,"result":{"data":"'), Buffer.alloc(32 * 1024 * 1024, 0x41), Buffer.from('"}}\0')]);
+  const t0 = performance.now();
+  for (let at = 0; at < data.length; at += 65536) input.write(data.subarray(at, at + 65536));
+  assert.equal((await big).data.length, 32 * 1024 * 1024);
+  assert.ok(performance.now() - t0 < 1500, `${Math.round(performance.now() - t0)} ms`);
 });
