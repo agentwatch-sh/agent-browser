@@ -124,7 +124,7 @@ export class FakeBrowser implements Cdp {
           const out = await this.start("SW1", { type: "service_worker", targetId: "SWT", browserContextId: "CTX", url: "https://pages.example.test/docs/sw.js" }, q.url, "Fetch");
           this.answers.set(q.url, (this.resumed.includes("SW2") ? "leaked" : out) as any);
         } else if (q.session === "worklet") {
-          // A target of the fetch's context of a type that has no guard (board ab-v16.114).
+          // A target of the fetch's context of a type that has no guard.
           this.answers.set(q.url, (await this.start("WL1", { type: "worklet", targetId: "WLT", browserContextId: "CTX", url: "https://pages.example.test/docs/worklet.js" }, q.url, "Fetch")) as any);
         } else if (q.session === "socket") {
           this.emit("Network.webSocketCreated", { requestId: `ws-${++this.n}`, url: q.url }, "S1");

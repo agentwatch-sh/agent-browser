@@ -1146,10 +1146,11 @@ agent-browser page-capture <url> --allow-file FILE --shot FILE [--max-height N] 
   guard. A navigation of the main frame or an end of the fetch during the capture gives `capture_failed` (the image
   could show another page). The service's PageFetch passes no step and is unchanged.
 - **`--shot FILE`** (required): the PNG's path. It must not exist (no file, folder or symbolic link, also a dangling
-  one), and its folder must exist; else exit 2 before Chrome starts. The command writes one new file
-  (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0600 under any umask) and never overwrites one. If the write fails after the open,
-  the command removes the file that it made. A SIGKILL during the write can leave a part of the file: a route that
-  kills the command removes the file itself.
+  one), and its folder must exist and be one that this user can write and search; else exit 2 before Chrome starts.
+  The command writes one new file (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0600 under any umask) and never overwrites one.
+  If the write fails after the open, the command removes the file that it made (checked by its device and inode; when
+  it cannot read them, it removes nothing). A SIGKILL during the write can leave a part of the file: a route that kills
+  the command removes the file itself.
 - **`--max-height N`**: the most pixels of the image's height (default 10000, at least 1, at most 16384). A taller page
   is cut at that height, and the answer says so (`cut`). The image's size comes from the PNG's own header (IHDR).
 - page-fetch's flags work as there; the profile folder and its line (`page-fetch: profile <path>`) are page-fetch's.
@@ -1158,6 +1159,12 @@ agent-browser page-capture <url> --allow-file FILE --shot FILE [--max-height N] 
   in 3.8 s (a PNG of 0.58 MB); random pixels (the largest PNG there is) 8,050 px tall in 5.0 s (30.8 MB); random
   pixels 16,384 px tall refused as larger than 32 MiB after 7.4 s. Chrome's capture of random pixels alone took 1.2 s
   at 4,096 px (15.8 MB) and 4.4 s at 16,384 px (63 MB).
+- **The longest run.** The page has up to 60 s (page-fetch's limit), then the capture up to 30 s, then the window ends
+  (page-fetch's end, up to 20 s). So a caller's own timeout must be above about 90 s plus the window's end and Chrome's
+  start and end.
+- **Memory.** The cap refuses a PNG larger than 32 MiB, but Chrome sends the whole image first, so a very tall page of
+  photos can use several hundred MB in the command's process for a short time (measured: about 600 MB at 16,384 px of
+  random pixels).
 - **What the image can lack.** The allow file holds for every request of the page, so a site's styles, fonts, scripts
   and images on hosts that are not on it do not load: the image can lack styles and images. Lazy images below the
   first screen can be missing (the capture does not scroll, and it does not wait for them). A page taller than

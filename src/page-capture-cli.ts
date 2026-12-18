@@ -3,14 +3,13 @@
 // by the core's step on the open page, after the ready wait and before the window ends (page-fetch.ts, FetchStep). The
 // first caller is the support agent, which keeps the image of one public page as evidence.
 
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { accessSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { UsageError } from "./errors.ts";
 import { answerDoc, runFetchCommand, whole, write, type FetchCommand, type IO, type PageFetchDeps, type Values } from "./page-fetch-cli.ts";
 import type { FetchStepOutcome, FetchStepPage } from "./service/fetch/page-fetch.ts";
 
 export const PAGE_CAPTURE_USAGE = "usage: agent-browser page-capture <url> --allow-file FILE --shot FILE [--max-height N] [--mode main|whole] [--offset N] [--max-chars N] [--chrome PATH] [--json]";
-/** The flags that only page-capture takes (it takes page-fetch's too). */
 export const PAGE_CAPTURE_FLAGS = { shot: { type: "string" }, "max-height": { type: "string" } } as const;
 export const MAX_HEIGHT_DEFAULT = 10_000;
 export const MAX_HEIGHT_LIMIT = 16_384;
@@ -31,10 +30,9 @@ export type PageCaptureDeps = PageFetchDeps & { captureMs?: number; maxBytes?: n
 /** One write of the file's bytes from `at`: the count written. */
 export type Put = (fd: number, buf: Buffer, at: number, length: number) => number;
 
-/** The image of a page. */
 export type Shot = { png: Buffer; width: number; height: number; cut: boolean };
 
-/** A capture that failed, with the sentence of its answer. */
+/** Only this error's text reaches the answer: any other error of the step gives a fixed sentence (Chrome's texts can hold a URL). */
 export class CaptureError extends Error {}
 
 /** The pixel size from the PNG's own header (IHDR), or an error for bytes that are no PNG. */
@@ -65,7 +63,8 @@ export async function capture(page: FetchStepPage, maxHeight: number, maxBytes =
 
 /**
  * The PNG as one new file: never a file that is there (also a symbolic link), mode 0600 under any umask. After a failure
- * past the open, the file that the open made goes (checked by its device and inode, so a file that replaced it stays).
+ * past the open, the file that the open made goes, checked by its device and inode: a file that replaced it stays, and
+ * with no device and inode (a failed fstat) nothing goes.
  */
 export function writeShot(path: string, png: Buffer, put: Put = (fd, buf, at, length) => writeSync(fd, buf, at, length)): void {
   const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -85,7 +84,7 @@ export function writeShot(path: string, png: Buffer, put: Put = (fd, buf, at, le
     if (!closed) try { closeSync(fd); } catch {}
     try {
       const now = lstatSync(path, { throwIfNoEntry: false });
-      if (now && (made === null || (now.dev === made.dev && now.ino === made.ino))) unlinkSync(path);
+      if (now && made !== null && now.dev === made.dev && now.ino === made.ino) unlinkSync(path);
     } catch {}
     throw e;
   }
@@ -94,7 +93,6 @@ export function writeShot(path: string, png: Buffer, put: Put = (fd, buf, at, le
 type Options = { path: string; maxHeight: number };
 const errno = (e: unknown) => (e as NodeJS.ErrnoException)?.code ?? "error";
 
-/** --shot and --max-height, before Chrome starts. */
 function check(values: Values): Options {
   const shot = typeof values.shot === "string" ? values.shot : "";
   if (!shot) throw new UsageError(`--shot is required: the new file of the PNG; ${PAGE_CAPTURE_USAGE}`);
@@ -110,13 +108,14 @@ function check(values: Values): Options {
   try { dir = statSync(dirname(path)); }
   catch (e) { throw new UsageError(errno(e) === "ENOENT" || errno(e) === "ENOTDIR" ? folder : `--shot: its folder cannot be checked (${errno(e)})`); }
   if (!dir.isDirectory()) throw new UsageError(folder);
+  try { accessSync(dirname(path), constants.W_OK | constants.X_OK); }
+  catch { throw new UsageError("--shot: this user cannot write a file in its folder"); }
   const raw = typeof values["max-height"] === "string" ? values["max-height"] : undefined;
   const maxHeight = raw === undefined ? MAX_HEIGHT_DEFAULT : whole(raw);
   if (maxHeight === null || maxHeight < 1 || maxHeight > MAX_HEIGHT_LIMIT) throw new UsageError(`--max-height must be a whole number from 1 to ${MAX_HEIGHT_LIMIT}`);
   return { path, maxHeight };
 }
 
-/** The sentence of a step that gave no image. */
 function failure(s: FetchStepOutcome<Shot | null> | null, ms: number): string {
   if (s === null) return "No fetch window ran the capture.";
   if (s.ok) return "Chrome gave no image.";

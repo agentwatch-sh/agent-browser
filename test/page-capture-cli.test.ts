@@ -6,7 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
 import { crc32 } from "node:zlib";
@@ -328,6 +329,36 @@ test("the new file: mode 0600 under umask 0 and under umask 0277; never a file, 
     assert.equal(a.code, 0, a.out + a.err);
     assert.equal(statSync(r.shot).mode & 0o777, 0o600);
   });
+});
+
+test("--shot in a folder that this user cannot write (0500): a usage error (exit 2) before Chrome starts", { skip: process.getuid?.() === 0 ? "root passes the access check" : false }, async () => {
+  const d = tempDir("ab-page-capture-ro-");
+  const folder = join(d, "read-only");
+  mkdirSync(folder);
+  chmodSync(folder, 0o500);
+  try {
+    for (const json of [false, true]) {
+      const r = rig();
+      const a = await run(r, [URL1, "--allow-file", allowFile(), "--shot", join(folder, "page.png")], json);
+      assert.equal(a.code, 2, a.out + a.err);
+      const message = json ? JSON.parse(a.out).message : a.err.replace(/^agent-browser: /, "").replace(/\n$/, "");
+      assert.equal(message, "--shot: this user cannot write a file in its folder");
+      assert.equal(r.launches.length, 0, "no Chrome");
+      assert.deepEqual(r.profiles(), []);
+    }
+    assert.deepEqual(readdirSync(folder), []);
+  } finally { chmodSync(folder, 0o700); }
+});
+
+test("the new file after a failed fstat: no device and inode to compare, so nothing goes (a file at the path may not be ours), and the error comes back", () => {
+  const p = join(tempDir("ab-page-capture-fstat-"), "page.png");
+  const original = fs.fstatSync;
+  fs.fstatSync = (() => { throw Object.assign(new Error("a test fstat error"), { code: "EIO" }); }) as typeof fs.fstatSync;
+  syncBuiltinESMExports();
+  try { assert.throws(() => writeShot(p, fakePng(1280, 10)), (e: NodeJS.ErrnoException) => e.code === "EIO"); }
+  finally { fs.fstatSync = original; syncBuiltinESMExports(); }
+  assert.ok(lstatSync(p).isFile(), "the file at the path stays");
+  assert.equal(statSync(p).size, 0, "nothing was written");
 });
 
 test("the PNG's size: from its IHDR, after the signature; bytes that are no PNG fail", () => {
