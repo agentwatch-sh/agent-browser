@@ -122,6 +122,46 @@ test("assets: an asset whose host fails the address rule (a private address, no 
   assert.deepEqual(p2, ["img.assets.test", "js.assets.test"]);
 });
 
+/**
+ * One paused request as Chrome's Fetch domain gives it; with `from`, a redirect of that request (measured on Chromium
+ * 156: each hop pauses again at the request stage with a new request id, `redirectedRequestId`, the same networkId and
+ * the same resource type). The guard's answer, or "none".
+ */
+async function paused(w: FetchWorld, id: string, url: string, type: string, from?: string, frameId = w.frame): Promise<string> {
+  w.cdp("Fetch.requestPaused", { requestId: id, request: { url, method: "GET" }, resourceType: type, frameId, networkId: from ?? id, ...(from ? { redirectedRequestId: from } : {}) });
+  for (let i = 0; i < 400 && !w.answered.has(id); i++) await sleep(5);
+  return w.answered.get(id) ?? "none";
+}
+
+test("assets: each hop of a redirect is a request of its own for the guard: an asset that redirects to another public host passes, and that host goes to pass() before its continue; a hop to a private address, to http:, to port 8443, with a user name, or of a frame's document fails and counts as blocked", async () => {
+  const { w, f, passed, order } = assetWorld();
+  w.resolver["cdn2.assets.test"] = ["203.0.113.25"];
+  const answers: Record<string, string> = {};
+  let hop: string[] = [];
+  w.pages[URL1] = {
+    after: async (x) => {
+      x.cdp("Network.requestWillBeSent", { requestId: "hold", request: { url: "https://cdn.example.test/hold" } });
+      answers.first = await paused(x, "r1", "https://img.assets.test/r1.png", "Image");
+      const at = order.length;
+      answers.public = await paused(x, "r1.1", "https://cdn2.assets.test/x.png", "Image", "r1");
+      hop = order.slice(at);
+      for (const [k, url] of [["private", "https://inside.assets.test/x.png"], ["http", "http://cdn2.assets.test/x.png"], ["port", "https://cdn2.assets.test:8443/x.png"], ["user", withUser("https://cdn2.assets.test/x.png")]]) {
+        answers[`${k}First`] = await paused(x, `r-${k}`, `https://img.assets.test/${k}.png`, "Image");
+        answers[k] = await paused(x, `r-${k}.1`, url, "Image", `r-${k}`);
+      }
+      // A frame's document on the list that redirects off the list.
+      answers.frameFirst = await paused(x, "r-doc", "https://pages.example.test/docs/frame.html", "Document", undefined, "F2");
+      answers.document = await paused(x, "r-doc.1", "https://cdn2.assets.test/frame.html", "Document", "r-doc", "F2");
+      x.cdp("Network.loadingFinished", { requestId: "hold" });
+    },
+  };
+  const text = await f.fetch(LOCAL, { url: URL1 });
+  assert.deepEqual(answers, { first: "continue", public: "continue", privateFirst: "continue", private: "fail", httpFirst: "continue", http: "fail", portFirst: "continue", port: "fail", userFirst: "continue", user: "fail", frameFirst: "continue", document: "fail" });
+  assert.deepEqual(hop, ["pass cdn2.assets.test", "Fetch.continueRequest"], "the new host before its continue");
+  assert.deepEqual([...new Set(passed)].sort(), ["cdn2.assets.test", "img.assets.test"], "no host of a failed hop");
+  assert.ok(header(text).endsWith("\nFetch list: strict (5 requests blocked)"), header(text));
+});
+
 test("assets: the main document must still be on the list; a redirect or a navigation off the list ends the fetch as today", async () => {
   const { w, f, passed } = assetWorld();
   w.pages[URL1] = { redirects: ["https://img.assets.test/landing"] };

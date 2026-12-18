@@ -104,7 +104,7 @@ test("page-capture with a real Chromium: a local page on the list gives a PNG of
   }
 });
 
-test("page-capture with the allow file's asset setting and a real Chromium: page A on the list takes its stylesheet, font, image and script from host B off the list, through the command's address proxy; the PNG shows B's style and script, and B saw those four GETs only, none with a cookie; with no setting the page is unstyled and B saw nothing", { skip: !existsSync(CHROMIUM) ? `no ${CHROMIUM}` : !OPENSSL ? "no openssl" : process.platform !== "linux" ? "Linux only" : false, timeout: 180_000 }, async () => {
+test("page-capture with the allow file's asset setting and a real Chromium: page A on the list takes its stylesheet, font, image and script from host B off the list, through the command's address proxy; the PNG shows B's style and script, and B saw those four GETs only, none with a cookie, while A's next request carried A's own and parent-domain cookies; with no setting the page is unstyled and B saw nothing", { skip: !existsSync(CHROMIUM) ? `no ${CHROMIUM}` : !OPENSSL ? "no openssl" : process.platform !== "linux" ? "Linux only" : false, timeout: 180_000 }, async () => {
   const B = "cdn.example.test";
   const dir = tempDir("ab-pc-assets-");
   writeFileSync(join(dir, "req.cnf"), `[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=${HOST}\n[ext]\nsubjectAltName=DNS:${HOST},DNS:${B}\n`);
@@ -112,11 +112,16 @@ test("page-capture with the allow file's asset setting and a real Chromium: page
   const block = (name: string) => both.slice(both.indexOf(`-----BEGIN ${name}-----`), both.indexOf(`-----END ${name}-----`) + `-----END ${name}-----`.length);
   const cert = block("CERTIFICATE"), key = block("PRIVATE KEY");
   const spki = createHash("sha256").update(new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" })).digest("base64");
-  // Page A sets a cookie for the parent domain, and each answer of B sets its own: with no cookie rule both would reach B.
+  // Page A sets a cookie of its own and one for the parent domain, and each answer of B sets its own: with no cookie rule
+  // A's parent-domain cookie and B's own would reach B.
+  const seenA: string[] = [];
+  const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
   const a = createServer({ key, cert }, (req, res) => {
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "site=1; Domain=example.test; Path=/; Secure; SameSite=None" });
+    seenA.push(`${req.method} ${req.url} ${req.headers.cookie ?? "no cookie"}`);
+    if (req.url === "/docs/dot.png") { res.writeHead(200, { "content-type": "image/png" }); res.end(DOT); return; }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": ["own=1; Path=/; Secure; SameSite=None", "site=1; Domain=example.test; Path=/; Secure; SameSite=None"] });
     res.end(`<!doctype html><meta charset=utf-8><title>A styled test page</title><link rel=stylesheet href="https://${B}/site.css"><script src="https://${B}/app.js"></script>
-<style>html,body,div{margin:0}#top{height:600px}#rest{height:400px}</style><div id=top>A styled test page <img src="https://${B}/logo.png" width=10 height=10></div><div id=rest></div>
+<style>html,body,div{margin:0}#top{height:600px}#rest{height:400px}</style><div id=top>A styled test page <img src="https://${B}/logo.png" width=10 height=10><img src="/docs/dot.png" width=10 height=10></div><div id=rest></div>
 <script>fetch("https://${B}/api.json").catch(()=>{});navigator.sendBeacon("https://${B}/beacon","x");const x=new XMLHttpRequest();x.open("POST","https://${B}/post");x.send("y");</script>`);
   });
   const seenB: string[] = [];
@@ -126,7 +131,7 @@ test("page-capture with the allow file's asset setting and a real Chromium: page
     const body: Record<string, [string, string | Buffer]> = {
       "/site.css": ["text/css", `#top{background:rgb(10,160,90);font-family:T}@font-face{font-family:T;src:url(https://${B}/t.woff2)}`],
       "/app.js": ["text/javascript", `document.addEventListener("DOMContentLoaded",()=>{document.getElementById("rest").style.background="rgb(200,100,20)"});`],
-      "/logo.png": ["image/png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64")],
+      "/logo.png": ["image/png", DOT],
       "/t.woff2": ["font/woff2", Buffer.alloc(16)],
     };
     const hit = body[req.url ?? ""];
@@ -169,11 +174,16 @@ test("page-capture with the allow file's asset setting and a real Chromium: page
     assert.deepEqual([on.doc.assets.on, on.doc.assets.hosts, on.doc.assets.requests >= 4], [true, 1, true], JSON.stringify(on.doc.assets));
     assert.ok(on.doc.blocked >= 3, "the fetch, the beacon and the POST fail");
     assert.deepEqual([...seenB].sort(), ["GET /app.js no cookie", "GET /logo.png no cookie", "GET /site.css no cookie", "GET /t.woff2 no cookie"], seenB.join(" | "));
+    // A's own cookies work: Chrome kept both (also the parent-domain one, which B never got), and A's next request carried them.
+    assert.equal(seenA[0], "GET /docs/styled no cookie", seenA.join(" | "));
+    const dot = seenA.find((l) => l.startsWith("GET /docs/dot.png "));
+    assert.deepEqual(dot?.slice("GET /docs/dot.png ".length).split("; ").sort(), ["own=1", "site=1"], seenA.join(" | "));
     const px = pngPixels(readFileSync(on.shot));
     const at = (p: typeof px, x: number, y: number) => [...p.data.subarray((y * p.width + x) * p.channels, (y * p.width + x) * p.channels + 3)];
     assert.deepEqual([at(px, 1270, 300), at(px, 1270, 800)], [[10, 160, 90], [200, 100, 20]], "B's stylesheet and B's script");
     assert.match(on.err, /\npage-capture: the address proxy stopped \(\d+ connection\(s\) passed, \d+ refused\)\n/);
     seenB.length = 0;
+    seenA.length = 0;
     const off = await capture(false);
     assert.equal(off.code, 0, JSON.stringify(off.doc) + off.err);
     assert.deepEqual(off.doc.assets, { on: false, hosts: 0, requests: 0 });

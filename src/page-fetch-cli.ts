@@ -101,7 +101,6 @@ export function readAllowFile(path: string, euid: number | undefined = process.g
   } catch (e) { if (e instanceof AllowFileError) throw new UsageError(`--allow-file: ${e.reason}`); throw e; }
 }
 
-/** An allow file as read: `assets` only when the file sets it. */
 export type AllowList = FetchList & { entries: string[]; assets?: "public" };
 
 // ------------------------------------------------------------------ Chrome
