@@ -34,7 +34,7 @@ import type { Readable, Writable } from "node:stream";
 import { UsageError } from "./errors.ts";
 import { WindowLock } from "./service/fetch/lock.ts";
 import { AllowFileError, hostsOf, parseAllowFile } from "./service/fetch/fetch-list.ts";
-import { FetchRefusal, FETCH_LIMITS, PageFetch, type FetchAnswer, type FetchList, type FetchModelPort, type FetchReceiver } from "./service/fetch/page-fetch.ts";
+import { FetchRefusal, FETCH_LIMITS, PageFetch, type FetchAnswer, type FetchList, type FetchModelPort, type FetchReceiver, type FetchStep, type FetchStepOutcome } from "./service/fetch/page-fetch.ts";
 import type { Resolve } from "./service/fetch/address.ts";
 
 export const PAGE_FETCH_USAGE = "usage: agent-browser page-fetch <url> --allow-file FILE [--mode main|whole] [--offset N] [--max-chars N] [--chrome PATH] [--json]";
@@ -144,21 +144,27 @@ export class PipeCdp implements Cdp {
   private readonly pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(m: any) => void>();
   private readonly closers = new Set<() => void>();
-  private buf = Buffer.alloc(0);
+  /** The parts of the message that has no end yet. */
+  private parts: Buffer[] = [];
   private closedWhy: string | null = null;
   private readonly out: Writable;
 
   constructor(out: Writable, input: Readable) {
     this.out = out;
+    // Each part is copied once and searched once. A screenshot's message is tens of MB in parts of 64 KiB: measured with
+    // Chromium 156, a PNG of 63 MB took 39.7 s with one concat and search of the whole buffer per part, and 4.4 s so.
     input.on("data", (b: Buffer) => {
-      this.buf = Buffer.concat([this.buf, b]);
-      for (let at = this.buf.indexOf(0); at >= 0; at = this.buf.indexOf(0)) {
-        const line = this.buf.subarray(0, at).toString("utf8");
-        this.buf = this.buf.subarray(at + 1);
+      let from = 0;
+      for (let at = b.indexOf(0); at >= 0; at = b.indexOf(0, from)) {
+        this.parts.push(b.subarray(from, at));
+        const line = Buffer.concat(this.parts).toString("utf8");
+        this.parts = [];
+        from = at + 1;
         let m: any;
         try { m = JSON.parse(line); } catch { continue; }
         this.onMessage(m);
       }
+      if (from < b.length) this.parts.push(b.subarray(from));
     });
     input.on("close", () => this.close("Chrome closed its debugging pipe"));
     input.on("error", () => this.close("Chrome's debugging pipe failed"));
@@ -461,18 +467,34 @@ export type PageFetchDeps = {
   /** The source of the signals (the process by default; tests give an emitter). */
   signals?: { on(s: string, h: () => void): unknown; off(s: string, h: () => void): unknown };
 };
-type Values = Record<string, string | boolean | undefined>;
-type IO = { stdout: Writable; stderr: Writable };
-const write = (w: Writable, text: string) => new Promise<void>((r) => { w.write(text, () => r()); });
-const whole = (s: string | undefined) => (s !== undefined && /^\d+$/.test(s) ? Number(s) : null);
+/**
+ * A command that runs page-fetch's whole run with more (page-capture, page-capture-cli.ts): its own flags, checked before
+ * Chrome starts, a step on the open page, and its own output of a fetched page. Each refusal of the run stays
+ * page-fetch's (exit 1, `{ok:false,code,message}`).
+ */
+export type FetchCommand<P, T> = {
+  name: string;
+  usage: string;
+  /** The flags that it takes besides page-fetch's. */
+  flags: readonly string[];
+  /** Its own flags (a UsageError each), after page-fetch's and before the allow file. */
+  check(values: Values): P;
+  step(p: P): FetchStep<T>;
+  /** The output of a fetched page (Chrome has ended) and the exit status. */
+  fetched(a: FetchAnswer & { step: FetchStepOutcome<T> | null }, p: P, o: { json: boolean; io: IO }): Promise<number>;
+};
+export type Values = Record<string, string | boolean | undefined>;
+export type IO = { stdout: Writable; stderr: Writable };
+export const write = (w: Writable, text: string) => new Promise<void>((r) => { w.write(text, () => r()); });
+export const whole = (s: string | undefined) => (s !== undefined && /^\d+$/.test(s) ? Number(s) : null);
 
 /** The flags of a call, or a UsageError. */
-function parse(values: Values, rest: string[]) {
-  for (const k of Object.keys(values)) if (!TAKES.has(k)) throw new UsageError(`--${k} is not an option of page-fetch; ${PAGE_FETCH_USAGE}`);
-  if (rest.length !== 1) throw new UsageError(PAGE_FETCH_USAGE);
+function parse(values: Values, rest: string[], name: string, usage: string, takes: ReadonlySet<string>) {
+  for (const k of Object.keys(values)) if (!takes.has(k)) throw new UsageError(`--${k} is not an option of ${name}; ${usage}`);
+  if (rest.length !== 1) throw new UsageError(usage);
   const str = (k: string) => (typeof values[k] === "string" ? (values[k] as string) : undefined);
   const file = str("allow-file");
-  if (!file) throw new UsageError(`--allow-file is required: page-fetch fetches only what its allow file lists; ${PAGE_FETCH_USAGE}`);
+  if (!file) throw new UsageError(`--allow-file is required: ${name} fetches only what its allow file lists; ${usage}`);
   const mode = str("mode") ?? "main";
   if (mode !== "main" && mode !== "whole") throw new UsageError("--mode must be main or whole");
   const offset = str("offset") === undefined ? 0 : whole(str("offset"));
@@ -489,18 +511,29 @@ function parse(values: Values, rest: string[]) {
 }
 
 /** The --json document of an answer. */
-const answerDoc = (a: FetchAnswer) => ({ ok: true, url: a.url, title: a.title, status: a.status, kind: a.kind, mode: a.mode, fallback: a.fallback, length: a.length, cut: a.cut, part: a.part, notes: a.notes, blocked: a.blocked, markdown: a.markdown });
+export const answerDoc = (a: FetchAnswer) => ({ ok: true, url: a.url, title: a.title, status: a.status, kind: a.kind, mode: a.mode, fallback: a.fallback, length: a.length, cut: a.cut, part: a.part, notes: a.notes, blocked: a.blocked, markdown: a.markdown });
 
 /**
  * Run `page-fetch`: the exit status (0 fetched, 1 not fetched, 2 usage). The allow file and the flags are checked before
  * anything starts; Chrome starts only when the core opens its window (after the fetch list and the address rule); its
  * profile folder goes after the fetch, also after an error or a signal.
  */
-export async function runPageFetchCommand(values: Values, rest: string[], io: IO, deps: PageFetchDeps = {}): Promise<number> {
+export function runPageFetchCommand(values: Values, rest: string[], io: IO, deps: PageFetchDeps = {}): Promise<number> {
+  return runFetch(null, values, rest, io, deps);
+}
+
+/** Run `cmd`: page-fetch's run, with its flags, its step and its output. */
+export function runFetchCommand<P, T>(cmd: FetchCommand<P, T>, values: Values, rest: string[], io: IO, deps: PageFetchDeps = {}): Promise<number> {
+  return runFetch(cmd, values, rest, io, deps);
+}
+
+async function runFetch<P, T>(cmd: FetchCommand<P, T> | null, values: Values, rest: string[], io: IO, deps: PageFetchDeps): Promise<number> {
   const json = values.json === true;
-  let o: ReturnType<typeof parse>, list: FetchList;
+  const name = cmd?.name ?? "page-fetch";
+  let o: ReturnType<typeof parse>, list: FetchList, p: P | null = null;
   try {
-    o = parse(values, rest);
+    o = parse(values, rest, name, cmd?.usage ?? PAGE_FETCH_USAGE, cmd ? new Set([...TAKES, ...cmd.flags]) : TAKES);
+    if (cmd) p = cmd.check(values);
     list = readAllowFile(o.file, deps.euid ?? process.geteuid?.());
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -527,7 +560,7 @@ export async function runPageFetchCommand(values: Values, rest: string[], io: IO
     }
   })();
   const start = async (): Promise<Cdp> => {
-    if (stopped !== null || cleaning !== null) throw new Error(stopped ?? "page-fetch ended");
+    if (stopped !== null || cleaning !== null) throw new Error(stopped ?? `${name} ended`);
     // An absolute path (a relative TMPDIR too, review-215 note 2): the profile line names it, and Chrome's HOME is it.
     const tmp = resolve(deps.tmp ?? tmpdir());
     // The log line below holds the path: a control character (C0, DEL, C1) or a line or paragraph separator in it would
@@ -546,7 +579,7 @@ export async function runPageFetchCommand(values: Values, rest: string[], io: IO
   // A signal ends Chrome and removes the profile folder; the fetch then fails (its pipe is closed), and the command exits 1.
   const onSignal = (sig: string) => {
     if (stopped !== null) return;
-    stopped = `page-fetch stopped at ${sig}`;
+    stopped = `${name} stopped at ${sig}`;
     log(`agent-browser: ${stopped}; Chrome ends and its profile folder goes`);
     void cleanup();
     // The exit, if the cleanup hangs; the end of the command clears it.
@@ -563,8 +596,15 @@ export async function runPageFetchCommand(values: Values, rest: string[], io: IO
     fetchList: () => list,
     limits: { partChars: o.maxChars, ...deps.limits },
   });
+  const caller = { scope: name, admission: "local" } as const, args = { url: o.url, mode: o.mode, offset: o.offset };
   try {
-    const a = await core.fetchAnswer({ scope: "page-fetch", admission: "local" }, { url: o.url, mode: o.mode, offset: o.offset });
+    if (cmd) {
+      const a = await core.fetchAnswer(caller, args, cmd.step(p as P));
+      await cleanup();
+      if (stopped !== null) throw new FetchRefusal("unavailable", `${stopped}.`);
+      return await cmd.fetched(a, p as P, { json, io });
+    }
+    const a = await core.fetchAnswer(caller, args);
     await cleanup();
     if (stopped !== null) throw new FetchRefusal("unavailable", `${stopped}.`);
     await write(io.stdout, json ? `${JSON.stringify(answerDoc(a))}\n` : a.text.endsWith("\n") ? a.text : `${a.text}\n`);

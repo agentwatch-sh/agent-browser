@@ -17,6 +17,7 @@ import { relayTestClipboard } from "./service/unit/clipboard.ts";
 import { relayTestFiles } from "./relay/scope-files.ts";
 import { signIn, signInHuman, signIns } from "./sign-in-cli.ts";
 import { PAGE_FETCH_FLAGS, PAGE_FETCH_USAGE, runPageFetchCommand } from "./page-fetch-cli.ts";
+import { PAGE_CAPTURE_FLAGS, PAGE_CAPTURE_USAGE, runPageCaptureCommand } from "./page-capture-cli.ts";
 
 type Flag = { type: "string" | "boolean"; short?: string };
 
@@ -94,15 +95,15 @@ function commandFlags(spec: CommandSpec): Record<string, Flag> {
   return out;
 }
 
-const ALL_FLAGS: Record<string, Flag> = Object.assign({}, ...COMMAND_SPECS.map(commandFlags), REMOVED_FLAGS, RELAY_FLAGS, SERVICE_FLAGS, PAGE_FETCH_FLAGS,
+const ALL_FLAGS: Record<string, Flag> = Object.assign({}, ...COMMAND_SPECS.map(commandFlags), REMOVED_FLAGS, RELAY_FLAGS, SERVICE_FLAGS, PAGE_FETCH_FLAGS, PAGE_CAPTURE_FLAGS,
   Object.fromEntries(Object.entries(GLOBAL_FLAGS).map(([k, { type, short }]) => [k, short ? { type, short } : { type }])));
 
 export const USAGE = `agent-browser <command> [args] --cdp-url URL --state-dir DIR --allowlist FILE [--json]
 
 Drives allowlisted tabs in agentwatch's agent browser through agent mode's endpoint (--cdp-url, from
 \`agentwatch browser endpoint\`): the only way to drive it. The tab commands start no Chrome and no proxy
-(page-fetch starts its own Chromium), and no "Allow remote debugging?" prompt appears. Read pages with
-outline or text before any screenshot.
+(page-fetch and page-capture start their own Chromium), and no "Allow remote debugging?" prompt
+appears. Read pages with outline or text before any screenshot.
 
 Commands:
 ${COMMAND_SPECS.map((c) => `  ${c.usage.padEnd(52)} ${c.summary}`).join("\n")}
@@ -119,6 +120,12 @@ PageFetch with no agentwatch, no --cdp-url and no --state-dir, in a headless Chr
 request of the page must be on the allow file, {"allow":["host","host/path",...]}, which the run that asks for
 the fetch must not be able to write. Output: the header, an empty line, the markdown (--json: one document);
 exit 0 fetched, 1 not fetched, 2 usage. See the README, "PageFetch without agentwatch".
+
+page-capture <url> --allow-file FILE --shot FILE [--max-height N] and page-fetch's flags: page-fetch's whole
+run, and one full-page PNG of the fetched page at 1280 px wide, up to --max-height pixels (default 10000, at
+most 16384), in --shot, a new file (mode 0600) that it never overwrites. Output: page-fetch's, and the shot's
+path, size and bytes (--json: "checkPage" and "shot"); exit 0 fetched and written, 1 not fetched or a PDF,
+2 usage, 3 the capture or the write failed (no file). See the README, "PageCapture without agentwatch".
 
 <tab> is a name given to 'open --name', a target-id prefix, or a URL substring (allowlisted tabs only).
 With --tab-scope NAME, open records each new tab under that scope, <tab> resolves only among the
@@ -280,7 +287,9 @@ export async function main(argv: string[], io: IO = { stdout: process.stdout, st
     // PageFetch with no agentwatch (board ab-v16.113): its own flags, its own output and exit status. Its --mode is the
     // parser's old flag of that name (only page-fetch takes it now).
     if (name === "page-fetch" && !values.help) return await runPageFetchCommand(values, rest, io);
-    if (name !== "page-fetch") for (const k of Object.keys(PAGE_FETCH_FLAGS)) if (values[k] !== undefined) throw new UsageError(`--${k} is only for page-fetch, not ${name ?? "a command"}; ${PAGE_FETCH_USAGE}`);
+    if (name === "page-capture" && !values.help) return await runPageCaptureCommand(values, rest, io);
+    if (name !== "page-fetch" && name !== "page-capture") for (const k of Object.keys(PAGE_FETCH_FLAGS)) if (values[k] !== undefined) throw new UsageError(`--${k} is only for page-fetch and page-capture, not ${name ?? "a command"}; ${PAGE_FETCH_USAGE}`);
+    if (name !== "page-capture") for (const k of Object.keys(PAGE_CAPTURE_FLAGS)) if (values[k] !== undefined) throw new UsageError(`--${k} is only for page-capture, not ${name ?? "a command"}; ${PAGE_CAPTURE_USAGE}`);
     if (!name || name === "help" || values.help) { await write(io.stdout, json ? JSON.stringify({ ok: true, command: "help", usage: USAGE }) + "\n" : USAGE + "\n"); return 0; }
     // The commands and flags of the CDP proxy are gone (board ab-v16.9.3): each one is refused by name, with the way to the endpoint.
     if (REMOVED_COMMANDS.has(name)) throw new UsageError(`${name}: this command is gone with the CDP proxy; ${CDP_URL_NEEDED}`);
@@ -342,8 +351,9 @@ export async function main(argv: string[], io: IO = { stdout: process.stdout, st
   } catch (e) {
     const code = errorCode(e);
     const message = e instanceof Error ? e.message : String(e);
-    // page-fetch's own JSON form, also for a failure of the parser (an unknown flag, a missing value): its first word.
-    const isPageFetch = command === "page-fetch" || (command === null && argv.find((a) => !a.startsWith("-")) === "page-fetch");
+    // page-fetch's own JSON form (page-capture's too), also for a failure of the parser (an unknown flag, a missing value): its first word.
+    const own = (c: string | null | undefined) => c === "page-fetch" || c === "page-capture";
+    const isPageFetch = own(command) || (command === null && own(argv.find((a) => !a.startsWith("-"))));
     if (json && isPageFetch) await write(io.stdout, JSON.stringify({ ok: false, code, message }) + "\n");
     else if (json) await write(io.stdout, JSON.stringify({ ok: false, command, error: { code, message } }) + "\n");
     else await write(io.stderr, `agent-browser: ${message}\n`);

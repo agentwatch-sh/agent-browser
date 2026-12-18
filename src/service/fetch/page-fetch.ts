@@ -8,8 +8,9 @@
 // scope's rate; the receiver's `fetch` feature and the readiness; the one private window (lock.ts,
 // shared with the sign-in act); the window (C10's windows.create with the mark `fetch`), its tab hidden, the service's own
 // session on it (the guard on every request of the tab, its frames and its workers, the dialogs, the downloads), the
-// move outside the screen; the navigation, the ready wait and the challenge check; the conversion; the end (C4's
-// fetch_end: the service never closes the window itself); the memory, the answer and the one log line.
+// move outside the screen; the navigation, the ready wait and the challenge check; the conversion; a caller's step on the
+// open page (`agent-browser page-capture`; the service passes none); the end (C4's fetch_end: the service never closes
+// the window itself); the memory, the answer and the one log line.
 //
 // Strict mode (board ab-v16.113): a caller that passes a fetch list (the option fetchList; `agent-browser page-fetch`,
 // src/page-fetch-cli.ts, always does; the service passes none, so its PageFetch is C11's) fetches only URLs that match
@@ -98,7 +99,27 @@ export type FetchCode = "refused" | "blocked" | "timeout" | "too_large" | "busy"
 export type FetchAnswer = {
   text: string; url: string; title: string; status: number | null; kind: "html" | "pdf"; mode: "main" | "whole"; fallback: boolean;
   length: number; cut: boolean; part: { from: number; to: number; next: number | null } | null; notes: string[]; blocked: number | null; markdown: string;
+  /** True when the header has CHECK_PAGE_NOTE. */
+  checkPage: boolean;
 };
+
+/**
+ * A step on the open page (`agent-browser page-capture`): it runs after the ready wait and the reads, before the window's
+ * end, and only for a page that the fetch gives (never for an answer from the memory). The guard stays on each request
+ * meanwhile. Its own limit `ms` ends it: the window ends then in any case.
+ */
+export type FetchStep<T> = { ms: number; run(page: FetchStepPage): Promise<T> };
+export type FetchStepPage = {
+  readonly kind: "html" | "pdf";
+  /** One CDP command of STEP_METHODS on the tab's own session; after the step's end (its limit too) each send fails. */
+  send(method: string, params?: Record<string, unknown>): Promise<any>;
+};
+/**
+ * The step's end: its value, or `timeout` (its limit), `failed` (its own error), `changed` (while it ran, the main frame
+ * started a navigation, or a cause that ends a fetch came: a value of that time can show another page).
+ */
+export type FetchStepOutcome<T> = { ok: true; value: T } | { ok: false; why: "timeout" | "failed" | "changed"; error?: unknown };
+type StepRun = { step: FetchStep<unknown>; outcome: FetchStepOutcome<unknown> | null };
 /** A tool error (C11): its code and one plain sentence. */
 export class FetchRefusal extends Error {
   readonly code: FetchCode;
@@ -213,6 +234,9 @@ type Run = {
 };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
+/** A step reads and captures only: a Fetch, Target, Network, Runtime or Input command could undo the guard or act in the page. */
+export const STEP_METHODS: ReadonlySet<string> = new Set(["Page.getLayoutMetrics", "Page.captureScreenshot"]);
+const STEP_LATE = new Error("timeout");
 const MAX_TITLE = 300;
 const LOST = "The agent browser lost its fetch window before the page was ready.";
 
@@ -255,12 +279,20 @@ export class PageFetch {
     await this.steps(c, args, "front");
   }
 
-  /** The call with the answer's parts too (`agent-browser page-fetch --json`); its text is fetch()'s. */
-  async fetchAnswer(c: FetchCaller, args: Record<string, unknown>): Promise<FetchAnswer> {
-    return (await this.steps(c, args, "fetch"))!;
+  /**
+   * The call with the answer's parts too (`agent-browser page-fetch --json`); its text is fetch()'s. With a step, `step`
+   * is its end, or null when no window ran it (an answer from the memory).
+   */
+  async fetchAnswer(c: FetchCaller, args: Record<string, unknown>): Promise<FetchAnswer>;
+  async fetchAnswer<T>(c: FetchCaller, args: Record<string, unknown>, step: FetchStep<T>): Promise<FetchAnswer & { step: FetchStepOutcome<T> | null }>;
+  async fetchAnswer(c: FetchCaller, args: Record<string, unknown>, step?: FetchStep<unknown>): Promise<FetchAnswer & { step?: FetchStepOutcome<unknown> | null }> {
+    if (!step) return (await this.steps(c, args, "fetch"))!;
+    const s: StepRun = { step, outcome: null };
+    const a = (await this.steps(c, args, "fetch", s))!;
+    return { ...a, step: s.outcome };
   }
 
-  private async steps(c: FetchCaller, args: Record<string, unknown>, until: "front" | "gate" | "fetch"): Promise<FetchAnswer | null> {
+  private async steps(c: FetchCaller, args: Record<string, unknown>, until: "front" | "gate" | "fetch", step?: StepRun): Promise<FetchAnswer | null> {
     const t0 = performance.now();
     let result = "ok", status: number | null = null, size = 0, from = "", downloads = 0, sockets = 0, blocked = 0, passed = false;
     const at: Front = { host: "none", list: null };
@@ -273,7 +305,7 @@ export class PageFetch {
       if (until === "front") { passed = true; return null; }
       this.take(c.scope, until === "gate");
       if (until === "gate") { passed = true; return null; }
-      const r = await this.turn(c.scope, a.url, a.mode, list, (d, w, b) => { downloads = d; sockets = w; blocked = b; });
+      const r = await this.turn(c.scope, a.url, a.mode, list, (d, w, b) => { downloads = d; sockets = w; blocked = b; }, step);
       status = r.status;
       this.remember(c.scope, key, r);
       const out = this.answer(r, a.offset);
@@ -403,21 +435,21 @@ export class PageFetch {
       text: `${lines.join("\n")}\n\n${markdown}`,
       url: r.url, title: r.title, status: r.status, kind: r.kind, mode: r.whole ? "whole" : "main", fallback: r.fallback, length: total, cut: r.cut,
       part: offset > 0 || end < total ? { from: offset, to: end, next: end < total ? end : null } : null,
-      notes, blocked: r.blocked, markdown,
+      notes, blocked: r.blocked, markdown, checkPage: r.checkPage,
     };
   }
 
   // ---------------------------------------------------------------- the window's turn
 
   /** The feature and the readiness, the window's turn, then the fetch, which holds the window at most its whole limit and its end. */
-  private async turn(scope: string, url: string, mode: "main" | "whole", list: FetchList | null, counts: (downloads: number, sockets: number, blocked: number) => void): Promise<Result> {
+  private async turn(scope: string, url: string, mode: "main" | "whole", list: FetchList | null, counts: (downloads: number, sockets: number, blocked: number) => void, step?: StepRun): Promise<Result> {
     this.usable();
     const release = await this.o.lock.fetch(this.limits.waitMs);
     if (release === "busy") no("busy", "Eight fetches already wait for the agent browser's private window; try again later.");
     if (release === "timeout") no("busy", `PageFetch waited ${Math.round(this.limits.waitMs / 60_000)} minutes for the agent browser's private window; try again later.`);
     try {
       this.usable();
-      return await this.run(scope, url, mode, list, counts);
+      return await this.run(scope, url, mode, list, counts, step);
     } finally {
       const left = this.endFailed;
       this.endFailed = false;
@@ -444,7 +476,7 @@ export class PageFetch {
 
   // ---------------------------------------------------------------- the fetch
 
-  private async run(scope: string, url: string, mode: "main" | "whole", list: FetchList | null, counts: (downloads: number, sockets: number, blocked: number) => void): Promise<Result> {
+  private async run(scope: string, url: string, mode: "main" | "whole", list: FetchList | null, counts: (downloads: number, sockets: number, blocked: number) => void, step?: StepRun): Promise<Result> {
     const r: Run = { scope, url, mode, window: null, tab: null, frame: null, link: null, popups: new Set(), navs: 0, navAt: 0, loaded: false, status: null, mime: null,
       open: new Set(), quietAt: 0, frameUrls: new Set(), hosts: new Map(), refusedMain: null, refusedSocket: null, sockets: 0, tooMany: false, tooManyHosts: false, tabGone: false, unguarded: false, workers: new Map(), unseen: new Set(),
       navError: null, gone: new Set(), deciding: 0, guarded: 0, dialogs: 0, downloads: 0, done: false, pdf: null, pdfUrl: null,
@@ -458,7 +490,9 @@ export class PageFetch {
       // The page's work runs on after the limit until its next step sees the end (stopped): its own end is caught here.
       const work = this.page(r, () => { opened = true; });
       work.catch(() => {});
-      return await Promise.race([work, limit]);
+      const res = await Promise.race([work, limit]);
+      if (step) { clearTimeout(timer); step.outcome = await this.step(r, res, step.step); }
+      return res;
     } catch (e) {
       if (this.otherLink(r)) no("unavailable", LOST);
       throw e;
@@ -468,6 +502,32 @@ export class PageFetch {
       counts(r.downloads, r.sockets, r.blocked);
       if (opened) await this.end(r);
       off();
+    }
+  }
+
+  /** A step on the open page within its own limit; r.done is still false, so the guard holds each request meanwhile. */
+  private async step(r: Run, res: Result, step: FetchStep<unknown>): Promise<FetchStepOutcome<unknown>> {
+    const navs = r.navs, loaded = r.loaded;
+    let timer: NodeJS.Timeout | undefined, over = false;
+    const page: FetchStepPage = {
+      kind: res.kind,
+      send: (method, params = {}) => {
+        if (over) return Promise.reject(new Error("the step ended"));
+        if (!STEP_METHODS.has(method)) return Promise.reject(new Error(`a step does not send ${method.slice(0, 60)}`));
+        return this.send(r, method, params);
+      },
+    };
+    try {
+      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(STEP_LATE), step.ms); });
+      const value = await Promise.race([Promise.resolve().then(() => step.run(page)), late]);
+      if (r.navs !== navs || (loaded && !r.loaded)) return { ok: false, why: "changed" };
+      try { this.stopped(r); } catch (e) { return { ok: false, why: "changed", error: e }; }
+      return { ok: true, value };
+    } catch (e) {
+      return e === STEP_LATE ? { ok: false, why: "timeout" } : { ok: false, why: "failed", error: e };
+    } finally {
+      clearTimeout(timer);
+      over = true;
     }
   }
 
