@@ -2,7 +2,9 @@
 // The allow file needs https on the default port, so the test's launch maps the list's host to the local server's port
 // (--host-resolver-rules) and trusts the test's own certificate by its key's hash (--ignore-certificate-errors-spki-list,
 // as test/live/parity/probe.ts does); the fake resolver gives the host a public test address for the address rule.
-// Every other host stays NOTFOUND, so no test opens a public site.
+// Every other host stays NOTFOUND, so no test opens a public site. The asset setting's test goes through the command's
+// address proxy instead: the fake resolver's public test addresses reach the local servers by the proxy's test-only
+// connect, and every other host gets no connect.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { createServer } from "node:https";
+import { connect as netConnect } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runPageCaptureCommand } from "../src/page-capture-cli.ts";
@@ -98,5 +101,93 @@ test("page-capture with a real Chromium: a local page on the list gives a PNG of
     for (const l of launched) await l.close();
     server.closeAllConnections();
     server.close();
+  }
+});
+
+test("page-capture with the allow file's asset setting and a real Chromium: page A on the list takes its stylesheet, font, image and script from host B off the list, through the command's address proxy; the PNG shows B's style and script, and B saw those four GETs only, none with a cookie; with no setting the page is unstyled and B saw nothing", { skip: !existsSync(CHROMIUM) ? `no ${CHROMIUM}` : !OPENSSL ? "no openssl" : process.platform !== "linux" ? "Linux only" : false, timeout: 180_000 }, async () => {
+  const B = "cdn.example.test";
+  const dir = tempDir("ab-pc-assets-");
+  writeFileSync(join(dir, "req.cnf"), `[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=${HOST}\n[ext]\nsubjectAltName=DNS:${HOST},DNS:${B}\n`);
+  const both = execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", join(dir, "req.cnf"), "-keyout", "-"], { stdio: ["ignore", "pipe", "ignore"] }).toString();
+  const block = (name: string) => both.slice(both.indexOf(`-----BEGIN ${name}-----`), both.indexOf(`-----END ${name}-----`) + `-----END ${name}-----`.length);
+  const cert = block("CERTIFICATE"), key = block("PRIVATE KEY");
+  const spki = createHash("sha256").update(new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" })).digest("base64");
+  // Page A sets a cookie for the parent domain, and each answer of B sets its own: with no cookie rule both would reach B.
+  const a = createServer({ key, cert }, (req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "site=1; Domain=example.test; Path=/; Secure; SameSite=None" });
+    res.end(`<!doctype html><meta charset=utf-8><title>A styled test page</title><link rel=stylesheet href="https://${B}/site.css"><script src="https://${B}/app.js"></script>
+<style>html,body,div{margin:0}#top{height:600px}#rest{height:400px}</style><div id=top>A styled test page <img src="https://${B}/logo.png" width=10 height=10></div><div id=rest></div>
+<script>fetch("https://${B}/api.json").catch(()=>{});navigator.sendBeacon("https://${B}/beacon","x");const x=new XMLHttpRequest();x.open("POST","https://${B}/post");x.send("y");</script>`);
+  });
+  const seenB: string[] = [];
+  const b = createServer({ key, cert }, (req, res) => {
+    seenB.push(`${req.method} ${req.url} ${req.headers.cookie ?? "no cookie"}`);
+    const cookie = { "set-cookie": `b${(req.url ?? "").replace(/\W/g, "")}=1; Path=/; Secure; SameSite=None`, "access-control-allow-origin": `https://${HOST}` };
+    const body: Record<string, [string, string | Buffer]> = {
+      "/site.css": ["text/css", `#top{background:rgb(10,160,90);font-family:T}@font-face{font-family:T;src:url(https://${B}/t.woff2)}`],
+      "/app.js": ["text/javascript", `document.addEventListener("DOMContentLoaded",()=>{document.getElementById("rest").style.background="rgb(200,100,20)"});`],
+      "/logo.png": ["image/png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64")],
+      "/t.woff2": ["font/woff2", Buffer.alloc(16)],
+    };
+    const hit = body[req.url ?? ""];
+    res.writeHead(hit ? 200 : 404, { ...cookie, ...(hit ? { "content-type": hit[0] } : {}) });
+    res.end(hit?.[1] ?? "");
+  });
+  const ports: Record<string, number> = {};
+  for (const [n, s] of [["a", a], ["b", b]] as const) { await new Promise<void>((r) => s.listen(0, "127.0.0.1", r)); ports[n] = (s.address() as { port: number }).port; }
+  const ADDRESSES: Record<string, string> = { [HOST]: "203.0.113.10", [B]: "203.0.113.20" };
+  const launched: Launched[] = [];
+  const capture = async (assets: boolean) => {
+    const list = join(dir, `allow-${assets}.json`);
+    writeFileSync(list, JSON.stringify({ allow: [`${HOST}/docs`], ...(assets ? { assets: "public" } : {}) }));
+    chmodSync(list, 0o600);
+    const deps = {
+      resolve: async (h: string) => (ADDRESSES[h] ? [ADDRESSES[h]] : Promise.reject(new Error("ENOTFOUND"))),
+      // The proxy's test-only connect: each public test address is a local server.
+      connect: (address: string, port: number) => netConnect({ host: "127.0.0.1", port: port === 443 && address === "203.0.113.10" ? ports.a : port === 443 && address === "203.0.113.20" ? ports.b : 9 }),
+      launch: async (o: { chrome: string; args: string[]; home: string; log: (l: string) => void }) => {
+        const args = assets ? [...o.args] : o.args.map((x) => (x.startsWith("--host-resolver-rules=") ? `--host-resolver-rules=MAP ${HOST} 127.0.0.1:${ports.a}, MAP * ~NOTFOUND` : x));
+        args.splice(args.length - 1, 0, `--ignore-certificate-errors-spki-list=${spki}`);
+        const l = await launchChrome({ ...o, args });
+        launched.push(l);
+        return l;
+      },
+    };
+    const out: string[] = [], err: string[] = [];
+    const stdout = new PassThrough(), stderr = new PassThrough();
+    stdout.on("data", (d) => out.push(String(d)));
+    stderr.on("data", (d) => err.push(String(d)));
+    const shot = join(dir, `page-${assets}.png`);
+    const code = await runPageCaptureCommand({ "allow-file": list, shot, json: true }, [`https://${HOST}/docs/styled`], { stdout, stderr }, deps);
+    const profile = /^page-fetch: profile (.+)$/m.exec(err.join(""))?.[1];
+    return { code, doc: JSON.parse(out.join("")), err: err.join(""), shot, profile };
+  };
+  try {
+    const on = await capture(true);
+    assert.equal(on.code, 0, JSON.stringify(on.doc) + on.err);
+    // Chromium 156 pauses the font's request twice in the guard, and B's server sees one GET of it.
+    assert.deepEqual([on.doc.assets.on, on.doc.assets.hosts, on.doc.assets.requests >= 4], [true, 1, true], JSON.stringify(on.doc.assets));
+    assert.ok(on.doc.blocked >= 3, "the fetch, the beacon and the POST fail");
+    assert.deepEqual([...seenB].sort(), ["GET /app.js no cookie", "GET /logo.png no cookie", "GET /site.css no cookie", "GET /t.woff2 no cookie"], seenB.join(" | "));
+    const px = pngPixels(readFileSync(on.shot));
+    const at = (p: typeof px, x: number, y: number) => [...p.data.subarray((y * p.width + x) * p.channels, (y * p.width + x) * p.channels + 3)];
+    assert.deepEqual([at(px, 1270, 300), at(px, 1270, 800)], [[10, 160, 90], [200, 100, 20]], "B's stylesheet and B's script");
+    assert.match(on.err, /\npage-capture: the address proxy stopped \(\d+ connection\(s\) passed, \d+ refused\)\n/);
+    seenB.length = 0;
+    const off = await capture(false);
+    assert.equal(off.code, 0, JSON.stringify(off.doc) + off.err);
+    assert.deepEqual(off.doc.assets, { on: false, hosts: 0, requests: 0 });
+    assert.deepEqual(seenB, [], "B saw nothing");
+    const plain = pngPixels(readFileSync(off.shot));
+    assert.deepEqual([at(plain, 1270, 300), at(plain, 1270, 800)], [[255, 255, 255], [255, 255, 255]], "unstyled");
+    for (const p of [on.profile, off.profile]) {
+      assert.ok(p && !existsSync(p), `the profile folder ${p} is gone`);
+      let left = "";
+      try { left = execFileSync("pgrep", ["-f", p], { encoding: "utf8" }); } catch {}
+      assert.equal(left, "", "no Chromium of the run is left");
+    }
+  } finally {
+    for (const l of launched) await l.close();
+    for (const s of [a, b]) { s.closeAllConnections(); s.close(); }
   }
 });

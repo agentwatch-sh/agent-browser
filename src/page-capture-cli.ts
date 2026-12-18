@@ -1,11 +1,13 @@
 // `agent-browser page-capture <url> --allow-file FILE --shot FILE` (the README, "PageCapture without agentwatch"):
 // page-fetch's whole run (page-fetch-cli.ts, each of its guards) and one full-page PNG of the page that it fetched, taken
 // by the core's step on the open page, after the ready wait and before the window ends (page-fetch.ts, FetchStep). The
-// first caller is the support agent, which keeps the image of one public page as evidence.
+// first caller is the support agent, which keeps the image of one public page as evidence. The allow file's asset
+// setting is page-capture's alone (page-capture-assets.ts).
 
 import { accessSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { UsageError } from "./errors.ts";
+import { ASSETS_OFF, assetNetwork, type AssetDeps, type AssetNetwork } from "./page-capture-assets.ts";
 import { answerDoc, runFetchCommand, whole, write, type FetchCommand, type IO, type PageFetchDeps, type Values } from "./page-fetch-cli.ts";
 import type { FetchStepOutcome, FetchStepPage } from "./service/fetch/page-fetch.ts";
 
@@ -25,8 +27,8 @@ export const CAPTURE_MS = 30_000;
 export const SHOT_MAX_BYTES = 32 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** What the tests give in place of the real parts: page-fetch's, a shorter limit, a smaller cap, and the write of the file's bytes. */
-export type PageCaptureDeps = PageFetchDeps & { captureMs?: number; maxBytes?: number; put?: Put };
+/** What the tests give in place of the real parts: page-fetch's, a shorter limit, a smaller cap, the write of the file's bytes, and the asset setting's system and proxy connect. */
+export type PageCaptureDeps = PageFetchDeps & { captureMs?: number; maxBytes?: number; put?: Put } & Omit<AssetDeps, "resolve">;
 /** One write of the file's bytes from `at`: the count written. */
 export type Put = (fd: number, buf: Buffer, at: number, length: number) => number;
 
@@ -126,6 +128,7 @@ function failure(s: FetchStepOutcome<Shot | null> | null, ms: number): string {
 
 function command(deps: PageCaptureDeps): FetchCommand<Options, Shot | null> {
   const ms = deps.captureMs ?? CAPTURE_MS;
+  let net: AssetNetwork | null = null;
   const no = async (o: { json: boolean; io: IO }, code: string, sentence: string, exit: number) => {
     const message = `Not captured (${code}): ${sentence}`;
     await write(o.io.stdout, o.json ? `${JSON.stringify({ ok: false, code, message })}\n` : `${message}\n`);
@@ -133,6 +136,7 @@ function command(deps: PageCaptureDeps): FetchCommand<Options, Shot | null> {
   };
   return {
     name: "page-capture", usage: PAGE_CAPTURE_USAGE, flags: Object.keys(PAGE_CAPTURE_FLAGS), check,
+    network: (list, _p, log) => (net = assetNetwork(list, log, { ...(deps.resolve ? { resolve: deps.resolve } : {}), ...(deps.platform ? { platform: deps.platform } : {}), ...(deps.connect ? { connect: deps.connect } : {}) })),
     step: (p) => ({ ms, run: (page) => capture(page, p.maxHeight, deps.maxBytes) }),
     fetched: async (a, p, o) => {
       if (a.kind === "pdf") return no(o, "pdf", "The URL gives a PDF; page-capture captures only an HTML page (page-fetch reads a PDF's text).", 1);
@@ -142,8 +146,10 @@ function command(deps: PageCaptureDeps): FetchCommand<Options, Shot | null> {
       try { writeShot(p.path, shot.png, deps.put); }
       catch (e) { return no(o, "write_failed", `The PNG could not be written (${errno(e)}).`, 3); }
       const doc = { path: p.path, bytes: shot.png.length, width: shot.width, height: shot.height, cut: shot.cut };
+      const assets = net?.counts() ?? ASSETS_OFF;
       const line = `Shot: ${p.path} (${shot.width}x${shot.height} pixels, ${shot.png.length} bytes${shot.cut ? `; the page is taller: cut at --max-height ${p.maxHeight}` : ""})`;
-      await write(o.io.stdout, o.json ? `${JSON.stringify({ ...answerDoc(a), checkPage: a.checkPage, shot: doc })}\n` : `${a.text.endsWith("\n") ? a.text : `${a.text}\n`}${line}\n`);
+      const more = assets.on ? `Assets: ${assets.requests} requests from ${assets.hosts} other hosts\n` : "";
+      await write(o.io.stdout, o.json ? `${JSON.stringify({ ...answerDoc(a), checkPage: a.checkPage, shot: doc, assets })}\n` : `${a.text.endsWith("\n") ? a.text : `${a.text}\n`}${line}\n${more}`);
       return 0;
     },
   };

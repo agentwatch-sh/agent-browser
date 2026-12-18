@@ -6,7 +6,8 @@
 // https only, the default port only, no user name and no password, the exact host, and a prefix of the parsed path (so
 // dot segments, also %2e%2e, are resolved first, and a %2F is no "/"); the path is case-sensitive, and the query does
 // not count. A path entry fails closed: it matches no URL whose parsed path holds %2F, %5C or %2E (any case) or a
-// segment that starts with "..". A reason never echoes the input.
+// segment that starts with "..". A reason never echoes the input. Only page-capture acts on the file's "assets" key
+// (src/page-capture-assets.ts): page-fetch checks its value and ignores it, so one file serves both commands.
 
 import { EntryError, normalizeHost } from "../lists/hosts.ts";
 
@@ -88,9 +89,16 @@ export class AllowFileError extends Error {
 /**
  * The entries of an allow file's text, `{"allow":["host","host/path",...]}`: each one by the entry rules, sorted, each
  * once. A text that is not that object, an entry that the rules refuse (the whole file fails, as one bad entry of
- * agent-browser's --allowlist fails it) and a list with no entry throw AllowFileError.
+ * agent-browser's --allowlist fails it), a list with no entry and an "assets" value other than "public" throw
+ * AllowFileError.
  */
 export function parseAllowFile(text: string): string[] {
+  return parseAllowFileText(text).entries;
+}
+
+export type AllowFileText = { entries: string[]; assets: "public" | null };
+
+export function parseAllowFileText(text: string): AllowFileText {
   let data: unknown;
   try { data = JSON.parse(text); } catch { throw new AllowFileError("the allow file is not JSON"); }
   if (data === null || typeof data !== "object" || Array.isArray(data) || !Array.isArray((data as { allow?: unknown }).allow)) throw new AllowFileError('the allow file is not {"allow":[<entry>...]}');
@@ -99,7 +107,9 @@ export function parseAllowFile(text: string): string[] {
     try { out.add(normalizeFetchEntry(e)); } catch (x) { throw new AllowFileError(`entry ${i + 1} of the allow file is refused: ${(x as EntryError).reason}`); }
   });
   if (out.size === 0) throw new AllowFileError("the allow file has no entry, so nothing can be fetched");
-  return [...out].sort();
+  const has = Object.prototype.hasOwnProperty.call(data, "assets");
+  if (has && (data as { assets?: unknown }).assets !== "public") throw new AllowFileError('the value of "assets" in the allow file is refused: the only value is "public" (or leave the key out)');
+  return { entries: [...out].sort(), assets: has ? "public" : null };
 }
 
 /** The hosts of normalized entries, each once (for Chrome's host resolver rules). */

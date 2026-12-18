@@ -139,7 +139,7 @@ test("page-capture --json: page-fetch's keys, then checkPage and shot {path, byt
   assert.equal(a.code, 0, a.out + a.err);
   assert.equal(a.out.split("\n").length, 2, "one line");
   const d = JSON.parse(a.out);
-  assert.deepEqual(Object.keys(d), [...FETCH_KEYS, "checkPage", "shot"]);
+  assert.deepEqual(Object.keys(d), [...FETCH_KEYS, "checkPage", "shot", "assets"]);
   assert.equal(d.checkPage, true);
   assert.deepEqual(d.notes, ["Note: the page looks like a bot check page; its content is the check, not the page."]);
   assert.deepEqual(d.shot, { path: r.shot, bytes: fakePng(1280, 4000).length, width: 1280, height: 4000, cut: false });
