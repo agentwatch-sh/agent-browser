@@ -1231,13 +1231,14 @@ allow file's one optional key turns on these assets for page-capture only:
   from the page and from a worker, and a `Content-Security-Policy` header added to the document at the response stage
   was not applied. WebTransport over HTTP/3 fails through any proxy.
 - **Known gaps.** A socket to a host whose asset passed can connect to that host before the proxy refuses it: measured
-  for 6 sockets, Chrome's socket event came 6 to 10 ms before the proxy's connect to the host (10 to 23 ms for the 2
-  first sockets of `test/page-capture-chromium.test.ts`, 2026-12-19), but nothing guarantees that order. After the socket, no later asset of that
-  host passes and the proxy refuses each new connection to it; a connection to it that is already open stays open.
-  Not measured: the CORS preflight (`OPTIONS`) of a `fetch` that the guard then fails, a speculation-rules
-  prefetch, and a WebSocket over an HTTP/2 connection that is already open (RFC 8441), which the proxy would not see.
-  Each such channel reaches only a public host whose asset passed (or a host on the list), and it carries no cookie
-  to a host off the list.
+  for 6 sockets, Chrome's socket event came 6 to 10 ms before the proxy's connect to the host (and the denial came 10
+  to 23 ms before the proxy's check in the real-Chromium test), but nothing guarantees that order. After the socket,
+  no later asset of that host passes and the proxy refuses each new connection to it; a connection to it that is
+  already open stays open until the fetch ends, because the fetch now goes on. Not measured: the CORS preflight
+  (`OPTIONS`) of a `fetch` that the guard then fails, a speculation-rules prefetch, and a WebSocket over an HTTP/2
+  connection that is already open (RFC 8441), which the proxy would not see and which can stay open until the fetch
+  ends. Each such channel reaches only a public host whose asset passed (or a host on the list), and it carries no
+  cookie to a host off the list.
 - **Linux only.** The proxy admits only Chrome's own connections, which it finds on Linux by `/proc/net/tcp`. On the
   Mac its check reads the processes of a Chrome that the agent browser's service holds, which this command does not
   have, so the setting is refused there with exit 2 before Chrome starts.
