@@ -1217,18 +1217,28 @@ allow file's one optional key turns on these assets for page-capture only:
   own cookies and the page's `Domain=` cookie on its next requests with no such settings, and none with them. Two ways
   that do not work: `Fetch.continueRequest` with the `Cookie` header left out (Chrome adds cookies after the pause),
   and removing `Set-Cookie` at the response stage (Fetch's paused response does not show that header).
-- **Sockets.** A WebSocket or a WebTransport whose URL is not on the list ends the fetch, `refused`, as in page-fetch,
-  and from that moment the proxy serves no host at all. No CDP command stops a socket in Chromium 156: measured with a
-  local server, `Network.setBlockedURLs` (both forms, also with the pattern `*`, which blocked every other request)
-  let a WebSocket to an asset host complete its handshake, from the page and from a worker, and a
-  `Content-Security-Policy` header added to the document at the response stage was not applied. WebTransport over
-  HTTP/3 fails through any proxy.
-- **Known gaps.** A socket to a host whose asset passed can connect to that host before the fetch ends: measured for 6
-  sockets, Chrome's socket event came 6 to 10 ms before the proxy's connect to the host, but nothing guarantees that
-  order. Not measured: the CORS preflight (`OPTIONS`) of a `fetch` that the guard then fails, a speculation-rules
-  prefetch, and a WebSocket over an HTTP/2 connection that is already open (RFC 8441), which the proxy would not see.
-  Each such channel reaches only a public host whose asset passed (or a host on the list), and it carries no cookie
-  to a host off the list.
+- **Sockets.** A business page's chat widget often opens a socket when the page loads. A WebSocket or a WebTransport
+  whose URL is not on the list, to a host that is not on the list (also an IP literal, a `ws:` URL, another port, or a
+  host whose asset passed), counts once in `blocked`, and the fetch goes on to its normal result. From that moment the
+  proxy refuses that host, also when its asset passed before, and no later asset of that host passes the guard: it
+  fails and counts in `blocked`, also an asset whose address check was still running when the socket came. Such a host
+  does not count in `assets.hosts`, unless one of its assets passed before the socket. A socket whose URL is not on
+  the list but whose host is on it (a path outside a path entry, `ws:`, another port) still ends the fetch, `refused`,
+  as in page-fetch, and from that moment the proxy serves no host at all: the proxy cannot refuse that host without the
+  page's own. Without the setting, each socket whose URL is not on the list ends the fetch, as in page-fetch. No CDP
+  command stops a socket in Chromium 156: measured with a local server, `Network.setBlockedURLs` (both forms, also
+  with the pattern `*`, which blocked every other request) let a WebSocket to an asset host complete its handshake,
+  from the page and from a worker, and a `Content-Security-Policy` header added to the document at the response stage
+  was not applied. WebTransport over HTTP/3 fails through any proxy.
+- **Known gaps.** A socket to a host whose asset passed can connect to that host before the proxy refuses it: measured
+  for 6 sockets, Chrome's socket event came 6 to 10 ms before the proxy's connect to the host (and the denial came 10
+  to 23 ms before the proxy's check in the real-Chromium test), but nothing guarantees that order. After the socket,
+  no later asset of that host passes and the proxy refuses each new connection to it; a connection to it that is
+  already open stays open until the fetch ends, because the fetch now goes on. Not measured: the CORS preflight
+  (`OPTIONS`) of a `fetch` that the guard then fails, a speculation-rules prefetch, and a WebSocket over an HTTP/2
+  connection that is already open (RFC 8441), which the proxy would not see and which can stay open until the fetch
+  ends. Each such channel reaches only a public host whose asset passed (or a host on the list), and it carries no
+  cookie to a host off the list.
 - **Linux only.** The proxy admits only Chrome's own connections, which it finds on Linux by `/proc/net/tcp`. On the
   Mac its check reads the processes of a Chrome that the agent browser's service holds, which this command does not
   have, so the setting is refused there with exit 2 before Chrome starts.

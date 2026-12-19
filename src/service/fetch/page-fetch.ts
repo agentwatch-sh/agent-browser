@@ -18,7 +18,8 @@
 // GET or HEAD (and counts it), and a request of the main document that the list refuses ends the fetch. The address rule
 // stays on top. The answer's header gets the line `Fetch list: strict (<n> requests blocked)`. Each text of strict mode
 // names the list file, never the URL, its query or its fragment. With page-capture's asset setting (the option assets)
-// an off-list asset (assetUrl) whose host passes the address rule goes on, and it is not counted as blocked.
+// an off-list asset (assetUrl) whose host passes the address rule goes on, and it is not counted as blocked; an off-list
+// socket to a host that is not on the list counts as blocked, and the fetch goes on.
 //
 // No input: the service sends no Input.* event and no key, grants no permission and answers no prompt. The log line holds
 // the scope, the host, the result, the HTTP status, the time, the size, the downloads that started and the WebSockets and
@@ -134,7 +135,11 @@ const no = (code: FetchCode, sentence: string): never => { throw new FetchRefusa
  */
 export type FetchList = { readonly entries: readonly string[]; readonly name: string };
 
-export type FetchAssets = { pass(host: string): void; socket(): void };
+/**
+ * page-capture's asset setting (src/page-capture-assets.ts). `pass`: false when an off-list socket of this run denied the
+ * host. `socket`: the host of an off-list socket (null when its URL gives none); `blocked` goes on, `end` ends the fetch.
+ */
+export type FetchAssets = { pass(host: string): boolean; socket(host: string | null): "blocked" | "end" };
 export const ASSET_TYPES: ReadonlySet<string> = new Set(["Image", "Stylesheet", "Font", "Script"]);
 
 /** The caller: the MCP session's scope and how its request was admitted. */
@@ -174,8 +179,9 @@ export type PageFetchOptions = {
    */
   fetchList?: (scope: string) => FetchList | null;
   /**
-   * Strict mode only: page-capture's asset setting (src/page-capture-assets.ts). `pass` gets each passed asset's host
-   * before its Fetch.continueRequest, because the command's address proxy serves only the list's hosts and those.
+   * Strict mode only: page-capture's asset setting (src/page-capture-assets.ts). `pass` gets each asset's host after its
+   * address rule and before its Fetch.continueRequest, because the command's address proxy serves only the list's hosts
+   * and those.
    */
   assets?: FetchAssets;
   /** Tests only: shorter limits, a clock, and the live tests' one local server. */
@@ -828,13 +834,17 @@ export class PageFetch {
         // receiver's rule blocks each one in a fetch tab (C5), and the page goes on. `agent-browser page-fetch` has no
         // receiver (board ab-v16.113): there a socket to a host on its fetch list opens (Chrome's host resolver rules stop
         // every other host). The service counts each one for the log line. In strict mode a socket whose URL is not on the
-        // fetch list ends the fetch (with no lookup of its host); one whose host fails the address rule (within the
-        // fetch's host limit) ends it too.
+        // fetch list ends the fetch (with no lookup of its host), except with page-capture's asset setting (below); one
+        // whose host fails the address rule (within the fetch's host limit) ends it too.
         r.sockets++;
         if (typeof p.url !== "string") return;
-        // Chromium 156's Network.setBlockedURLs does not stop a socket, so with page-capture's asset setting a socket to a
-        // host whose asset passed could connect through the command's proxy: the proxy serves no host from here on.
-        if (r.list !== null && !socketOnList(r.list.entries, p.url)) { r.refusedSocketList = true; r.assets?.socket(); return; }
+        // Chromium 156's Network.setBlockedURLs does not stop a socket: with page-capture's asset setting only the
+        // command's proxy keeps it from its host, also from a host whose asset passed.
+        if (r.list !== null && !socketOnList(r.list.entries, p.url)) {
+          if (r.assets?.socket(socketHost(p.url)) === "blocked") { r.blocked++; return; }
+          r.refusedSocketList = true;
+          return;
+        }
         void this.check(r, p.url).then((c) => { if (!c.ok && !("over" in c && c.over) && !r.refusedSocket) r.refusedSocket = c.why; });
         return;
       case "Network.loadingFinished": case "Network.loadingFailed":
@@ -925,8 +935,8 @@ export class PageFetch {
       const asset = off === "address" && r.assets !== null && !main ? assetUrl(url, p) : null;
       if (asset !== null) {
         void this.check(r, asset.href).then((c) => {
-          if (!c.ok) { r.blocked++; fail(); return; }
-          r.assets!.pass(hostOf(asset));
+          // pass() only after the check: a socket that came during the check has denied the host by then.
+          if (!c.ok || !r.assets!.pass(hostOf(asset))) { r.blocked++; fail(); return; }
           void this.send(r, "Fetch.continueRequest", { requestId: id }, session).catch(() => {});
         });
         return;
@@ -1058,6 +1068,10 @@ function socketOnList(entries: readonly string[], url: string): boolean {
   try { u = new URL(url); } catch { return false; }
   if (u.protocol === "wss:") return fetchListAllows(entries, `https:${url.slice(url.indexOf(":") + 1)}`);
   return u.protocol === "https:" && fetchListAllows(entries, u);
+}
+
+function socketHost(url: string): string | null {
+  try { return hostOf(new URL(url)) || null; } catch { return null; }
 }
 
 function assetUrl(url: string, p: any): URL | null {
