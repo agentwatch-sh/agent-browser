@@ -223,21 +223,54 @@ test("page-capture with \"public\": Chrome gets the proxy's flags and a resolver
   } finally { await r.close(); }
 });
 
-test("page-capture with \"public\": an off-list socket ends the fetch (exit 1, refused) as today, and the proxy serves no host from then on; the proxy stops", { skip: LINUX }, async () => {
+test("page-capture with \"public\": an off-list socket to a host off the list counts as blocked and the capture goes on (exit 0, the PNG); from then on the proxy refuses that host, which served an asset before, and its later asset fails; the list's hosts stay served", { skip: LINUX }, async () => {
   const r = await rig();
   try {
-    r.browser.requests = [{ url: "https://img.assets.test/a.png", type: "Image" }, { url: "wss://img.assets.test/live", session: "socket" }];
+    r.browser.requests = [{ url: "https://img.assets.test/a.png", type: "Image" }, { url: "wss://img.assets.test/live", session: "socket" }, { url: "https://img.assets.test/b.png", type: "Image" }, { url: "https://css.assets.test/s.css", type: "Stylesheet" }];
+    const replies: Record<string, number | null> = {};
+    r.browser.onCapture = async () => {
+      const port = portOf(r.launches[0].args);
+      for (const [k, h] of [["denied", "img.assets.test"], ["other", "css.assets.test"], ["list", "pages.example.test"]] as const) replies[k] = await socks(port, h);
+    };
+    const a = await run(r, allowFile({ allow: ALLOW, assets: "public" }), { json: true });
+    assert.equal(a.code, 0, a.out + a.err);
+    const d = JSON.parse(a.out);
+    assert.equal(d.blocked, 2, "the socket and the later image");
+    assert.deepEqual(d.assets, { on: true, hosts: 2, requests: 2 }, "the denied host served an asset before, so it stays counted");
+    assert.equal(d.shot.width, 1280);
+    const ans = (u: string) => r.browser.answers.get(u);
+    assert.deepEqual([ans("https://img.assets.test/a.png"), ans("https://img.assets.test/b.png"), ans("https://css.assets.test/s.css")], ["continue", "fail", "continue"]);
+    assert.deepEqual(replies, { denied: 2, other: 0, list: 0 });
+    assert.match(a.err, /^page-fetch: scope page-capture, .*, result ok, .*, 1 websockets, 2 blocked by the fetch list$/m);
+    assert.equal(await refused(portOf(r.launches[0].args)), true, "the proxy stops");
+  } finally { await r.close(); }
+});
+
+test("page-capture with \"public\": an off-list socket to a host on the list (here outside its path entry) ends the fetch (exit 1, refused) as before, and the proxy serves no host from then on; the proxy stops", { skip: LINUX }, async () => {
+  const r = await rig();
+  try {
+    r.browser.requests = [{ url: "https://img.assets.test/a.png", type: "Image" }, { url: "wss://pages.example.test/live", session: "socket" }];
     const a = await run(r, allowFile({ allow: ALLOW, assets: "public" }), { json: true });
     assert.equal(a.code, 1, a.out + a.err);
     assert.deepEqual(JSON.parse(a.out), { ok: false, code: "refused", message: "Not fetched (refused): The page opened a connection to an address that is not on the fetch list in support-fetch.json." });
     assert.equal(r.browser.answers.get("https://img.assets.test/a.png"), "continue");
     assert.equal(await refused(portOf(r.launches[0].args)), true);
   } finally { await r.close(); }
+});
+
+test("AssetNetwork's proxy rule: a passed host is served until an off-list socket to it denies it, also in another spelling (case, brackets, a final dot); a denied host's asset no longer passes and is not counted; a socket to a list host or with no host ends the run, and then no host is served", () => {
   const n = new AssetNetwork({ entries: ALLOW, name: "x.json", assets: "public" }, () => {});
-  n.assets.pass("img.assets.test");
-  n.assets.pass("[2001:db8::5]");
-  assert.deepEqual([n.serves("pages.example.test", 443), n.serves("img.assets.test", 443), n.serves("[2001:db8::5]", 443), n.serves("2001:db8::5", 443), n.serves("ads.example.test", 443)], [true, true, true, true, false]);
-  n.assets.socket();
-  assert.deepEqual([n.serves("pages.example.test", 443), n.serves("img.assets.test", 443)], [false, false], "after an off-list socket: no host");
-  assert.deepEqual(n.counts(), { on: true, hosts: 2, requests: 2 });
+  assert.deepEqual([n.assets.pass("img.assets.test"), n.assets.pass("[2001:db8::5]"), n.assets.pass("203.0.113.21")], [true, true, true]);
+  assert.deepEqual([n.serves("pages.example.test", 443), n.serves("img.assets.test", 443), n.serves("[2001:db8::5]", 443), n.serves("2001:db8::5", 443), n.serves("203.0.113.21", 443), n.serves("ads.example.test", 443)], [true, true, true, true, true, false]);
+  assert.deepEqual([n.assets.socket("IMG.Assets.Test."), n.assets.socket("2001:db8::5"), n.assets.socket("203.0.113.21"), n.assets.socket("ads.example.test")], ["blocked", "blocked", "blocked", "blocked"]);
+  for (const h of ["img.assets.test", "IMG.assets.test", "img.assets.test.", "[2001:db8::5]", "2001:db8::5", "203.0.113.21", "ads.example.test"]) assert.equal(n.serves(h, 443), false, h);
+  assert.deepEqual([n.assets.pass("img.assets.test"), n.assets.pass("img.assets.test."), n.assets.pass("ads.example.test"), n.assets.pass("[2001:db8::5]")], [false, false, false, false]);
+  assert.deepEqual([n.serves("pages.example.test", 443), n.serves("cdn.example.test", 443)], [true, true], "the list's hosts stay served");
+  assert.equal(n.assets.pass("css.assets.test"), true);
+  assert.deepEqual(n.counts(), { on: true, hosts: 4, requests: 4 }, "the three denied hosts that passed before stay counted; the denied passes are not");
+  assert.equal(n.assets.socket("PAGES.example.test."), "end");
+  assert.deepEqual([n.serves("pages.example.test", 443), n.serves("cdn.example.test", 443), n.serves("css.assets.test", 443)], [false, false, false], "after a list host's socket: no host");
+  const m = new AssetNetwork({ entries: ALLOW, name: "x.json", assets: "public" }, () => {});
+  assert.equal(m.assets.socket(null), "end");
+  assert.equal(m.serves("pages.example.test", 443), false);
 });

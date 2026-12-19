@@ -31,6 +31,8 @@ export function cookiePrefs(hosts: readonly string[]): Record<string, unknown> {
 export class AssetNetwork implements FetchNetwork {
   private readonly list: ReadonlySet<string>;
   private readonly passed = new Set<string>();
+  /** The hosts of this run's off-list sockets, dotless; never a list host. */
+  private readonly denied = new Set<string>();
   private requests = 0;
   private closed = false;
   private readonly proxy: AddressProxy;
@@ -40,14 +42,27 @@ export class AssetNetwork implements FetchNetwork {
     this.list = new Set(hostsOf(list.entries));
     this.proxy = new AddressProxy({ log, prefix: "page-capture", hosts: (h, port) => this.serves(h, port), ...(deps.resolve ? { resolve: deps.resolve } : {}), ...(deps.connect ? { connect: deps.connect } : {}) });
     this.assets = {
-      pass: (host) => { const h = bare(host); this.requests++; if (!this.list.has(h)) this.passed.add(h); },
-      socket: () => { this.closed = true; },
+      pass: (host) => {
+        const h = bare(host);
+        if (this.denied.has(dotless(h))) return false;
+        this.requests++;
+        if (!this.list.has(h)) this.passed.add(h);
+        return true;
+      },
+      // A list host's socket cannot be refused without the page's own host: the fetch ends, and the proxy serves none.
+      socket: (host) => {
+        const h = host === null ? null : dotless(bare(host));
+        if (h === null || this.list.has(h)) { this.closed = true; return "end"; }
+        this.denied.add(h);
+        return "blocked";
+      },
     };
   }
 
   serves(host: string, port: number): boolean {
     if (this.closed || port !== 443) return false;
     const h = bare(host);
+    if (this.denied.has(dotless(h))) return false;
     return this.list.has(h) || this.passed.has(h);
   }
 
@@ -63,6 +78,8 @@ export class AssetNetwork implements FetchNetwork {
 }
 
 const bare = (host: string) => host.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+/** A name with and without its final dot is one host for the denied set (the list's entries have none). */
+const dotless = (h: string) => (h.endsWith(".") ? h.slice(0, -1) : h);
 
 export function assetNetwork(list: AllowList, log: (l: string) => void, deps: AssetDeps = {}): AssetNetwork | null {
   if (list.assets !== "public") return null;
