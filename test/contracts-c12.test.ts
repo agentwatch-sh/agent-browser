@@ -1228,7 +1228,7 @@ test("C12 states the address entries of a list: the file's key, list_set's routi
   const P = part(C12, "The lists, the scopes, the prompts and the sign-ins (stage 1c).");
   sayAll(P, [
     "A list can hold IP addresses next to its host names, in the list file's key `addresses` (the operator's decision of 2026-12-20: any address that the operator lists, with no floor, so loopback and the box's own addresses too).",
-    "The rule of an address is the vectors' `test/vectors/addresses.json` (`addressOrder`, `listEntryOrder`, `canonicalNote` and `cap`), which the receiver and agentwatch share",
+    "The rule of an address is the shared vectors' `addresses.json` (`addressOrder`, `listEntryOrder`, `canonicalNote` and `cap`), which the receiver and agentwatch share",
     "`list_set` routes each entry of `add` and of `remove` by the vectors' `listEntryOrder`: an entry that starts with `[`, holds `:` and no `://`, or whose last label is a number goes to the address rule and to `addresses`; every other entry goes to the host rules and to `allow`.",
     `A list holds at most ${MAX_ADDRESSES} addresses: each address of a change beyond them is refused with the reason \`${ADDRESS_CAP_REASON}\`, and the addresses that fit are kept.`,
     "`prompt_allow` answers as `list_set` does, so its `data` has `addresses` too.",
@@ -1241,7 +1241,7 @@ test("C12 states the address entries of a list: the file's key, list_set's routi
     "The copy of a scope that gets addresses (the address entries, below) has `\"addresses\":[<address>...]` beside `allow` while its list holds one, also with no receiver of the feature `addresses`.",
     "A service of a version before the address entries reads such a list file as its hosts, and its next write of the list file drops `addresses`: the list gets narrower, never wider.",
   ]);
-  const addressesV = JSON.parse(read("test/vectors/addresses.json"));
+  const addressesV = JSON.parse(read("test/vectors/chrome-extension-e47dc5e/addresses.json"));
   assert.deepEqual([addressesV.cap, addressesV.capReason], [MAX_ADDRESSES, ADDRESS_CAP_REASON], "the cap of the shared vectors");
   assert.equal(RECEIVER_ADDRESSES, "addresses", "the receiver's feature that C12 names");
   for (const e of ADDRESSES_C12) assert.ok(says(C12, e.text) && !says(C12, `${e.old} The list files`), `the repo profiles' copy: ${e.text.slice(0, 80)}`);
@@ -1257,7 +1257,7 @@ test("C12 states the ops of stage 1b part 2 (board ab-v16.94.9): sender and its 
   const P = part(C12, "The ops of stage 1b part 2 (board ab-v16.94.9).");
   sayAll(P, [
     "Stage 1b part 2 adds the native link, the agent package and the model to the service (the design, sections 5.1, 5.3 and 5.4), and the op `sender`: the service no longer answers it `unsupported`. Now no op of stages 1a to 1d gets `unsupported` from the service; only the ops of the stored sign-ins do, until stage 1e part 1 (the stored sign-ins, below). The stage adds no feature name, as the part of stage 1a says.",
-    "`id` is the sender's ID, `bpfkgknpndlpkcffmaaelkfcbpackiip`. `version` is the version in the manifest of that commit's `operator/` folder (`0.2.4`), not the receiver's version. `package` is a zip of that folder: its `name` is `agentwatch-sender-<version>.zip`, its `sha256` is the SHA-256 of the zip's bytes, and `base64` holds the bytes.",
+    "`id` is the sender's ID, `bpfkgknpndlpkcffmaaelkfcbpackiip`. `version` is the version in the manifest of that commit's `operator/` folder (`0.2.5`), not the receiver's version. `package` is a zip of that folder: its `name` is `agentwatch-sender-<version>.zip`, its `sha256` is the SHA-256 of the zip's bytes, and `base64` holds the bytes.",
     "When the service cannot read the folder, `sender` answers the error `the sender package cannot be read: <kind>`. The fake gives the vectors' empty zip.",
     "`extension_version` (in `status` and in the `ready` event) is the receiver's version from the hello of the link's current connection.",
     "With no connection (before the first hello, and after the link drops until the next hello) it is the version of the agent package that the service gave this Chrome at its start (also a start with the package file of the last start, which the service uses only while its staged CRX has the pinned SHA-256), or `null` (an adopted Chrome, or a Chromium of `chrome_bin`).",

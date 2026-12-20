@@ -71,9 +71,9 @@ test("a refusal names only the host, never the full URL", () => {
   assert.equal(e.code, "not_allowed");
 });
 
-const addressesV = JSON.parse(readFileSync(new URL("./vectors/addresses.json", import.meta.url), "utf8"));
+const addressesV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-e47dc5e/addresses.json", import.meta.url), "utf8"));
 
-test("the address rule's match (test/vectors/addresses.json, match): an address covers exactly its own http(s) host, every port, any user name", () => {
+test("the address rule's match (the shared vectors' addresses.json, match): an address covers exactly its own http(s) host, every port, any user name", () => {
   assert.ok(addressesV.match.length >= 12);
   for (const v of addressesV.match) {
     assert.equal(addressCovers(v.addresses, v.url), v.covers, `${v.url} ${JSON.stringify(v.addresses)}`);

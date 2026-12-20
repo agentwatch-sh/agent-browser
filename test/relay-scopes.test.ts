@@ -27,7 +27,7 @@ import { covers, normalizeEntry, parseScopes, SCOPE } from "../src/relay/scopes.
 import WebSocket from "ws";
 import { FakeReceiver, harness, leaseAnswer, leaseOption, LINE, plain, raw, transportOf, until, type Harness } from "./fake-bridge.ts";
 
-const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-7972654/${name}.json`, import.meta.url), "utf8"));
+const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-e47dc5e/${name}.json`, import.meta.url), "utf8"));
 const scopesV = copy("scopes"), bridgeV = copy("bridge");
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -59,11 +59,14 @@ const repoLine = (v: any) => v.in?.operator === "*" && v.in.default === null && 
 // A case marked "feature": "travel_scopes" (since cc3705c) needs the receiver's travel_scopes: a remote scope's "*" in
 // the repo shape. The parse's option travel is that feature; without it such a case applies as C4 without the feature.
 const needsTravel = (v: any) => v.feature === "travel_scopes";
+// Since e47dc5e (the receiver 0.3.32) a case marked "feature": "addresses" holds the key addresses: the service's model
+// applies it (the option addresses); without the option the key is ignored with no count (the test of the addresses below).
+const withAddresses = (v: any) => ({ addresses: v.feature === "addresses" });
 test("each set_scopes vector applies to the allowlist line by C4's rules: what applies, the count in refused, each scope's list; a repo profile's line with the option repo; a case of travel_scopes fails closed", () => {
   const all = [...scopesV.cases, ...scopesV.raw.map((r: any) => ({ ...r, in: JSON.parse(r.json) }))];
   const hasRemote = (v: any) => Object.keys(v.in?.scopes ?? {}).some((k) => scopes.REMOTE_SCOPE.test(k));
   assert.ok(all.filter(hasRemote).length >= 6, "C4's remote cases (3d0a54a)");
-  assert.equal(all.filter(repoLine).length, 7, "C4's repo cases (9d74b4b, cc3705c)");
+  assert.equal(all.filter(repoLine).length, 8, "C4's repo cases (9d74b4b, cc3705c, e47dc5e)");
   const travel = all.filter(needsTravel);
   assert.equal(travel.length, 2, "C4's cases of travel_scopes (cc3705c)");
   // Without the option travel (a relay whose receiver lacks travel_scopes) each such "*" counts 1 and applies as null.
@@ -77,7 +80,7 @@ test("each set_scopes vector applies to the allowlist line by C4's rules: what a
   }
   for (const [remote, vs] of [[true, all.filter((v: any) => !needsTravel(v))], [false, all.filter((v: any) => !hasRemote(v) && !needsTravel(v))]] as const) {
     for (const v of vs) {
-      const s = parseScopes(v.in, { remote, repo: repoLine(v) });
+      const s = parseScopes(v.in, { remote, repo: repoLine(v), ...withAddresses(v) });
       const at = `remote ${remote}: ${v.note}`;
       assert.deepEqual(Object.fromEntries(s.lists), v.applies.lists, `${at}: lists`);
       assert.deepEqual(Object.fromEntries(s.scopes), v.applies.scopes, `${at}: scopes`);
@@ -90,7 +93,7 @@ test("each set_scopes vector applies to the allowlist line by C4's rules: what a
   // feature too; every other case applies as without it.
   for (const v of all) {
     if (!repoLine(v) && !hasRemote(v)) continue;
-    const s = parseScopes(v.in, { remote: true, repo: repoLine(v), travel: true });
+    const s = parseScopes(v.in, { remote: true, repo: repoLine(v), travel: true, ...withAddresses(v) });
     const at = `travel: ${v.note}`;
     assert.deepEqual(Object.fromEntries(s.lists), v.applies.lists, `${at}: lists`);
     assert.deepEqual(Object.fromEntries(s.scopes), v.applies.scopes, `${at}: scopes`);
@@ -892,18 +895,8 @@ test("at a link up, a bridge.info that fails (timeout) is tried again a few time
 
 // ------------------------------------------------------------------ a scope's addresses (C4, the IP addresses of a list)
 
-// The receiver 0.3.32's cases marked "feature": "addresses" of chrome-extension's test/vectors/scopes.json, as they read
-// on its branch of that receiver (not merged yet). The pin of the merged commit copies its vectors, and this test then
-// reads them there.
-const RECEIVER_ADDRESS_CASES: any[] = [
-  {"note":"A list-shaped object with addresses (C4, addresses; the operator's own case): a local scope that this object names with a list gets its addresses, IPv4 and IPv6 in the canonical form of C5; another scope of the same list gets none.","feature":"addresses","in":{"lists":{"home":["example.com"]},"scopes":{"md-lead":"home","md-two":"home"},"default":null,"operator":"*","addresses":{"md-lead":["10.0.1.1","127.0.0.1","::1","fd00::10:1"]}},"applies":{"lists":{"home":["example.com"]},"scopes":{"md-lead":"home","md-two":"home"},"default":null,"operator":"*","addresses":{"md-lead":["10.0.1.1","127.0.0.1","::1","fd00::10:1"]}},"refused":0,"listOf":{"md-lead":"home","md-two":"home"}},
-  {"note":"A key applies only for a local scope that this object's scopes names and that has a list in it (a list name of lists, or \"*\" that applies). Each other key counts 1, and 1 more for each entry of its array: a scope with null, a scope whose list is not in lists, a scope that scopes does not name (also when default gives it a list), a remote scope, a scope whose \"*\" fails closed, the key operator (the marked tabs never get addresses), and a name of no scope. The scopes, lists and default apply as before.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md","md-none":null,"md-gone":"nolist","linux/web-1":"md","md-star":"*"},"default":"md","addresses":{"md-lead":["10.0.1.1"],"md-none":["10.0.1.2"],"md-gone":["10.0.1.3","10.0.1.4"],"md-new":["10.0.1.5"],"linux/web-1":["10.0.1.6"],"md-star":["10.0.1.7"],"operator":["10.0.1.8"],"bad name":"10.0.1.9"}},"applies":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md","md-none":null,"md-gone":"nolist","linux/web-1":"md","md-star":null},"default":"md","operator":null,"addresses":{"md-lead":["10.0.1.1"]}},"refused":15,"listOf":{"md-lead":"md","md-new":"md","linux/web-1":"md","md-star":null}},
-  {"note":"A value applies only when it is an array of at most 32 entries, each once; else it counts 1, and 1 more for each entry of its array, and none applies for that scope. An entry that is not a canonical address (C5: normalizeAddress gives it back unchanged) is left out and counts 1; the other entries apply. An empty array applies as none.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":{"s-text":"md","s-33":"md","s-32":"md","s-twice":"md","s-mixed":"md","s-empty":"md"},"default":null,"addresses":{"s-text":"10.0.1.1","s-33":["10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5","10.0.0.6","10.0.0.7","10.0.0.8","10.0.0.9","10.0.0.10","10.0.0.11","10.0.0.12","10.0.0.13","10.0.0.14","10.0.0.15","10.0.0.16","10.0.0.17","10.0.0.18","10.0.0.19","10.0.0.20","10.0.0.21","10.0.0.22","10.0.0.23","10.0.0.24","10.0.0.25","10.0.0.26","10.0.0.27","10.0.0.28","10.0.0.29","10.0.0.30","10.0.0.31","10.0.0.32","10.0.0.33"],"s-32":["10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5","10.0.0.6","10.0.0.7","10.0.0.8","10.0.0.9","10.0.0.10","10.0.0.11","10.0.0.12","10.0.0.13","10.0.0.14","10.0.0.15","10.0.0.16","10.0.0.17","10.0.0.18","10.0.0.19","10.0.0.20","10.0.0.21","10.0.0.22","10.0.0.23","10.0.0.24","10.0.0.25","10.0.0.26","10.0.0.27","10.0.0.28","10.0.0.29","10.0.0.30","10.0.0.31","10.0.0.32"],"s-twice":["10.0.1.1","10.0.1.1"],"s-mixed":["10.0.1.1","[::1]","FE80::1","010.0.1.1","10.0.1.1:80","10.0.0.0/8","example.com",5,null,"fe80::1","::ffff:a00:101"],"s-empty":[]}},"applies":{"lists":{"md":["a.example"]},"scopes":{"s-text":"md","s-33":"md","s-32":"md","s-twice":"md","s-mixed":"md","s-empty":"md"},"default":null,"operator":null,"addresses":{"s-32":["10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5","10.0.0.6","10.0.0.7","10.0.0.8","10.0.0.9","10.0.0.10","10.0.0.11","10.0.0.12","10.0.0.13","10.0.0.14","10.0.0.15","10.0.0.16","10.0.0.17","10.0.0.18","10.0.0.19","10.0.0.20","10.0.0.21","10.0.0.22","10.0.0.23","10.0.0.24","10.0.0.25","10.0.0.26","10.0.0.27","10.0.0.28","10.0.0.29","10.0.0.30","10.0.0.31","10.0.0.32"],"s-mixed":["10.0.1.1","fe80::1","::ffff:a00:101"],"s-empty":[]}},"refused":46,"listOf":{"s-32":"md","s-mixed":"md"}},
-  {"note":"A repo-shaped object (C4, the repo profiles): a local scope with \"*\" takes addresses too; a value that is not an array counts 1.","feature":"addresses","in":{"lists":{},"scopes":{"web-1":"*","web-2":"*"},"default":null,"operator":"*","exclude":[],"addresses":{"web-1":["10.0.1.1","::1"],"web-2":"10.0.1.1"}},"applies":{"lists":{},"scopes":{"web-1":"*","web-2":"*"},"default":null,"operator":"*","addresses":{"web-1":["10.0.1.1","::1"]}},"refused":1,"listOf":{"web-1":"*","web-2":"*"}},
-  {"note":"A blanket-shaped object (the blanket Chrome's link) never applies addresses: the blanket stays public-only. Its key counts 1 and 1 for its entry.","feature":"addresses","in":{"lists":{},"scopes":{"blanket-1":"*"},"default":null,"addresses":{"blanket-1":["10.0.1.1"]}},"applies":{"lists":{},"scopes":{"blanket-1":"*"},"default":null,"operator":null,"addresses":{}},"refused":2,"listOf":{"blanket-1":"*"}},
-  {"note":"An addresses that is not an object counts 1, and none applies.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md"},"default":null,"addresses":["10.0.1.1"]},"applies":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md"},"default":null,"operator":null,"addresses":{}},"refused":1,"listOf":{"md-lead":"md"}},
-  {"note":"A scopes that is not an object names no scope, so each key of addresses counts (here 1 and 1 for its entry), beside the 1 of scopes.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":"md-lead","default":null,"addresses":{"md-lead":["10.0.1.1"]}},"applies":{"lists":{"md":["a.example"]},"scopes":{},"default":null,"operator":null,"addresses":{}},"refused":3,"listOf":{"md-lead":null}},
-];
+// The receiver 0.3.32's cases marked "feature": "addresses" of the copied scopes.json (C4, the IP addresses of a list).
+const RECEIVER_ADDRESS_CASES: any[] = scopesV.cases.filter((c: any) => c.feature === "addresses");
 
 const omit = (o: Record<string, unknown>, k: string) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
 

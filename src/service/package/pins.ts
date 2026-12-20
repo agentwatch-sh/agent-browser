@@ -12,8 +12,16 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #76: the sender 0.2.4 (the receiver stays 0.3.31: agent/, release/agent.crx,
- * shared/ and test/vectors/ are the same as at 93f386f). Its popup picks the repo or the program of a send from one
+ * The merge commit of chrome-extension PR #77: receiver 0.3.32 and the sender 0.2.5. Its hello has the feature
+ * `addresses` (C4, the IP addresses of a list): set_scopes takes an optional top-level `addresses`, scope -> the canonical
+ * IP addresses of its list (C5, an address entry), and a tab of that scope may open each of them (an exact match, every
+ * port, http and https): the address rules of DNR, the closing rule, the guard and the retry of a popup take them, and a
+ * page of a listed address frames only a listed address. A receiver without the feature ignores the key, so an address
+ * stays blocked there. Only agent-browser's service sends the key (C12, the scopes that get addresses). The sender 0.2.5
+ * has no change of behaviour: only the sync of shared/domains.js changed operator/lib/domains.js (the address rule, which
+ * the sender does not call), and its manifest names the version, so the operator's Chrome may keep the sender 0.2.4. It
+ * also holds the sender 0.2.4 of PR #76 (the receiver stayed 0.3.31: agent/, release/agent.crx, shared/ and test/vectors/
+ * were the same as at 93f386f). Its popup picks the repo or the program of a send from one
  * dropdown list "Repo or program" in place of the tick boxes of 0.2.3 (chrome-extension's C9): one option for each row
  * of send-repos, a first option "All N" for 2 or more ticked rows, and a first "Pick a repo or program" (no choice, Send
  * off) for none; the send's `&profiles=` carries the keys of the choice. It also holds 0.3.31 of PR #75. Its import (C6
@@ -108,7 +116,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "a4f885932cdde6c47fd3579283d01071e6fcdd2f";
+export const CHROME_EXTENSION_COMMIT = "e47dc5e52e1772a3d25be36cb5082912d61dbb42";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -116,9 +124,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "292f83ea7751283926c771b94470c82604b76d8d2643483c9d2fc5d360567d1c";
+export const AGENT_CRX_SHA256 = "3fefcd3eec211745db8fa918f2b3e78850b09ee16de8da8ba5d2679f1be97747";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.31";
+export const AGENT_VERSION = "0.3.32";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -142,7 +150,7 @@ export const AGENT_SESSION_COOKIES = true;
  * scope's addresses to any receiver whose current hello lists it, whatever this says; only the real-Chromium test of the
  * addresses reads it.
  */
-export const AGENT_ADDRESSES = false;
+export const AGENT_ADDRESSES = true;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));
@@ -151,9 +159,11 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.4 changes four files of the sender 0.2.3: popup.html (the dropdown list in place of the Repos group), popup.css
- * (the Repos group's styles go: it has the bytes of the sender 0.2.2's again), popup.js (the options and the choice in
- * place of the ticks) and manifest.json (the version); it adds and removes no file. The sender 0.2.3 was the same at the
+ * 0.2.5 changes two files of the sender 0.2.4: lib/domains.js (the sync of shared/domains.js: the address rule, which no
+ * file of the sender calls) and manifest.json (the version); it adds and removes no file. The sender 0.2.4 changed four
+ * files of the sender 0.2.3: popup.html (the dropdown list in place of the Repos group), popup.css (the Repos group's
+ * styles go: it has the bytes of the sender 0.2.2's again), popup.js (the options and the choice in place of the ticks)
+ * and manifest.json (the version); it adds and removes no file. The sender 0.2.3 was the same at the
  * old pins 93f386f, 7972654 and cf1e588: no file of operator/ changed between them. It changed five files of the sender
  * 0.2.2: popup.html (the Repos group and its note), popup.css (their styles),
  * popup.js (the read of the repos and the ticks), send.js (the read of send-repos and the send's `profiles`) and
@@ -174,9 +184,9 @@ export const OPERATOR_BLOBS: Readonly<Record<string, string>> = Object.freeze({
   "lib/.keep": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
   "lib/codec.js": "e4d153a8adbdac5475dff267cc0d2048ad1d5066",
   "lib/cookies.js": "4de72e74a4f18c461a6de45323cfe89d8e7aea04",
-  "lib/domains.js": "5b5d807dc42c971f1eaecb340f16501294c96691",
+  "lib/domains.js": "409d698e38fecdf9e1ffeb820b67d9699d544d47",
   "lib/read-page.js": "956d612454b65ccda2c25d0b10048ee716fed8c9",
-  "manifest.json": "b3b6582870390ea6a0a73008ac229002a3609ef0",
+  "manifest.json": "97f75d9836ab95cae33c2b5ef561613e13f5c5c9",
   "options.html": "c80acb0a9bf4be9f92e60bc67ee4ad5fd6092d91",
   "options.js": "2f79ac282710bcbae43d95db36c98201ff0e6b2d",
   "popup.css": "3e00112d9b314c1650d4fe97e0263c44f37b2d75",

@@ -28,7 +28,8 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SERVICE = join(ROOT, "test", "live", "service-addresses", "address-service.ts");
 const CHROMIUM_TREE = "/usr/lib/chromium";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const until = async (what: string, f: () => boolean | Promise<boolean>, ms: number) => { const end = Date.now() + ms; while (!(await f())) { if (Date.now() > end) throw new Error(`${what}: not in ${ms / 1000} s`); await sleep(200); } };
+const passed = (check: string) => process.stderr.write(`addresses-chromium: PASS ${check}\n`);
+const until = async (what: string, f: () => boolean | Promise<boolean>, ms: number, last: () => string = () => "") => { const end = Date.now() + ms; while (!(await f())) { if (Date.now() > end) throw new Error(`${what}: not in ${ms / 1000} s ${last()}`); await sleep(200); } };
 
 /** Three free displays in a row, outside the reserved ones and the other harnesses' (169, 172 to 175). */
 function freeDisplays(): [number, number] | null {
@@ -88,6 +89,7 @@ test("a scope whose list holds 127.0.0.1 opens a local page on 127.0.0.1 in the 
   let repo: ReturnType<typeof makeChromeRepo> | null = null;
   const conns: CDPConnection[] = [];
   let d: Door | null = null;
+  let events: ReturnType<typeof setInterval> | undefined;
   try {
     // The expected command of this "daemon", and the stand-in of Google's index whose chrome runs the Chromium beside it.
     const argv = readFileSync("/proc/self/cmdline", "utf8").split("\0").filter((x, i, a) => i < a.length - 1 || x !== "");
@@ -114,13 +116,16 @@ test("a scope whose list holds 127.0.0.1 opens a local page on 127.0.0.1 in the 
     assert.equal((await req("config", CONFIG, base)).ok, true);
     const session = { scope: "addr-1", repo: "local/test", roots: [{ pid: process.pid, start: startOf(process.pid) }], cgroup: null, lifetime_id: "lt-addr", mcp_token: null };
     assert.equal((await req("set_sessions", DAEMON, { sessions: [session], remote: [], box: { hosts: ["box.localhost"], cookie_names: [] } })).ok, true);
-    const events = setInterval(() => { for (const l of d!.lines) if (l.t === "ev" && (l.ev === "ready" || l.ev === "chrome")) track(l.chrome_pid, `chrome ${l.profile ?? "shared"}`); }, 200);
+    events = setInterval(() => { for (const l of d!.lines) if (l.t === "ev" && (l.ev === "ready" || l.ev === "chrome")) track(l.chrome_pid, `chrome ${l.profile ?? "shared"}`); }, 200);
 
     /** A new tab of `url` through the agent door: its title once it loads, or the refusal's text. */
     const open = async (cdp: CDPConnection, url: string, want: string, ms = 20_000): Promise<string> => {
-      let targetId: string;
-      try { ({ targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url })); } catch (e) { return (e as Error).message; }
-      const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+      let targetId: string, sessionId: string;
+      try {
+        ({ targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url }));
+        // A list change's sweep (C5) can close a tab that its last object still allowed.
+        ({ sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true }));
+      } catch (e) { return (e as Error).message; }
       let title = "";
       for (const end = Date.now() + ms; title !== want && Date.now() < end;) {
         title = await cdp.send<{ result: { value: string } }>("Runtime.evaluate", { expression: "document.title", returnByValue: true }, sessionId).then((r) => r.result.value, () => "");
@@ -145,10 +150,12 @@ test("a scope whose list holds 127.0.0.1 opens a local page on 127.0.0.1 in the 
     await until("the receiver confirms the lists", () => /lists: the receiver took the lists of 1 scopes/.test(serviceErr), 60_000);
     const shared = await cdpOf();
     assert.equal(await open(shared, `http://127.0.0.1:${port}/`, page), page, "the listed address opens in the shared profile");
+    passed("1. the listed address opens in the shared profile");
     // The address off the list: the next object goes, and the same scope is refused.
     assert.equal((await req("list_set", OP, { list: "local.test", add: [], remove: ["127.0.0.1"] })).ok, true);
     let off = "";
-    await until("the refusal of the address off the list", async () => { off = await open(shared, `http://127.0.0.1:${port}/x`, "never", 1_000); return off.startsWith("Not allowed: 127.0.0.1 is not on the allowlist"); }, 30_000);
+    await until("the refusal of the address off the list", async () => { off = await open(shared, `http://127.0.0.1:${port}/x`, "never", 1_000); return off.includes("Not allowed: 127.0.0.1 is not on the allowlist"); }, 30_000, () => off);
+    passed("2. with the address off the list the scope is refused in the shared profile");
     assert.equal((await req("list_set", OP, { list: "local.test", add: ["127.0.0.1"], remove: [] })).ok, true);
     await shared.close();
 
@@ -157,18 +164,21 @@ test("a scope whose list holds 127.0.0.1 opens a local page on 127.0.0.1 in the 
     await until("the switch to the repo profiles", () => /profiles: the service runs a profile for each repo now/.test(serviceErr), 30_000);
     const prof = await cdpOf();
     assert.equal(await open(prof, `http://127.0.0.1:${port}/`, page, 60_000), page, "the listed address opens in the repo profile, through its address proxy");
+    passed("3. the listed address opens in the repo profile, through its address proxy");
     const before = hosts.length;
     const name = await open(prof, `http://loop.test:${port}/`, "page of loop.test", 8_000);
     assert.notEqual(name, "page of loop.test", "a name that resolves to the listed address is refused");
     assert.ok(!hosts.slice(before).includes("loop.test"), "no request of loop.test reached the server");
     assert.ok(/profile local\.test: the address proxy refused a connection to a name: it has a loopback address/.test(serviceErr), "the address proxy's refusal");
+    passed("4. a name that the test resolver maps to 127.0.0.1 is refused by the repo profile's address proxy");
     assert.equal((await req("list_set", OP, { list: "local.test", add: [], remove: ["127.0.0.1"] })).ok, true);
-    await until("the repo profile's refusal of the address off the list", async () => { off = await open(prof, `http://127.0.0.1:${port}/y`, "never", 1_000); return off.endsWith(REPO_TEXT.notPublic("127.0.0.1")); }, 30_000);
-    clearInterval(events);
+    await until("the repo profile's refusal of the address off the list", async () => { off = await open(prof, `http://127.0.0.1:${port}/y`, "never", 1_000); return off.endsWith(REPO_TEXT.notPublic("127.0.0.1")); }, 30_000, () => off);
+    passed("5. with the address off the list the scope is refused in the repo profile");
     await req("stop", TOKEN, {}, 60_000).catch(() => null);
   } catch (e) {
     throw new Error(`${(e as Error).message}\nthe service's log (end):\n${serviceErr.slice(-3000)}`);
   } finally {
+    clearInterval(events);
     for (const c of conns) await c.close().catch(() => {});
     d?.s.end();
     if (service && service.exitCode === null) {

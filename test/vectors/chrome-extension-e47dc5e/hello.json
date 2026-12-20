@@ -7,7 +7,8 @@
   "selfReloadNote": "Since the receiver 0.3.27 the features also hold self_reload (the receiver reloads itself once when its program is older than its manifest: C4, the self-reload).",
   "sessionCookiesNote": "Since the receiver 0.3.29 the features also hold session_cookies (the requests session_cookies_read and session_cookies_set: C4, the session cookies).",
   "cookiesKeepNote": "Since the receiver 0.3.30 the features also hold cookies_keep (the field expires of session_cookies_set, the field ends of session_cookies_read and the request cookies_remove: C4, the session cookies).",
-  "hello": {"t": "hello", "v": 2, "version": "0.3.0", "channels": ["main", "bridge"], "features": ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job", "self_reload", "session_cookies", "cookies_keep"]},
+  "addressesNote": "Since the receiver 0.3.32 the features also hold addresses (set_scopes' key addresses: a local scope's IP addresses, C4, the IP addresses of a list; C5). The service sends the key only to a receiver with the feature, and an older receiver ignores an unknown key.",
+  "hello": {"t": "hello", "v": 2, "version": "0.3.0", "channels": ["main", "bridge"], "features": ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job", "self_reload", "session_cookies", "cookies_keep", "addresses"]},
   "oldHellos": [
     {"note": "A receiver before part 1a: no features. A new daemon sends it set_allowlist with an empty list, writes no allowlist line, and shows the Browser page text.", "hello": {"t": "hello", "v": 2, "version": "0.2.0", "channels": ["main", "bridge"]}},
     {"note": "A receiver before the channels (C4): no features too.", "hello": {"t": "hello", "v": 1, "version": "0.1.0"}}

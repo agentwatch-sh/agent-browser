@@ -2,7 +2,7 @@
 // name break each other: PR #112's open point 4, C11's vector), stage 1c's import path for the move (no `error` event),
 // the receiver's act requests on channel main and the hello's feature by membership, the X move of the act window, the
 // CLI's sign-in and sign-ins, C12's `sign_in` end with `dropped`, and the receiver's shared act vector (chrome-extension
-// 7972654, test/vectors/act.json) against the requests that the act builds. Every value is a made-up TEST value.
+// e47dc5e, test/vectors/act.json) against the requests that the act builds. Every value is a made-up TEST value.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ import { ActWorld, ORIGIN } from "./act-fakes.ts";
 import { PassThrough } from "node:stream";
 
 const control = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8"));
-const actV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-7972654/act.json", import.meta.url), "utf8"));
+const actV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-e47dc5e/act.json", import.meta.url), "utf8"));
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const rec = (id: string, name: string, o: Record<string, unknown> = {}) => ({ v: 1, id, gen: 1, name, origin: "https://staging.example.com", path: "/login", send_to: ["https://staging.example.com"], repos: null, by: "operator", approved: true,
   state: "usable", added: null, changed: null, sealed: { epk: "AA", iv: "AA", ct: "AA", tag: "AA" }, ...o });
