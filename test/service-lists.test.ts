@@ -95,8 +95,6 @@ test("the address rule gives each case of the shared vectors (address and listEn
   for (const c of ADDRESSES_V.listEntry) assert.deepEqual(outcome(() => normalizeListEntry(c.in)), "entry" in c ? { kind: c.kind, entry: c.entry } : { reason: c.reason }, JSON.stringify(c.in));
   for (const c of ADDRESSES_V.match) for (const a of c.addresses) assert.equal(normalizeAddress(a), a, `${a} of a match case is canonical`);
   assert.deepEqual([ADDRESSES_V.cap, ADDRESSES_V.capReason], [MAX_ADDRESSES, ADDRESS_CAP_REASON]);
-  // The order text's step 8: a bracket in the tail is no other bracket.
-  assert.equal(outcome(() => normalizeAddress("[::1]:[80]")).reason, "the address is not valid");
 });
 
 test("the name-only rule is unchanged: normalizeHost, hostOrNull, the fetch entry and the control door's domain refuse each address of the vectors with today's reason; each host that the host rules take is a host of a list change with the same entry", () => {

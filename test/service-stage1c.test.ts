@@ -558,7 +558,7 @@ test("list_set takes address entries: a host to allow, an address to addresses i
   assert.deepEqual((await status(r)).lists, ["a.b"], "the status's lists: the names only");
   const more = Array.from({ length: 31 }, (_, i) => `10.0.2.${i + 1}`);
   const c = await r.req("list_set", { list: "a.b", add: ["y.com", ...more], remove: [] });
-  assert.deepEqual([c.data.allow, c.data.addresses.length, c.data.refused], [["x.com", "y.com"], 32, [{ entry: "10.0.2.31", reason: ADDRESS_CAP_REASON }]], "30 fit, the 33rd is refused, the hosts still change");
+  assert.deepEqual([c.data.allow, c.data.addresses.length, c.data.refused], [["x.com", "y.com"], 32, [{ entry: "10.0.2.31", reason: ADDRESS_CAP_REASON }]], "2 held and 30 of the 31 new fit; the 31st new one is refused; the hosts still change");
   const e = await r.req("list_set", { list: "a.b", add: [], remove: ["[fe80::1]", "x.com", ...more, "10.0.1.1", "bad entry", "010.0.1.1"] });
   assert.deepEqual(e, { data: { allow: ["y.com"], addresses: [], refused: [] } });
   assert.equal(readFileSync(join(r.lists, "a.b.json"), "utf8"), '{\n  "allow": [\n    "y.com"\n  ],\n  "repo": "a/b"\n}\n', "no key addresses with no address: today's bytes");

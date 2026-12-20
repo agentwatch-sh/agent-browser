@@ -39,6 +39,7 @@
     { "in": "fe80::1%eth0", "reason": "a zone is not allowed" },
     { "in": "[fe80::1%25eth0]", "reason": "a zone is not allowed" },
     { "in": "[::1]:8080", "reason": "a port is not allowed" },
+    { "in": "[::1]:[80]", "reason": "the address is not valid" },
     { "in": "[::1]x", "reason": "the address is not valid" },
     { "in": "[::1", "reason": "the address is not valid" },
     { "in": "[10.0.1.1]", "reason": "the address is not valid" },
