@@ -18,19 +18,21 @@ extension stays off until the operator loads it again. In a test under Chrome 15
 profile did not reset developer mode (limits in section 4). The Chrome update is the most likely cause; it cannot be
 replayed now, so it is not proven.
 
-What it means: **on the Mac, a Chrome update can turn the agent extension off.** Whether every update does this is not
-known. Since ab-v16.116 the service says so (section 5), once agentwatch deploys an agent-browser build with it.
+What it means: **on the Mac, a Chrome update can turn the agent extension off.** Not every update does this: three
+later updates reset nothing (below). Since ab-v16.116 the service says so (section 5), once agentwatch deploys an
+agent-browser build with it.
 
 The first data after 2026-11-24 (section 6, "The data of 2026-12-01"): a patch update of Chrome (158.0.8127.37 to
 158.0.8127.107) did not reset the guarded settings in the 15 s after its first start: the receiver's entry in `Secure
-Preferences` kept its path and had no `disable_reasons`. A start under a new major version (159) is not measured yet.
+Preferences` kept its path and had no `disable_reasons`.
 
 The data of 2026-12-14 and 2026-12-15 (section 6): two more updates reset nothing. A patch update (158.0.8127.107 to
 158.0.8127.109) at a start that also brought a new agent package (0.3.28), and the first start under the new major
 version 159 (158.0.8127.109 to 159.0.8154.59) with no new package, each kept developer mode on and the receiver's
-entry in `Secure Preferences`, and `preference_reset_time` stayed the one of 2026-11-24. So neither a major update
-alone nor a new agent package with a patch update resets the guarded settings; the reset of section 1 is the only one
-seen in four version changes. The pane's guidance and the notice (section 5) stay the answer.
+entry in `Secure Preferences`, and `preference_reset_time` stayed the one of 2026-11-24. So, in one case each, a major
+update alone (158 to 159) and a new agent package with a patch update did not reset the guarded settings in the 15 s
+after the start; the reset of section 1 is the only one seen in four version changes. The pane's guidance and the
+notice (section 5) stay the answer.
 
 ## 1. What happened
 
@@ -91,7 +93,7 @@ extension back.
 | The native link (host manifest, wrapper, Node, the agent-browser build, `link.sock`) | read on the Mac | all present; not the cause |
 | agentwatch's cleanup of old agent-browser builds at its restart (12:02Z) | agentwatch's prune (`agentwatch/tools/install.py`, `_prune_agent_browser`) keeps the pinned build that the service runs; the build was present | not the cause |
 | A Node upgrade under the running service | the Homebrew Node folders | unchanged since 2026-11-09; not the cause |
-| The new receiver package (0.3.15) and its folder swap at the same start | Chrome indexed the new folder's rulesets at the failed start | Chrome read the folder; **not tested alone** |
+| The new receiver package (0.3.15) and its folder swap at the same start | Chrome indexed the new folder's rulesets at the failed start | Chrome read the folder; **not tested alone** (a patch update with a new package reset nothing on 2026-12-14; a major version with a new package at once is not tested) |
 | The Chrome update 157 -> 158 | the reset time is the first 158 start of the agent profile; the 2026-11-03 research saw a "Load unpacked" extension lost in 3 of 3 `update` runs on the Mac, while relaunches under one version kept it | **most likely cause; not replayable** (the Mac has no Chrome 157 binary now) |
 
 The 2026-11-03 `update` runs differ from this case: they changed the channel too (stable 156.0.8078.80 to Beta
@@ -101,7 +103,8 @@ it read developer mode from `Preferences` only, and Beta's first start on that p
 Still unknown:
 - why the check fails on a profile that the earlier version wrote (for example a change in 158's guarded settings or
   in its `*_encrypted_hash` values; a fresh 158 profile has these hashes, and it is not known whether 157 wrote them);
-- whether every Chrome update does this, or only some;
+- which part of the 157 to 158 start caused it (the major version, the new package, or both together); three later
+  updates reset nothing (section 6);
 - the service's write with an installed receiver or at an update start, and the folder swap alone.
 
 ## 5. What to do
@@ -134,8 +137,9 @@ operator's own Chrome still runs the old one (as on 2026-11-24). So:
    `preference_reset_time`.
 2. After that start, read again. A `preference_reset_time` at that start, with developer mode gone, confirms the
    update as the cause, but only if the same start did not also bring a new agent package: check the service log for
-   "unit: the agent package ... is now in" at that start. No reset means that the cause needs a new look; then also
-   run the test-profile steps with an installed receiver (one "Load unpacked" by a person).
+   "unit: the agent package ... is now in" at that start. No reset means that the cause needs a new look (the starts
+   of 2026-12-14 and 2026-12-15 had no reset: section 6); then also run the test-profile steps with an installed
+   receiver (one "Load unpacked" by a person).
 
 The read prints only these keys (never a MAC value, a cookie or a storage value); its argument is the profile folder:
 
@@ -194,7 +198,8 @@ the receiver's entry in `Secure Preferences` kept its path and had no `disable_r
 whether the receiver then connected. The log has no "the agent package ... is now in" line between 2026-11-28 and
 2026-12-02, so that start brought no new agent package. The reset of section 1 came at the first start under a new
 major version (157 to 158), and that start also brought a new agent package (0.3.15): which of the two caused it is
-still open. The next data point is the first agent Chrome start under Chrome 159, read in the same way (step 2 above).
+still open. The next data point is the first agent Chrome start under Chrome 159, read in the same way (step 2 above;
+now read, below).
 
 ### The data of 2026-12-14 and 2026-12-15 (a patch update with a new package, and the major version 159)
 
@@ -209,8 +214,9 @@ The source: the same log lines, read only on 2026-12-20 21:01.
 | 2026-12-17 15:44:00 | The agent package 0.3.31 comes in. |
 | by 2026-12-20 21:01 | Google Chrome on disk is 159.0.8154.108; the profile's `Last Version` is 159.0.8154.59, so the agent Chrome has not started under it yet. |
 
-So the first start under the new major version 159 did not reset the guarded settings, and neither did a patch update
-whose start also brought a new agent package. The reset of section 1 came at a start that had both a new major
+So the first start under the new major version 159 did not reset the guarded settings in the 15 s after it, and neither
+did a patch update whose start also brought a new agent package (one case each). These reads do not show whether the
+receiver connected after either start. The reset of section 1 came at a start that had both a new major
 version (157 to 158) and a new agent package (0.3.15); that pair has not come again, so its cause stays open, but a
 reset at each Chrome update is ruled out. The pane's guidance and the notice (section 5) stay the answer, and the
 ways of section 7 stay undecided; the service's log lines keep recording each version change.
