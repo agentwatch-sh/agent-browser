@@ -116,3 +116,94 @@ test("the Mac kit: a repo profile's address proxy (no-repo or a repo's list) get
   lists["no-repo"] = [];
   assert.equal(await check("no-repo", "127.0.0.1"), false, "a list change applies at the next check");
 });
+
+// ------------------------------------------------------------------ the mark (C12, the mark: profile-wide in a repo profile)
+
+test("the mark in a repo profile: one marked live session takes the addresses of every scope of its profile (set_scopes, line, list copies) and the proxy's listed lists none; another profile keeps its own; the mark's start and end each push; the addresses come back at its end or when the mark goes", async () => {
+  const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tempDir } = await import("./temp-dirs.ts");
+  const { Stage1c } = await import("../src/service/stage1c.ts");
+  const { Stage1a } = await import("../src/service/service.ts");
+  const { AddressProxy } = await import("../src/service/blanket/proxy.ts");
+  const dir = tempDir("ab-mark-");
+  const lists = join(dir, "lists"), state = join(dir, "state");
+  mkdirSync(lists, { recursive: true });
+  writeFileSync(join(lists, "acme.web.json"), JSON.stringify({ allow: ["a.example"], addresses: ["10.0.1.1", "127.0.0.1"], repo: "acme/web" }));
+  writeFileSync(join(lists, "no-repo.json"), JSON.stringify({ allow: [], addresses: ["10.0.2.2"], repo: null }));
+  let pushAll = () => {};
+  const stage = new Stage1c({ listsFolder: lists, stateFolder: state, log: () => {}, repoMode: () => true, listsChanged: () => pushAll() });
+  const parts = new Map<string, ReturnType<typeof part>>();
+  const of = (key: string) => { if (!parts.has(key)) parts.set(key, part(key, [RECEIVER_REPO_SCOPES, "addresses"])); return parts.get(key)!.part; };
+  const profiles = { onEvent: () => {}, onFailedClosed: () => {}, boxCause: () => null, checkBox: () => {}, setMax: () => {}, stopAll: async () => {}, has: () => null, of } as unknown as Profiles;
+  const repo = new RepoProfilesPart({
+    profiles, feature: true, log: () => {}, modeChanged: () => stage.modeChanged(), stopShared: async () => {}, shared: null, port: () => null,
+    readyFacts: () => ({ chrome_version: null, extension_version: null, endpoint: null }),
+    scopes: () => stage.localScopes(), addresses: (scope) => stage.addressesOfScope(scope),
+  });
+  pushAll = () => repo.listsChanged();
+  // The service's order of the parts: stage 1c first, then the repo profiles (service.ts).
+  const svc = new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) }, parts: [stage, repo], repoProfiles: () => true });
+  let n = 0;
+  const req = (op: string, fields: Record<string, unknown>) => svc.handle({ t: "req", id: `m${++n}`, op, by: { kind: "daemon", user: "ann", via: "daemon" }, ...fields } as any);
+  const item = (scope: string, repoName: string | null, extra: Record<string, unknown> = {}) => ({ scope, repo: repoName, roots: [{ pid: 100 + n, start: 5 }], cgroup: null, lifetime_id: `lt-${scope}`, mcp_token: null, ...extra });
+  const setSessions = async (sessions: unknown[]) => { await req("set_sessions", { sessions, remote: [], box: { hosts: [], cookie_names: [] } }); await settle(); };
+  const copyOf = (scope: string) => { const p = join(state, "session-lists", scope, "allowlist.json"); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null; };
+  const proxy = (key: string) => new AddressProxy({ log: () => {}, prefix: `profile ${key}`, ownAddresses: () => ["127.0.0.1", "::1"], resolve: async () => [], listed: (a: string) => stage.profileAddresses(key).includes(a) });
+  const web = proxy("acme.web"), none = proxy("no-repo");
+  const passes = async (p: InstanceType<typeof AddressProxy>, host: string) => (await p.check(host, 80)).ok;
+  const pushesOf = (key: string) => parts.get(key)!.bodies.length;
+  const last = (key: string) => parts.get(key)!.bodies.at(-1);
+  const lastLine = (key: string) => parts.get(key)!.lines.at(-1);
+  const WEB = ["10.0.1.1", "127.0.0.1"];
+  try {
+    repo.onConfig({ max_profiles: 4, enabled: true });
+    await setSessions([item("a1", "acme/web"), item("a2", "acme/web"), item("n1", null)]);
+    assert.deepEqual(last("acme.web").addresses, { a1: WEB, a2: WEB });
+    assert.deepEqual(last("no-repo").addresses, { n1: ["10.0.2.2"] });
+    assert.deepEqual([await passes(web, "127.0.0.1"), await passes(web, "10.0.1.1"), await passes(none, "10.0.2.2")], [true, true, true]);
+    // A marked session of the same repo starts: the whole profile acme.web gets no address, at once.
+    const before = pushesOf("acme.web");
+    await setSessions([item("a1", "acme/web"), item("a2", "acme/web"), item("n1", null), item("t1", "acme/web", { addresses: false })]);
+    assert.equal(pushesOf("acme.web"), before + 1, "a push at the mark's start");
+    assert.deepEqual([last("acme.web").scopes, Object.hasOwn(last("acme.web"), "addresses")], [{ a1: "*", a2: "*", t1: "*" }, false], "no scope of the profile gets an address");
+    assert.equal(Object.hasOwn(lastLine("acme.web"), "addresses"), false, "and the profile's line holds none");
+    assert.deepEqual([copyOf("a1"), copyOf("a2"), copyOf("t1")], [{ allow: ["*"] }, { allow: ["*"] }, { allow: ["*"] }], "no list copy of the profile holds an address");
+    assert.deepEqual([stage.addressesOfScope("a1"), stage.profileAddresses("acme.web")], [[], []]);
+    assert.deepEqual([await passes(web, "127.0.0.1"), await passes(web, "10.0.1.1")], [false, false], "the proxy's listed lists nothing at once");
+    assert.deepEqual([last("no-repo").addresses, copyOf("n1"), await passes(none, "10.0.2.2")], [{ n1: ["10.0.2.2"] }, { allow: ["*"], addresses: ["10.0.2.2"] }, true], "another profile keeps its own");
+    // A list change while the mark holds pushes each profile again, and adds no address to acme.web.
+    await req("list_set", { list: "acme.web", add: ["10.0.1.2"], remove: [] });
+    await req("list_set", { list: "no-repo", add: ["10.0.2.3"], remove: [] });
+    await settle();
+    assert.equal(Object.hasOwn(last("acme.web"), "addresses"), false);
+    assert.deepEqual(last("no-repo").addresses, { n1: ["10.0.2.2", "10.0.2.3"] }, "the list change reached the profiles");
+    assert.equal(await passes(web, "10.0.1.2"), false);
+    // The marked session ends: the next push gives the other scopes their addresses back, and listed lists again.
+    const atEnd = pushesOf("acme.web");
+    await req("session_ended", { scope: "t1" });
+    await settle();
+    assert.equal(pushesOf("acme.web"), atEnd + 1, "a push at the mark's end");
+    const back = ["10.0.1.1", "10.0.1.2", "127.0.0.1"];
+    assert.deepEqual([last("acme.web").scopes, last("acme.web").addresses], [{ a1: "*", a2: "*" }, { a1: back, a2: back }]);
+    assert.deepEqual(lastLine("acme.web").addresses, { a1: back, a2: back });
+    assert.deepEqual([copyOf("a1"), copyOf("a2"), copyOf("t1")], [{ allow: ["*"], addresses: back }, { allow: ["*"], addresses: back }, null], "the copies get them back with no set_sessions");
+    assert.deepEqual([await passes(web, "127.0.0.1"), await passes(web, "10.0.1.2")], [true, true]);
+    // A mark on a session that already runs, then its removal (true), each push; the mark of a2 (any value) acts the same.
+    for (const [v, marked] of [["no", true], [true, false], [null, true]] as const) {
+      const p0 = pushesOf("acme.web");
+      await setSessions([item("a1", "acme/web"), item("a2", "acme/web", { addresses: v }), item("n1", null)]);
+      assert.equal(pushesOf("acme.web"), p0 + 1, `a push at the mark's change to ${JSON.stringify(v)}`);
+      assert.deepEqual(last("acme.web").addresses, marked ? undefined : { a1: back, a2: back }, JSON.stringify(v));
+      assert.deepEqual(copyOf("a1"), marked ? { allow: ["*"] } : { allow: ["*"], addresses: back }, JSON.stringify(v));
+      assert.equal(await passes(web, "127.0.0.1"), !marked, JSON.stringify(v));
+    }
+    // The marked session goes from the snapshot (no session_ended): the addresses come back at that push.
+    await setSessions([item("a1", "acme/web"), item("n1", null)]);
+    assert.deepEqual([last("acme.web").addresses, copyOf("a1"), await passes(web, "127.0.0.1")], [{ a1: back }, { allow: ["*"], addresses: back }, true]);
+  } finally {
+    stage.stop();
+    await Promise.all([...parts.values()].map((p) => p.part.shutdown()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

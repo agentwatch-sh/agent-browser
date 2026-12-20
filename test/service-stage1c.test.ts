@@ -23,6 +23,7 @@ import { RECEIVER_MISSING_TEXT, RECEIVER_OFF_SEND_TEXT, RECEIVER_WAIT_MS } from 
 import { MAX_SEND_BYTES } from "../src/service/signin/payload.ts";
 import { DAEMON_HELLO, daemonClient, sleep } from "./fake-daemon.ts";
 import { fakeApfs } from "./fake-apfs.ts";
+import { harness } from "./fake-bridge.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const control = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8"));
@@ -1335,3 +1336,57 @@ test("prompt_allow goes through list_set's change, so it calls listsChanged too 
     assert.equal(changed.length, before + 1, "a prompt that is gone changes no list");
   } finally { r.done(); }
 });
+
+// ------------------------------------------------------------------ the mark (C12, the mark: a session that gets no address)
+
+test("the mark in the shared profile: a marked scope gets no address in set_scopes, the model's line, its list copy, the model's type_secret port and step 8, or the start's sites, while another scope of the same list keeps them", async () => {
+  const r = rig();
+  // The service's relay: the peer check (the line holds the sessions' roots) and the option addresses.
+  const h = await harness({ addresses: true, peerCheck: true });
+  try {
+    writeList(r, "a.b", { allow: ["a.example"], addresses: ["10.0.1.1", "::1"], repo: "a/b" });
+    r.rx.feats.add("addresses");
+    await setSessions(r, [W, { ...sess("m"), addresses: false }]);
+    r.rx.connect();
+    await settle();
+    const body = r.rx.pushes().at(-1);
+    assert.deepEqual([body.scopes, body.addresses], [{ m: "a.b", w: "a.b" }, { w: ["10.0.1.1", "::1"] }], "the marked scope keeps its list's hosts and gets no address");
+    const line = r.rx.lines.at(-1)!;
+    assert.deepEqual(line.addresses, { w: ["10.0.1.1", "::1"] }, "the model's line holds the same addresses");
+    assert.deepEqual([copyOf(r, "m"), copyOf(r, "w")], [{ allow: ["a.example"] }, { allow: ["a.example"], addresses: ["10.0.1.1", "::1"] }]);
+    assert.deepEqual([r.part.useView("m").sites, r.part.useView("w").sites], [1, 3], "the marked scope's sites are its hosts only");
+    // The relay's model takes the service's line: type_secret's port and the MCP path's step 8 read it.
+    await h.ready(line);
+    assert.deepEqual([h.relay.model.typePort().addresses("m"), h.relay.model.typePort().addresses("w")], [[], ["10.0.1.1", "::1"]]);
+    assert.deepEqual([h.relay.model.sitesOf("m"), h.relay.model.sitesOf("w")], [1, 3]);
+    // A list that holds only addresses is no list with no site for the marked scope.
+    await r.req("list_set", { list: "a.b", add: [], remove: ["a.example"] });
+    assert.deepEqual([r.part.useView("m").sites, r.part.useView("w").sites], [0, 2]);
+  } finally { await h.close(); r.done(); }
+});
+
+test("the mark in the shared profile: every value but true marks the scope; a set_sessions that sets or drops the mark pushes the object at once, and one that changes nothing pushes nothing; the marked scope's end leaves the other scope's addresses", withRig(async (r) => {
+  writeList(r, "a.b", { allow: ["a.example"], addresses: ["10.0.1.1"], repo: "a/b" });
+  r.rx.feats.add("addresses");
+  await setSessions(r, [W, sess("m")]);
+  r.rx.connect();
+  await settle();
+  const both = { w: ["10.0.1.1"], m: ["10.0.1.1"] };
+  assert.deepEqual(r.rx.pushes().at(-1).addresses, both, "no key: no mark");
+  for (const [v, marked] of [[false, true], [true, false], ["true", true], [true, false], [null, true], [true, false], [0, true], [true, false], [{}, true], [true, false], [[], true]] as const) {
+    const before = r.rx.pushes().length;
+    await setSessions(r, [W, { ...sess("m"), addresses: v }]);
+    await settle();
+    assert.equal(r.rx.pushes().length, before + 1, `a push at the mark's change to ${JSON.stringify(v)}`);
+    assert.deepEqual(r.rx.pushes().at(-1).addresses, marked ? { w: ["10.0.1.1"] } : both, JSON.stringify(v));
+    assert.deepEqual(r.rx.lines.at(-1)!.addresses, marked ? { w: ["10.0.1.1"] } : both, `the line: ${JSON.stringify(v)}`);
+    assert.deepEqual(copyOf(r, "m"), marked ? { allow: ["a.example"] } : { allow: ["a.example"], addresses: ["10.0.1.1"] }, `the copy: ${JSON.stringify(v)}`);
+  }
+  const before = r.rx.pushes().length;
+  await setSessions(r, [W, { ...sess("m"), addresses: "no" }]);
+  await settle();
+  assert.equal(r.rx.pushes().length, before, "another mark's value changes no object: no push");
+  await r.req("session_ended", { scope: "m" });
+  await settle();
+  assert.deepEqual([Object.keys(r.rx.pushes().at(-1).scopes), r.rx.pushes().at(-1).addresses], [["w"], { w: ["10.0.1.1"] }]);
+}));

@@ -1179,7 +1179,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       seeds, seedHostsOf: (key) => seedHostsFor(key), seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
       sessionCookies: cookieCalls,
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
-      addresses: (key) => lists.listAddresses(key),
+      addresses: (key) => lists.profileAddresses(key),
     }) : null;
     profiles = new Profiles({
       log: o.log,
@@ -1199,7 +1199,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         const chrome = new ProfileChrome({
           key, paths, procs, log: o.log,
           plan: () => unitPart.unit.profilePlan(), display: (xauth) => unitPart.unit.startOwnedXvfb(xauth), launch: (plan, x) => unitPart.unit.profileLaunch(plan, x),
-          proxy: new AddressProxy({ log: o.log, prefix: `profile ${key}`, ...(listKey(key) ? { listed: (address: string) => lists.listAddresses(key).includes(address) } : {}), ...o.profiles?.proxy }),
+          proxy: new AddressProxy({ log: o.log, prefix: `profile ${key}`, ...(listKey(key) ? { listed: (address: string) => lists.profileAddresses(key).includes(address) } : {}), ...o.profiles?.proxy }),
           hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
           ...(key === JOBS ? { sessions: jobsFiles } : {}),
           ...o.profiles?.chrome,

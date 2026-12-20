@@ -12,7 +12,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, eventFits, fieldFits, forFeature, OPS, SIGN_INS_AGENT_OPS, SIGN_INS_USERNAME_OPS, type Admit, type Handler } from "../src/service/control.ts";
+import { addressesMarked, CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, eventFits, fieldFits, forFeature, OPS, SIGN_INS_AGENT_OPS, SIGN_INS_USERNAME_OPS, type Admit, type Handler } from "../src/service/control.ts";
 import { NO_SCOPE } from "../src/relay/peer.ts";
 import { commitOf, defaultControlDoor, LATER_OPS, packageInfo, serviceHello, serviceParts, Stage1a, STAGE_1A_OPS, STAGE_1A_TEXTS, STAGE_1B2_OPS } from "../src/service/service.ts";
 import type { ScopeFiles } from "../src/relay/scope-files.ts";
@@ -323,6 +323,34 @@ test("the vectors' blanket lines: the fake and the stage 1a service have no feat
         assert.ok(data.sessions.length > 0, `${name}: the sessions`);
         for (const r of data.sessions) assert.deepEqual(Object.keys(r), v.sessionKeys, `${name}: ${v.note}: the keys of ${r.scope}`);
       }
+      c.end();
+    } finally { await d.close(); }
+  }
+});
+
+// The mark of a session (C12, the mark): agentwatch marks an issue-triage session with `addresses` on its item. Unlike
+// `blanket`, the shape step refuses no value of the key; the service reads each value but true as the mark (fail closed).
+const MARK_VALUES: unknown[] = [false, true, "false", "", 0, 1, null, [], ["10.0.1.1"], {}, { on: true }];
+test("the mark: the shape step takes a session's addresses of every type, also with blanket; addressesMarked reads it as marked unless true or absent; the fake and the stage 1a service answer each such set_sessions {}", async () => {
+  const item = { scope: "w", repo: "a/b", roots: [{ pid: 101, start: 5000 }], cgroup: null, lifetime_id: "lt-w", mcp_token: null };
+  assert.equal(addressesMarked(item), false, "no key: no mark");
+  for (const v of MARK_VALUES) {
+    assert.ok(fieldFits("sessions", [{ ...item, addresses: v }]), `the shape step takes ${JSON.stringify(v)}`);
+    assert.ok(fieldFits("sessions", [{ ...item, addresses: v, blanket: true }]), `with blanket: ${JSON.stringify(v)}`);
+    assert.equal(addressesMarked({ ...item, addresses: v }), v !== true, `the mark of ${JSON.stringify(v)}`);
+  }
+  assert.ok(!fieldFits("sessions", [{ ...item, addresses: false, blanket: "yes" }]), "blanket keeps its own rule");
+  for (const [name, make] of [["the fake", () => new FakeService({ agentDoor: AGENT_DOOR })], ["stage 1a", stage1a]] as const) {
+    const d = await openDoor(make());
+    try {
+      const { c } = await hello(d.path);
+      for (const [i, v] of MARK_VALUES.entries()) {
+        const id = `mark-${i}`;
+        c.send({ t: "req", id, op: "set_sessions", by: { kind: "daemon", user: "ann", via: "daemon" }, sessions: [{ ...item, addresses: v }], remote: [], box: { hosts: [], cookie_names: [] } });
+        assert.deepEqual(await c.answer(id), { t: "res", id, ok: true, data: {} }, `${name}: ${JSON.stringify(v)}`);
+      }
+      c.send({ t: "req", id: "mark-st", op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } });
+      assert.deepEqual((await c.answer("mark-st")).data.sessions.map((s: any) => s.scope), ["w"], `${name}: the snapshot is in force`);
       c.end();
     } finally { await d.close(); }
   }
