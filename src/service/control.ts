@@ -429,7 +429,7 @@ export function fieldFits(f: string, v: unknown): boolean {
   switch (f) {
     case "scope": case "list": return scope(v);
     // `blanket` (C12, the blanket profile; board ab-4wh.3): absent, or a boolean.
-    // `addresses` (C12, the mark) has no rule here on purpose: any value passes, and addressesMarked reads it (fail closed).
+    // No rule for `addresses` (C12, the mark): every value must pass, and each value but true reads as the mark.
     case "sessions": return Array.isArray(v) && v.every((s) => isObj(s) && scope(s.scope) && strOrNull(s.repo) && Array.isArray(s.roots) && s.roots.every(isRoot) && strOrNull(s.cgroup) && strOrNull(s.lifetime_id) && fingerprintOrNull(s.mcp_token)
       && (s.blanket === undefined || typeof s.blanket === "boolean"));
     case "remote": return Array.isArray(v) && v.every(remoteItem) && perBoxFits(v);

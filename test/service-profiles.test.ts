@@ -1098,7 +1098,7 @@ test("a repo profile's restart while PageFetch moves its window off the screen: 
 
 // C11, the repo profiles: a repo profile's address proxy on Linux takes the addresses of its list (`listed`), read at each
 // connection: a CONNECT to a listed loopback literal passes to a local server, an unlisted one is refused.
-test("a repo profile's address proxy on Linux passes an IP literal of its list's addresses (also loopback), read at each connection, and refuses one that the list does not hold", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+test("a repo profile's address proxy on Linux passes an IP literal of its list's addresses (also loopback), read at each connection, and refuses one that the list does not hold or while a live session of the profile is marked", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
   const { createServer } = await import("node:net");
   const server = createServer((c) => { c.on("error", () => {}); c.end("hello"); });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
@@ -1126,8 +1126,29 @@ test("a repo profile's address proxy on Linux passes an IP literal of its list's
   assert.equal(Buffer.from(ok.slice(12)).toString(), "hello");
   const no = await via([127, 0, 0, 2]);
   assert.deepEqual(no.slice(0, 4), [5, 0, 5, 2], `an unlisted loopback literal is refused: ${no}`);
+  // C12, the mark: a live marked session of the profile takes the listed address from the whole profile's proxy at once,
+  // and its end gives it back.
+  await x.sessions([item("a1", "acme/web"), item("m1", "acme/web", GONE, { addresses: false })]);
+  const marked = await via([127, 0, 0, 1]);
+  assert.deepEqual(marked.slice(0, 4), [5, 0, 5, 2], `with a marked session of the profile the listed literal is refused: ${marked}`);
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "m1" } as any);
+  const back = await via([127, 0, 0, 1]);
+  assert.deepEqual(back.slice(0, 4), [5, 0, 5, 0], `after the marked session's end it passes again: ${back}`);
   writeFileSync(join(x.dir, "lists", `${A}.json`), JSON.stringify({ allow: [], repo: "acme/web" }));
   const gone = await via([127, 0, 0, 1]);
   assert.deepEqual(gone.slice(0, 4), [5, 0, 5, 2], `the list change applies at the next connection: ${gone}`);
   assert.ok(x.logs.includes(`profile ${A}: the address proxy refused a connection to an IPv4 address: it is a loopback address`), x.logs.filter((l) => l.includes("address proxy")).join("\n"));
+});
+
+// C12, the mark: the service cannot build the Mac kit on Linux, so the source holds both call sites of the profiles' proxy
+// to stage 1c's profileAddresses (none while a live session of the profile is marked), and none to listAddresses.
+test("the service's proxy wiring reads the profile's addresses with the mark: the Linux proxy's listed and the Mac kit's addresses call profileAddresses, and no call site reads listAddresses", () => {
+  const src = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  const count = (s: string) => src.split(s).length - 1;
+  const block = (from: string, to: string) => { const i = src.indexOf(from); assert.ok(i >= 0, from); return src.slice(i, src.indexOf(to, i)); };
+  const linux = block("proxy: new AddressProxy({ log: o.log, prefix: `profile ${key}`", "\n");
+  assert.ok(linux.includes("listed: (address: string) => lists.profileAddresses(key).includes(address)"), `the Linux proxy's listed: ${linux}`);
+  const mac = block("macProfileKit({", "}) : null;");
+  assert.ok(mac.includes("addresses: (key) => lists.profileAddresses(key),"), "the Mac kit's addresses");
+  assert.equal(count("lists.listAddresses("), 0, "no call site of listAddresses");
 });

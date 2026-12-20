@@ -266,7 +266,6 @@ export class Stage1c implements ServicePart {
     this.sessions = this.sessions.filter((s) => s.scope !== scope);
     this.wake();
     if (!held && this.book.readDone()) { this.copies.remove(scope); this.written.delete(scope); }
-    // C12, the mark in a repo profile: the profile's other copies get their addresses back with no set_sessions.
     if (marked && this.repoMode()) this.syncCopies();
     this.emit(this.prompts.revalidate(this.targets()));
   }
