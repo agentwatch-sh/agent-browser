@@ -805,8 +805,9 @@ flock <heavy.lock> timeout -k 60 400 env AB_SIGNIN_PROBE_TWIN_DISPLAY=176 node t
 `test/mac-signin-window-probe.test.ts` (in `npm test`) tests the pure parts with made-up outputs of Apple's tools (not
 measured: the Mac run checks them) and runs the Linux dry run, the refusal of an argument and of a reserved twin
 display, the rights helper off the Mac, and the cleanup seam: `AB_SIGNIN_PROBE_DRY_HOLD=<ms>` (Linux only, never with
-the twin) sets the time limit to `<ms>` and holds the dry run with a stand-in that stays, and the test checks that the
-time limit, SIGTERM and SIGHUP each stop the stand-in and remove the folder. It starts no Chrome, Chromium or Xvfb.
+the twin) holds the dry run with a stand-in that stays and gives the hold a time limit of `<ms>`, counted from the hold's
+start (the dry run before it takes longer on a loaded box), and the test checks that the hold's time limit, SIGTERM and
+SIGHUP each stop the stand-in and remove the folder. It starts no Chrome, Chromium or Xvfb.
 
 ## The Mac give-back watcher check
 
@@ -1501,5 +1502,5 @@ tests the pure parts with made-up reads (not measured: the Mac run measures them
 with a stand-in `chrome`, and on Linux runs the dry run (the receiver's package and its ID, the watch extension, the
 host files and the download folder, the site and its hops, the stand-in daemon and the relay, the CLI's and the
 library's 503 from a relay with no receiver and no 503 for a socket that is not there, the pipe client against a
-stand-in browser), its time limit and its stop at SIGTERM
-(`AB_HELPER_PROBE_DRY_HOLD`). It starts no Chrome.
+stand-in browser), and a hold after the dry run (`AB_HELPER_PROBE_DRY_HOLD=<ms>`) that its time limit of `<ms>`,
+counted from the hold's start, and SIGTERM each stop. It starts no Chrome.

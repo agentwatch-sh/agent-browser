@@ -38,7 +38,7 @@ export const MAX_SOCKET_PATH = 103;
 export const MAC_BUNDLE = "/Applications/Google Chrome.app";
 export const MAC_CHROME = `${MAC_BUNDLE}/Contents/MacOS/Google Chrome`;
 export const OSASCRIPT = "/usr/bin/osascript";
-// Linux only: the cleanup test's seam (a short time limit, and a dry run that holds).
+// Linux only: the cleanup test's seam (a dry run that holds, and a short time limit that counts from the hold).
 export const HOLD_ENV = "AB_HELPER_PROBE_DRY_HOLD";
 export const holdMs = (text: string): number | null => (/^[0-9]{4,5}$/.test(text) && Number(text) >= 1000 && Number(text) <= 30_000 ? Number(text) : null);
 

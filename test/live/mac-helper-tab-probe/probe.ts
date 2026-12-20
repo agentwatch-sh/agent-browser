@@ -35,8 +35,7 @@ const t0 = Date.now();
 const elapsed = () => Date.now() - t0;
 const HOLD = process.platform === "linux" && process.env[HOLD_ENV] !== undefined ? process.env[HOLD_ENV]! : null;
 const HOLD_MS = HOLD !== null ? holdMs(HOLD) : null;
-const LIMIT_MS = HOLD_MS ?? TIME_LIMIT_MS;
-const timeLeft = () => LIMIT_MS - RESERVE_MS - elapsed();
+const timeLeft = () => TIME_LIMIT_MS - RESERVE_MS - elapsed();
 const MAC = process.platform === "darwin";
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -132,10 +131,11 @@ function crash(e: unknown): void {
   const kind = e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "Value";
   finish({ ok: false, reason: "an uncaught error stopped the probe", detail: `an uncaught ${kind}: ${clean(message(e), words)}`, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
 }
-const hardTimer = setTimeout(() => {
+function stopAtLimit(reason: string): void {
   const c = cleanupSync();
-  finish({ ok: false, reason: `the time limit of ${LIMIT_MS / 1000} s for the whole run`, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
-}, LIMIT_MS);
+  finish({ ok: false, reason, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
+}
+const hardTimer = setTimeout(() => stopAtLimit(`the time limit of ${TIME_LIMIT_MS / 1000} s for the whole run`), TIME_LIMIT_MS);
 hardTimer.unref();
 
 function runTool(cmd: string, args: readonly string[], ms: number, env?: NodeJS.ProcessEnv): Promise<ToolRun> {
@@ -313,7 +313,7 @@ async function giveBackIfTaken(): Promise<boolean> {
 }
 
 function startSampler(): void {
-  sampler = spawn(OSASCRIPT, jxaArgs(FRONT_SAMPLER_JXA, [String(LIMIT_MS), String(chromePid), MAC_BUNDLE]), { cwd: dir!, detached: true, stdio: ["ignore", "pipe", "ignore"], env: smallEnv() });
+  sampler = spawn(OSASCRIPT, jxaArgs(FRONT_SAMPLER_JXA, [String(TIME_LIMIT_MS), String(chromePid), MAC_BUNDLE]), { cwd: dir!, detached: true, stdio: ["ignore", "pipe", "ignore"], env: smallEnv() });
   sampler.on("error", () => {});
   sampler.stdout!.on("data", (d: Buffer) => { if (samplerText.length < TEXT_MAX) samplerText += d.toString("utf8"); });
 }
@@ -681,6 +681,9 @@ async function dryRun(recvDir: string, watchDir: string, watchId: string, host: 
     const h = startOnPipe(process.execPath, ["-e", STANDIN_BROWSER, "stay"], env);
     await h.pipe.send("Browser.getVersion");
     process.stderr.write(`dry-hold: stand-in pid ${h.c.pid} relay pid ${daemon!.relay.pid}\n`);
+    // The seam's limit counts from here, not from the start: the dry run before it takes seconds more on a loaded box.
+    const holdLimit = HOLD_MS;
+    setTimeout(() => stopAtLimit(`the time limit of ${holdLimit / 1000} s for the dry hold`), holdLimit);
     setInterval(() => {}, 1000);
     await new Promise<never>(() => {});
   }

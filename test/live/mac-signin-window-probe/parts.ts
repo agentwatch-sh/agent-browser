@@ -75,9 +75,9 @@ export { TASKPORT_RIGHT } from "../../../src/service/signins/mac-tools.ts";
 /** The Linux twin's seam (Linux only): the display of a private Xvfb on which the probe runs the Mac's Chrome flow with Chromium. */
 export const TWIN_ENV = "AB_SIGNIN_PROBE_TWIN_DISPLAY";
 /**
- * The cleanup test's seam (Linux only, never with the twin): AB_SIGNIN_PROBE_DRY_HOLD=<ms> sets the run's time limit to
- * <ms> (1000 to 30000), and the dry run then starts a stand-in browser that stays and waits: the time limit or a signal
- * ends the run through its synchronous cleanup (test/mac-signin-window-probe.test.ts).
+ * The cleanup test's seam (Linux only, never with the twin): with AB_SIGNIN_PROBE_DRY_HOLD=<ms> (1000 to 30000) the dry
+ * run then starts a stand-in browser that stays and waits: a time limit of <ms> from the hold's start, or a signal, ends
+ * the run through its synchronous cleanup (test/mac-signin-window-probe.test.ts).
  */
 export const HOLD_ENV = "AB_SIGNIN_PROBE_DRY_HOLD";
 /** The hold seam's time limit, or null when the text is not a whole number of ms from 1000 to 30000. */

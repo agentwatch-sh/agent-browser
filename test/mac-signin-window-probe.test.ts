@@ -490,7 +490,7 @@ test("the cleanup at the time limit (m3): the hold seam's limit stops the stand-
     const r = await hold(env);
     assert.equal(r.code, 1);
     assert.ok(Number.isInteger(r.standin), "the stand-in held");
-    assert.deepEqual([r.json.ok, r.json.stage, r.json.reason], [false, "dry-hold", "the time limit of 3 s for the whole run"]);
+    assert.deepEqual([r.json.ok, r.json.stage, r.json.reason], [false, "dry-hold", "the time limit of 3 s for the dry hold"]);
     assert.deepEqual(r.json.cleanup, { atStop: true, leftAtStop: 1, folderRemoved: true });
     assert.equal(checkResult(r.json), null);
     assert.ok(await gone(r.standin), "the stand-in is gone");

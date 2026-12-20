@@ -406,7 +406,7 @@ test("the cleanup at the time limit and at SIGTERM: the stand-in browser and the
       if (sig) assert.equal(r.code, 143);
       else {
         assert.equal(r.code, 1);
-        assert.deepEqual([r.json.ok, r.json.stage, r.json.reason, r.json.cleanup], [false, "dry-hold", "the time limit of 4 s for the whole run", { atStop: true, leftAtStop: 2, folderRemoved: true }]);
+        assert.deepEqual([r.json.ok, r.json.stage, r.json.reason, r.json.cleanup], [false, "dry-hold", "the time limit of 4 s for the dry hold", { atStop: true, leftAtStop: 2, folderRemoved: true }]);
         assert.equal(checkResult(r.json), null);
       }
       for (const pid of r.pids) assert.ok(await gone(pid), `${sig ?? "limit"}: pid ${pid} is gone`);

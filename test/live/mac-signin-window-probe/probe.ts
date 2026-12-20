@@ -96,13 +96,11 @@ const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const HELPER = fileURLToPath(new URL("./helper.ts", import.meta.url));
 const t0 = Date.now();
 const elapsed = () => Date.now() - t0;
-/** The cleanup test's seam (Linux only, never with the twin): its text, and its time limit when the text is valid. */
+/** The cleanup test's seam (Linux only, never with the twin): its text, and the hold's time limit when the text is valid. */
 const HOLD = process.platform === "linux" && process.env[HOLD_ENV] !== undefined ? process.env[HOLD_ENV]! : null;
 const HOLD_MS = HOLD !== null ? holdMs(HOLD) : null;
-/** The run's time limit: TIME_LIMIT_MS, or the hold seam's. */
-const LIMIT_MS = HOLD_MS ?? TIME_LIMIT_MS;
 /** The time that a step may still take before the run's cleanup reserve. */
-const timeLeft = () => LIMIT_MS - RESERVE_MS - elapsed();
+const timeLeft = () => TIME_LIMIT_MS - RESERVE_MS - elapsed();
 const NEAR = "the run's time limit is near";
 const MAC = process.platform === "darwin";
 /** The Linux twin's display (the seam), or null. */
@@ -193,10 +191,11 @@ function crash(e: unknown): void {
   const kind = e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "Value";
   finish({ ok: false, reason: "an uncaught error stopped the probe", detail: `an uncaught ${kind}`, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
 }
-const hardTimer = setTimeout(() => {
+function stopAtLimit(reason: string): void {
   const c = cleanupSync();
-  finish({ ok: false, reason: `the time limit of ${LIMIT_MS / 1000} s for the whole run`, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
-}, LIMIT_MS);
+  finish({ ok: false, reason, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
+}
+const hardTimer = setTimeout(() => stopAtLimit(`the time limit of ${TIME_LIMIT_MS / 1000} s for the whole run`), TIME_LIMIT_MS);
 hardTimer.unref();
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
@@ -858,11 +857,14 @@ async function dryRun(): Promise<Record<string, unknown>> {
   const stays = await stopChrome(b.c, b.pipe, 300);
   const late = await b.pipe.send("Browser.getVersion").then(() => "answered", (e) => callErrorClass(message(e)));
   if (HOLD_MS !== null) {
-    // The cleanup test's seam: a stand-in that stays, its pid on stderr, and a wait that only the time limit or a signal ends.
+    // The cleanup test's seam: a stand-in that stays, its pid on stderr, and a wait that only a time limit or a signal ends.
     stage = "dry-hold";
     const h = startOnPipe(process.execPath, ["-e", STANDIN_BROWSER, "stay"], env);
     await h.pipe.send("Browser.getVersion");
     process.stderr.write(`dry-hold: stand-in pid ${h.c.pid}\n`);
+    // The seam's limit counts from here, not from the start: the dry run before it takes seconds more on a loaded box.
+    const holdLimit = HOLD_MS;
+    setTimeout(() => stopAtLimit(`the time limit of ${holdLimit / 1000} s for the dry hold`), holdLimit);
     setInterval(() => {}, 1000);
     await new Promise<never>(() => {});
   }
