@@ -25,6 +25,13 @@ The first data after 2026-11-24 (section 6, "The data of 2026-12-01"): a patch u
 158.0.8127.107) did not reset the guarded settings in the 15 s after its first start: the receiver's entry in `Secure
 Preferences` kept its path and had no `disable_reasons`. A start under a new major version (159) is not measured yet.
 
+The data of 2026-12-14 and 2026-12-15 (section 6): two more updates reset nothing. A patch update (158.0.8127.107 to
+158.0.8127.109) at a start that also brought a new agent package (0.3.28), and the first start under the new major
+version 159 (158.0.8127.109 to 159.0.8154.59) with no new package, each kept developer mode on and the receiver's
+entry in `Secure Preferences`, and `preference_reset_time` stayed the one of 2026-11-24. So neither a major update
+alone nor a new agent package with a patch update resets the guarded settings; the reset of section 1 is the only one
+seen in four version changes. The pane's guidance and the notice (section 5) stay the answer.
+
 ## 1. What happened
 
 | Time (UTC) | Event | Source |
@@ -188,6 +195,25 @@ whether the receiver then connected. The log has no "the agent package ... is no
 2026-12-02, so that start brought no new agent package. The reset of section 1 came at the first start under a new
 major version (157 to 158), and that start also brought a new agent package (0.3.15): which of the two caused it is
 still open. The next data point is the first agent Chrome start under Chrome 159, read in the same way (step 2 above).
+
+### The data of 2026-12-14 and 2026-12-15 (a patch update with a new package, and the major version 159)
+
+The source: the same log lines, read only on 2026-12-20 21:01.
+
+| Time (UTC) | Event |
+| --- | --- |
+| 2026-12-14 19:45:59 | The agent package 0.3.28 comes in, just before the first agent Chrome start under 158.0.8127.109 (the profile last ran 158.0.8127.107). Before that start: `Secure Preferences` developer mode true, `preference_reset_time` 13439996385877204 (2026-11-24 12:19:45), the receiver's entry with a path and no `disable_reasons`; `Preferences` no developer mode, no `preference_reset_time`, the receiver's entry with no path and no `disable_reasons`. |
+| 2026-12-14 19:46:16 | 15 s after that start: `Secure Preferences` the same; `Preferences` no entry of the receiver. |
+| 2026-12-15 14:43:37 | Before the first agent Chrome start under 159.0.8154.59 (the profile last ran 158.0.8127.109): the same values as before the start of 2026-12-14. No agent package came in at this start (the last one before it is 0.3.28 on 2026-12-14). |
+| 2026-12-15 14:43:53 | 15 s after that start: `Secure Preferences` the same (developer mode true, no new `preference_reset_time`, the receiver's entry with a path and no `disable_reasons`); `Preferences` the receiver's entry with no path and no `disable_reasons`. |
+| 2026-12-17 15:44:00 | The agent package 0.3.31 comes in. |
+| by 2026-12-20 21:01 | Google Chrome on disk is 159.0.8154.108; the profile's `Last Version` is 159.0.8154.59, so the agent Chrome has not started under it yet. |
+
+So the first start under the new major version 159 did not reset the guarded settings, and neither did a patch update
+whose start also brought a new agent package. The reset of section 1 came at a start that had both a new major
+version (157 to 158) and a new agent package (0.3.15); that pair has not come again, so its cause stays open, but a
+reset at each Chrome update is ruled out. The pane's guidance and the notice (section 5) stay the answer, and the
+ways of section 7 stay undecided; the service's log lines keep recording each version change.
 
 ## 7. Ways to remove the dependency (not decided)
 
