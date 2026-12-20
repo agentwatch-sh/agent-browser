@@ -91,6 +91,66 @@ export function hostOrNull(input: unknown): string | null {
   try { return normalizeHost(input); } catch { return null; }
 }
 
+// The address rule of a list entry: test/vectors/addresses.json is the rule (addressOrder, listEntryOrder and
+// canonicalNote), shared with chrome-extension's receiver and agentwatch. Only a list change takes an address; every
+// name-only path keeps normalizeHost, which refuses each IP address.
+
+const DOTTED_QUAD = /^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$/;
+const NOT_AN_ADDRESS = "the address is not valid";
+
+function ipv6Address(inner: string): string {
+  if (!inner.includes(":") || !/^[0-9A-Fa-f:.]+$/.test(inner)) throw new EntryError(NOT_AN_ADDRESS);
+  let host: string;
+  try { host = new URL(`http://[${inner}]/`).hostname; } catch { throw new EntryError(NOT_AN_ADDRESS); }
+  return host.slice(1, -1);
+}
+
+function readsAsIpv4(s: string): boolean {
+  try { return DOTTED_QUAD.test(new URL(`http://${s}/`).hostname); } catch { return false; }
+}
+
+/** The canonical form of an address entry of a list, or an EntryError with the reason (never the entry). */
+export function normalizeAddress(input: unknown): string {
+  if (typeof input !== "string") throw new EntryError("the entry must be text");
+  const s = input.trim();
+  if (s === "") throw new EntryError("the entry is empty");
+  if (/\s/.test(s)) throw new EntryError("whitespace is not allowed");
+  if (s.includes("://")) throw new EntryError("paste the host only");
+  if (s.includes("/")) throw new EntryError(/^[0-9]{1,3}$/.test(s.slice(s.lastIndexOf("/") + 1)) ? "a range is not allowed" : "paste the host only");
+  if (s.includes("@")) throw new EntryError("a user name is not allowed");
+  if (s.includes("*")) throw new EntryError("a wildcard is not allowed");
+  if (s.includes("%")) throw new EntryError("a zone is not allowed");
+  if (s.startsWith("[")) {
+    const m = /^\[([^[\]]*)\]([^[\]]*)$/.exec(s);
+    if (m === null) throw new EntryError(NOT_AN_ADDRESS);
+    if (m[2] !== "") throw new EntryError(m[2].startsWith(":") ? "a port is not allowed" : NOT_AN_ADDRESS);
+    return ipv6Address(m[1]);
+  }
+  const colons = s.split(":").length - 1;
+  if (colons === 1) throw new EntryError("a port is not allowed");
+  if (colons >= 2) return ipv6Address(s);
+  if (DOTTED_QUAD.test(s)) return s;
+  if (/^[0-9A-Fa-fXx.]+$/.test(s) && readsAsIpv4(s)) throw new EntryError("write the address as four decimal numbers with no leading zero");
+  throw new EntryError(NOT_AN_ADDRESS);
+}
+
+/** The canonical address, or null when the address rule refuses it. */
+export function addressOrNull(input: unknown): string | null {
+  try { return normalizeAddress(input); } catch { return null; }
+}
+
+/** An entry of a list change: a host by the host rules, or an address by the address rule; else an EntryError. */
+export function normalizeListEntry(input: unknown): { kind: "host" | "address"; entry: string } {
+  if (typeof input !== "string") throw new EntryError("the entry must be text");
+  const s = input.trim();
+  if (s === "") throw new EntryError("the entry is empty");
+  let head = s.split("/")[0];
+  if (head.endsWith(".")) head = head.slice(0, -1);
+  const last = head.slice(head.lastIndexOf(".") + 1);
+  if (s.startsWith("[") || (s.includes(":") && !s.includes("://")) || /^(?:[0-9]+|0x[0-9a-f]*)$/i.test(last)) return { kind: "address", entry: normalizeAddress(input) };
+  return { kind: "host", entry: normalizeHost(input) };
+}
+
 /** An entry covers itself and every subdomain. */
 export const covers = (entry: string, host: string) => host === entry || host.endsWith(`.${entry}`);
 /** One entry of `entries` covers `host`. */

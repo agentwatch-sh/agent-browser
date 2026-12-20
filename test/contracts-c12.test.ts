@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createHash, createPrivateKey, createPublicKey, diffieHellman } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { hostOrNull } from "../src/service/lists/hosts.ts";
+import { ADDRESS_CAP_REASON, ADDRESS_SKIPPED_MANY_TEXT, ADDRESS_SKIPPED_ONE_TEXT, ADDRESSES_DAMAGED_TEXT, MAX_ADDRESSES } from "../src/service/lists/lists.ts";
 import { checkBoxHosts } from "../src/service/signin/payload.ts";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -712,8 +713,8 @@ test("C12's table of requests names exactly the ops of the reference, with their
     "Today's `launch_refusal`.",
     "`data`: `{\"refusal\":\"<text>\"}` while an ended scope of that name is held in memory only, else `{\"refusal\":null}`. The daemon asks before each launch. If the service does not answer in 2 s, the daemon refuses only a name that ended since its own start, with a text that says to try again.",
     "Adds the entries of `add` to one list and removes those of `remove`, as the gateway's list route does today: it never replaces the whole list, so an allow between the daemon's read and its `list_set` stays.",
-    "Checks each entry of `add` with the host rules, writes the list file, and the next `set_scopes` carries it.",
-    "`data`: `{\"allow\":[\"<entry>\"],\"refused\":[{\"entry\":\"<entry>\",\"reason\":\"<text>\"}]}`, with the list's entries after the change.",
+    "Checks each entry of `add` with the rule of a list entry (a host name by the host rules, or an IP address by the address rule: the address entries, in the part of stage 1c, below), writes the list file, and the next `set_scopes` carries its hosts.",
+    "`data`: `{\"allow\":[\"<host>\"],\"addresses\":[\"<address>\"],\"refused\":[{\"entry\":\"<entry>\",\"reason\":\"<text>\"}]}`, with the list's hosts and addresses after the change (`addresses` is `[]` for a list with none).",
     "Adds the prompt's host to the prompt's list, as a `list_set` with that one host, and answers as `list_set` does.",
     "`host` and `list` are what the operator saw: when they are not the prompt's host and list now, or the service does not know the prompt, the answer is the error `this prompt is gone`.",
     "Dismisses the prompt. The service owns the prompts and their dismissals. A prompt that the service does not know gets the error `this prompt is gone`.",
@@ -973,7 +974,7 @@ test("each request vector fits C12, gets its answer, and each bad request vector
   assert.ok(has0((v) => typeof v.req.by?.user === "string" && !USER.test(v.req.by.user) && /\n/.test(v.req.by.user) && v.res.error === "bad request"), "a user with a newline");
   for (const { req, res } of control.requests) {
     ops.add(req.op);
-    if (req.op === "list_set" || req.op === "prompt_allow") assert.ok(strings(res.data.allow) && Array.isArray(res.data.refused), `${req.id}: allow and refused`);
+    if (req.op === "list_set" || req.op === "prompt_allow") assert.ok(strings(res.data.allow) && strings(res.data.addresses) && Array.isArray(res.data.refused), `${req.id}: allow, addresses and refused`);
   }
   for (const op of ["config", "set_sessions", "session_ended", "launch_check", "list_set", "prompt_allow", "prompt_dismiss", "import", "start", "stop"]) assert.ok(ops.has(op), `a vector for ${op}`);
   const has = (f: (v: any) => boolean) => [...control.requests, ...control.badRequests].some(f);
@@ -1090,7 +1091,7 @@ const REPO_STATUS_KEYS = ["max_profiles", "profiles"];
 const PROMPT_KEYS = ["from", "host", "id", "list", "recipients", "repo", "scopes", "warnings"];
 /** The top-level keys of a row's shape in C12's table of the data of the reads, in the order of the text. */
 const top = (shape: string) => [...shape.slice(1, -1).matchAll(/"([a-z_]+)"(:(\[\{[^\]]*\]|\{[^}]*\}))?/g)].map((x) => x[1]);
-const LIST_KEYS = ["allow", "error", "name", "repo", "sessions"];
+const LIST_KEYS = ["addresses", "allow", "error", "name", "repo", "sessions"];
 
 test("C12 fixes the keys of the data of the reads (D11): the agent's text and the operator's text as two keys, each prompt's recipients with the session name and the lifetime id, and a transport-neutral MCP state", () => {
   const rows = table(C12, "| Read | Its answer's `data` |");
@@ -1100,7 +1101,7 @@ test("C12 fixes the keys of the data of the reads (D11): the agent's text and th
   // feature starts_held, outside the row (the data of the reads), as the keys of repo_profiles; so is `programs`.
   for (const [op, [cell]] of rows) assert.deepEqual(top(spans(cell)[0]).filter((k) => k !== "uses").sort(), READS[op].filter((k) => !REPO_STATUS_KEYS.includes(k) && k !== "starts_held" && k !== "programs"), `${op}: its keys`);
   assert.equal(spans(rows.get("prompts_get")![0])[0], "{\"prompts\":[{\"id\",\"host\",\"list\",\"repo\",\"scopes\",\"from\",\"warnings\",\"recipients\":[{\"session\",\"lifetime_id\"}]}]}");
-  assert.equal(spans(rows.get("lists_get")![0])[0], "{\"lists\":[{\"name\",\"repo\",\"allow\",\"sessions\",\"error\"}],\"old_allow\"}");
+  assert.equal(spans(rows.get("lists_get")![0])[0], "{\"lists\":[{\"name\",\"repo\",\"allow\",\"addresses\",\"sessions\",\"error\"}],\"old_allow\"}");
   assert.equal(spans(rows.get("sender")![0])[0], "{\"id\",\"version\",\"package\":{\"name\",\"sha256\",\"base64\"}}");
   sayAll(part(C12, "The data of the reads (stage 1a)."), [
     "`state` is `off`, `starting`, `ready` or `failed closed`. `agent_text` is the state's text for an agent, and `operator_text` is the state's text for the operator: two keys, so the gateway drops `operator_text` for a caller with no password login. No `agent_text` names a stop or a start (I2).",
@@ -1113,7 +1114,7 @@ test("C12 fixes the keys of the data of the reads (D11): the agent's text and th
     "`sign_ins` is the stored sign-ins' state, `{\"state\",\"records\",\"acts\",\"pane_key\",\"stopped\",\"unprotected\"}`, on the Mac with `taskport_shared_s` and `act_window` too (the stored sign-ins, below). A service whose hello has no feature `sign_ins` gives no key `sign_ins`.",
     "`last_stop` is `null`, or `{\"reason\",\"at\",\"by\"}`: the reason of the last `stopped` event, its time in UTC (ISO 8601, for example `2026-11-10T06:30:00Z`), and its `by` (`null` for a reason other than `stop`).",
     "Each prompt has its `id`, `host` and `list`, the list's `repo` (or `null`), the `scopes` that its blocks came from, its `from` host (or `null`), its `warnings`, and its `recipients`: the session name (`session`) and the lifetime id (`lifetime_id`) of each session that a block of the prompt stopped, from that session's `lifetime_id` in `set_sessions`. The daemon sends each recipient the allow notice. No log line holds a lifetime id.",
-    "`lists_get`: each list with its `name`, its `repo` (or `null`), its entries (`allow`, as `list_set` names them), the scopes that use it (`sessions`), and its read error (`error`, `\"\"` when it has none); `old_allow` is the old single list, read only (`[]` when it cannot be read).",
+    "`lists_get`: each list with its `name`, its `repo` (or `null`), its entries (`allow`, as `list_set` names them), its address entries (`addresses`, as `list_set` names them; `[]` for a list with none), the scopes that use it (`sessions`), and its read error (`error`, `\"\"` when it has none); `old_allow` is the old single list, read only (`[]` when it cannot be read).",
     "`endpoint`: `url` is the endpoint's URL for the scope, as a client gives it to Playwright (C11).",
     "`sender`: `id` is the sender's extension ID, `version` its version, and `package` the sender package (C1): its file `name`, its `sha256` (64 hex digits) and its bytes in `base64`.",
   ]);
@@ -1196,7 +1197,7 @@ test("C12 states the part of stage 1c: the files, a session's repo, the object, 
   const P = part(C12, "The lists, the scopes, the prompts and the sign-ins (stage 1c).");
   sayAll(P, [
     "The service talks to the receiver (C4) and to the model (C10) through one receiver port. In stage 1c the service has no native link: it sends no `set_scopes` and no `import`, and the model gets no allowlist line, until stage 1b part 2 (board ab-v16.94.9) puts the port on the native link.",
-    "The lists are today's files in the folder of `--lists-folder`, in today's format: `<list>.json`, `{\"allow\":[<host>...],\"repo\":\"<owner>/<repo>\"|null}`. Only the owner of the Chrome unit writes them (the design, section 13.2), so the service takes no file lock.",
+    "The lists are today's files in the folder of `--lists-folder`, in today's format with one more key: `<list>.json`, `{\"allow\":[<host>...],\"addresses\":[<address>...],\"repo\":\"<owner>/<repo>\"|null}`. The service writes `addresses` only when the list holds an address, so a list with no address keeps today's bytes (the address entries, below). Only the owner of the Chrome unit writes them (the design, section 13.2), so the service takes no file lock.",
     "A `repo` string that is not an `owner/repo` says that the daemon cannot read the session's repo yet: the scope gets the list `unread-repo`, which is always empty, and the service reads no file of that name.",
     "The service sends `set_scopes` with `default` `null` and `operator` `\"*\"` (C4). It keeps C4's rules 1 and 2 of the tabs of a session that ended: no object before the first complete `set_sessions`, the file of ended scopes and the restart gate. An ok in time is an ok within 10 s on the same link. Only then does the model get the allowlist line, with each session's roots. With no ok in time, the service sends its current object again every 10 s.",
     "At `session_ended` the service writes the file of ended scopes first, then sends `end_scope` to the model (not for a scope that another live session holds), then sends the object without the scope.",
@@ -1220,6 +1221,30 @@ test("C12 states the part of stage 1c: the files, a session's repo, the object, 
   const r7 = control.requests.find((v: any) => v.req.id === "r7");
   assert.deepEqual(r7.res.data.refused, [{ entry: "https://bad/x", reason: "paste the host only" }], "r7: the host rules' reason");
   assert.ok(!/\/home\//.test(P), "no box path");
+});
+
+test("C12 states the address entries of a list: the file's key, list_set's routing, the cap and the reasons, the read's texts, the name-only paths, that nothing opens an address yet, and an older service's write; the texts and r7a and r7b are the code's", () => {
+  const P = part(C12, "The lists, the scopes, the prompts and the sign-ins (stage 1c).");
+  sayAll(P, [
+    "A list can hold IP addresses next to its host names, in the list file's key `addresses` (the operator's decision of 2026-12-20: any address that the operator lists, with no floor, so loopback and the box's own addresses too).",
+    "The rule of an address is the vectors' `test/vectors/addresses.json` (`addressOrder`, `listEntryOrder`, `canonicalNote` and `cap`), which the receiver and agentwatch share",
+    "`list_set` routes each entry of `add` and of `remove` by the vectors' `listEntryOrder`: an entry that starts with `[`, holds `:` and no `://`, or whose last label is a number goes to the address rule and to `addresses`; every other entry goes to the host rules and to `allow`.",
+    `A list holds at most ${MAX_ADDRESSES} addresses: each address of a change beyond them is refused with the reason \`${ADDRESS_CAP_REASON}\`, and the addresses that fit are kept.`,
+    "`prompt_allow` answers as `list_set` does, so its `data` has `addresses` too.",
+    `An \`addresses\` that is not a list, or a list of more than ${MAX_ADDRESSES} entries, applies as no address, the hosts still apply, and the list's \`error\` gets \`${ADDRESSES_DAMAGED_TEXT}\``,
+    `\`${ADDRESS_SKIPPED_ONE_TEXT}\`, or \`${ADDRESS_SKIPPED_MANY_TEXT.replace("{count}", "<count>")}\``,
+    "Every name-only path keeps the host rules alone, so it still refuses each IP address with `an IP address is not allowed` (an IPv6 address without brackets with `a port is not allowed`, as before): `prompt_allow`, `prompt_dismiss`, `import`, a blocked report (no prompt for an IP host), each agent path that names a host, `exclude` and a program's hosts.",
+    "In this version no address reaches `set_scopes`, a list copy, the relay, the client or a check: an address entry is stored, changed and shown, and it opens nothing yet.",
+    "A service of a version before the address entries reads such a list file as its hosts, and its next write of the list file drops `addresses`: the list gets narrower, never wider.",
+  ]);
+  const addressesV = JSON.parse(read("test/vectors/addresses.json"));
+  assert.deepEqual([addressesV.cap, addressesV.capReason], [MAX_ADDRESSES, ADDRESS_CAP_REASON], "the cap of the shared vectors");
+  const r7a = control.requests.find((v: any) => v.req.id === "r7a"), r7b = control.requests.find((v: any) => v.req.id === "r7b");
+  assert.equal(r7a.res.data.addresses.length, MAX_ADDRESSES, "r7a fills the list");
+  assert.deepEqual(r7a.res.data.refused.map((x: any) => x.reason), ["write the address as four decimal numbers with no leading zero", ADDRESS_CAP_REASON], "r7a: another spelling and the cap");
+  assert.deepEqual(r7b.res.data.addresses, [], "r7b empties the addresses");
+  const at = (id: string) => control.requests.findIndex((v: any) => v.req.id === id);
+  assert.ok(at("r7") < at("r7a") && at("r7a") < at("r7b") && at("r7b") < at("r8"), "r7a and r7b run between r7 and r8, so r8's list is r7's");
 });
 
 test("C12 states the ops of stage 1b part 2 (board ab-v16.94.9): sender and its data, extension_version, the agent package, the native link, the receiver port, the model and the watch; the values are the code's", async () => {

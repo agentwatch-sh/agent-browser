@@ -50,7 +50,8 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { covers, SCOPE } from "../relay/scopes.ts";
 import { publicHost } from "../host-class.ts";
-import { coveredBy, coversOrigins, EntryError, hostOrNull, listNameFor, normalizeHost, normalizeRepo, NO_REPO } from "./lists/hosts.ts";
+import { coveredBy, coversOrigins, listNameFor, normalizeRepo, NO_REPO } from "./lists/hosts.ts";
+import { changeEntries } from "./lists/lists.ts";
 import { refusedRule } from "./admission.ts";
 import { capAfter, grantKey, seedHostsAfter } from "./profiles/config.ts";
 import { agentDoorUrl } from "./agent-door.ts";
@@ -75,7 +76,7 @@ import { programKind, programsBreak, PROGRAMS_FEATURE, REMOVE_STILL_LISTED, type
 /** A prompt's recipient: a session that a block stopped, with the lifetime id of that run (null: the session had none). */
 type Recipient = { session: string; lifetime_id: string | null };
 type Prompt = { id: string; host: string; list: string; repo: string | null; scopes: string[]; from: string | null; warnings: string[]; recipients: Recipient[] };
-type List = { name: string; repo: string | null; allow: string[]; error: string };
+type List = { name: string; repo: string | null; allow: string[]; addresses: string[]; error: string };
 
 /** The vectors' state (test/vectors/control.json, `state`): the fake's state at its start. */
 export const FAKE_STATE = {
@@ -83,7 +84,7 @@ export const FAKE_STATE = {
     { id: "p1", host: "login.example", list: "owner-repo", repo: "owner/repo", scopes: ["web-1"], from: "app.example", warnings: [], recipients: [{ session: "web-1", lifetime_id: "lt-1a2b" }] },
     { id: "p2", host: "cdn.example", list: "owner-repo", repo: "owner/repo", scopes: ["web-1", "web-2"], from: null, warnings: [], recipients: [{ session: "web-1", lifetime_id: "lt-1a2b" }, { session: "web-2", lifetime_id: null }] },
   ] as Prompt[],
-  lists: [{ name: "owner-repo", repo: "owner/repo", allow: ["a.example", "old.example"], error: "" }] as List[],
+  lists: [{ name: "owner-repo", repo: "owner/repo", allow: ["a.example", "old.example"], addresses: [], error: "" }] as List[],
   old_allow: [] as string[],
   state: "ready",
   texts: {
@@ -602,16 +603,11 @@ export class FakeService implements Handler {
 
   private listSet(name: string, add: string[], remove: string[]): Answer {
     let l = this.lists.get(name);
-    if (!l) this.lists.set(name, (l = { name, repo: null, allow: [], error: "" }));
-    const allow = new Set(l.allow);
-    const refused: { entry: string; reason: string }[] = [];
-    // The service's host rules and their reason texts (stage 1c, lists/hosts.ts).
-    for (const e of add) {
-      try { allow.add(normalizeHost(e)); } catch (x) { refused.push({ entry: e, reason: (x as EntryError).reason }); }
-    }
-    for (const e of remove) { allow.delete(e); const n = hostOrNull(e); if (n !== null) allow.delete(n); }
-    l.allow = [...allow].sort();
-    return { data: { allow: [...l.allow], refused } };
+    if (!l) this.lists.set(name, (l = { name, repo: null, allow: [], addresses: [], error: "" }));
+    const r = changeEntries(l.allow, l.addresses, add, remove);
+    l.allow = r.allow;
+    l.addresses = r.addresses;
+    return { data: { allow: [...l.allow], addresses: [...l.addresses], refused: r.refused } };
   }
 
   private close(p: Prompt): void {
@@ -798,7 +794,7 @@ export class FakeService implements Handler {
         return { data: {} };
       case "status": return { data: this.status() };
       case "lists_get":
-        return { data: { lists: [...this.lists.values()].map((l) => ({ name: l.name, repo: l.repo, allow: [...l.allow], sessions: this.sessions.filter((s) => s.repo !== null && s.repo === l.repo).map((s) => s.scope), error: l.error })), old_allow: [...FAKE_STATE.old_allow] } };
+        return { data: { lists: [...this.lists.values()].map((l) => ({ name: l.name, repo: l.repo, allow: [...l.allow], addresses: [...l.addresses], sessions: this.sessions.filter((s) => s.repo !== null && s.repo === l.repo).map((s) => s.scope), error: l.error })), old_allow: [...FAKE_STATE.old_allow] } };
       case "prompts_get": return { data: { prompts: copy(this.prompts) } };
       case "endpoint":
         if (!this.sessions.some((s) => s.scope === req.scope) && !this.programs.some((p) => p.scope === req.scope)) return { error: ERR.noSession };

@@ -23,8 +23,8 @@ const row = (scope: string, repo: string | null = null, ...roots: [number, numbe
 class Lists {
   readonly infos = new Map<string, ListInfo>();
   readonly reads: string[] = [];
-  set(name: string, hosts: string[], error = "", repo: string | null = null) { this.infos.set(name, { name, repo, hosts, error }); }
-  read = (name: string): ListInfo => { this.reads.push(name); return this.infos.get(name) ?? { name, repo: null, hosts: [], error: "" }; };
+  set(name: string, hosts: string[], error = "", repo: string | null = null, addresses: string[] = []) { this.infos.set(name, { name, repo, hosts, addresses, error }); }
+  read = (name: string): ListInfo => { this.reads.push(name); return this.infos.get(name) ?? { name, repo: null, hosts: [], addresses: [], error: "" }; };
 }
 /** Writes of the ended file that fail with ENOSPC while `failing` is true. */
 class Writes {
@@ -106,6 +106,15 @@ test("each live session is named with its repo's list, also an empty one; a repo
   b2.setSessions([row("w", "A/B")]);
   assert.deepEqual(scopesOf(b2), { w: "a.b" });
   assert.equal(b2.listOf("w"), "a.b");
+}));
+
+test("a list's address entries never reach the set_scopes object or the model's line: the object carries each list's hosts only", withRig((r) => {
+  r.lists.set("a.b", ["x.com"], "", "a/b", ["10.0.1.1", "::1"]);
+  r.book.setSessions([row("w", "a/b", [101, 1])]);
+  const body = r.book.ticket()!.body;
+  assert.deepEqual(body.lists, { "a.b": ["x.com"] });
+  const text = JSON.stringify([body, r.book.line(body, true)]);
+  assert.ok(!text.includes("10.0.1.1") && !text.includes("::1") && !text.includes("addresses"), text);
 }));
 
 test("a name that is no scope is left out of the object and the line", withRig((r) => {

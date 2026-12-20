@@ -17,7 +17,7 @@ import { STAGE_1E1_OPS } from "../src/service/signins/part.ts";
 import { LEASE_OPS } from "../src/service/lease.ts";
 import { NO_RECEIVER, ReceiverError, type ReceiverEvents, type ReceiverPort } from "../src/service/receiver.ts";
 import { AGENT_LISTS_WAIT, DISMISS_WRITE_ERROR, IMPORT_WAIT_MS, LAUNCH_HELD_TEXT, LIST_DAMAGED_ERROR, LISTS_FOLDER_TEXT, PUSH_RETRY_MS, SCOPES_ERROR_TEXT, SET_SCOPES_WAIT_MS, Stage1c, STAGE_1C_OPS, UNREAD_LIST_ERROR, UNREAD_TEXT, type Clock, type Stage1cOptions } from "../src/service/stage1c.ts";
-import { DAMAGED_TEXT } from "../src/service/lists/lists.ts";
+import { ADDRESS_CAP_REASON, ADDRESSES_DAMAGED_TEXT, addressSkippedText, DAMAGED_TEXT } from "../src/service/lists/lists.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { RECEIVER_MISSING_TEXT, RECEIVER_OFF_SEND_TEXT, RECEIVER_WAIT_MS } from "../src/service/signin/send-text.ts";
 import { MAX_SEND_BYTES } from "../src/service/signin/payload.ts";
@@ -478,7 +478,7 @@ test("a session whose repo the daemon cannot read yet (a repo that is no owner/r
   await settle();
   assert.deepEqual(r.rx.pushes()[0], { lists: { "no-repo": ["x.example"], "unread-repo": [] }, scopes: { m: "no-repo", s: "unread-repo" }, default: null, operator: "*" });
   const lists = (await r.req("lists_get")).data.lists;
-  assert.deepEqual(lists.find((l: any) => l.name === "unread-repo"), { name: "unread-repo", repo: null, allow: [], sessions: ["s"], error: UNREAD_TEXT });
+  assert.deepEqual(lists.find((l: any) => l.name === "unread-repo"), { name: "unread-repo", repo: null, allow: [], addresses: [], sessions: ["s"], error: UNREAD_TEXT });
 }));
 
 // ------------------------------------------------------------------ item 1: the lists, list_set, lists_get and the list copies
@@ -488,23 +488,23 @@ test("list_set adds and removes entries of one list (never the whole list), writ
   r.rx.connect();
   await settle();
   const a = await r.req("list_set", { list: "a.b", add: ["X.com", "bad entry"], remove: [] });
-  assert.deepEqual(a, { data: { allow: ["x.com"], refused: [{ entry: "bad entry", reason: "whitespace is not allowed" }] } });
+  assert.deepEqual(a, { data: { allow: ["x.com"], addresses: [], refused: [{ entry: "bad entry", reason: "whitespace is not allowed" }] } });
   assert.deepEqual(JSON.parse(readFileSync(join(r.lists, "a.b.json"), "utf8")), { allow: ["x.com"], repo: "a/b" }, "the repo of the list's live session");
   await settle();
   assert.deepEqual(r.rx.pushes().at(-1), { ...W_BODY, lists: { "a.b": ["x.com"] } });
   assert.equal(r.part.listsConfirmed(), true);
-  assert.deepEqual(await r.req("list_set", { list: "a.b", add: ["y.com"], remove: [] }), { data: { allow: ["x.com", "y.com"], refused: [] } }, "an add keeps the other entries");
-  assert.deepEqual(await r.req("list_set", { list: "a.b", add: [], remove: ["x.com", "y.com"] }), { data: { allow: [], refused: [] } });
+  assert.deepEqual(await r.req("list_set", { list: "a.b", add: ["y.com"], remove: [] }), { data: { allow: ["x.com", "y.com"], addresses: [], refused: [] } }, "an add keeps the other entries");
+  assert.deepEqual(await r.req("list_set", { list: "a.b", add: [], remove: ["x.com", "y.com"] }), { data: { allow: [], addresses: [], refused: [] } });
   await settle();
   assert.deepEqual(r.rx.pushes().at(-1), W_BODY);
-  assert.ok(r.logs.includes("lists: list a.b changed: 1 entries, 1 refused"));
+  assert.ok(r.logs.includes("lists: list a.b changed: 1 entries, 0 addresses, 1 refused"));
   assert.ok(r.logs.every((l) => !l.includes("bad entry") && !l.includes("x.com")), "no entry in a log line");
 }));
 
 test("list_set of no-repo writes the repo null; a list that no session uses keeps the repo null; the old single list stays as it is", withRig(async (r) => {
   mkdirSync(join(r.lists, ".."), { recursive: true });
   writeFileSync(join(r.lists, "..", "allowlist.json"), JSON.stringify({ allow: ["old.localhost"] }));
-  assert.deepEqual(await r.req("list_set", { list: "no-repo", add: ["a.localhost"], remove: [] }), { data: { allow: ["a.localhost"], refused: [] } });
+  assert.deepEqual(await r.req("list_set", { list: "no-repo", add: ["a.localhost"], remove: [] }), { data: { allow: ["a.localhost"], addresses: [], refused: [] } });
   assert.deepEqual(JSON.parse(readFileSync(join(r.lists, "no-repo.json"), "utf8")), { allow: ["a.localhost"], repo: null });
   await r.req("list_set", { list: "c.d", add: ["c.localhost"], remove: [] });
   assert.equal(JSON.parse(readFileSync(join(r.lists, "c.d.json"), "utf8")).repo, null);
@@ -527,15 +527,58 @@ test("lists_get: each list that has a file or that a live session uses, with its
   const d = (await r.req("lists_get")).data;
   assert.deepEqual(d, {
     lists: [
-      { name: "a.b", repo: "a/b", allow: [], sessions: ["v", "w"], error: "" },
-      { name: "c.d", repo: "c/d", allow: ["c.localhost"], sessions: [], error: "" },
-      { name: "e.f", repo: null, allow: [], sessions: [], error: DAMAGED_TEXT },
-      { name: "no-repo", repo: null, allow: [], sessions: ["m"], error: "" },
+      { name: "a.b", repo: "a/b", allow: [], addresses: [], sessions: ["v", "w"], error: "" },
+      { name: "c.d", repo: "c/d", allow: ["c.localhost"], addresses: [], sessions: [], error: "" },
+      { name: "e.f", repo: null, allow: [], addresses: [], sessions: [], error: DAMAGED_TEXT },
+      { name: "no-repo", repo: null, allow: [], addresses: [], sessions: ["m"], error: "" },
     ],
     old_allow: [],
   });
   const s = await status(r);
   assert.deepEqual(s.lists, ["a.b", "c.d", "e.f", "no-repo"]);
+}));
+
+test("list_set takes address entries: a host to allow, an address to addresses in its canonical form, the cap; the file holds addresses only with one; lists_get gives them; no address reaches set_scopes, the model's line, the list copy, the start's sites or a log line", withRig(async (r) => {
+  await setSessions(r, [W]);
+  r.rx.connect();
+  await settle();
+  const a = await r.req("list_set", { list: "a.b", add: ["x.com", "10.0.1.1", "[FE80::1]", "010.0.1.1", "10.0.0.0/8", "example.com:443"], remove: [] });
+  assert.deepEqual(a, { data: { allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"], refused: [
+    { entry: "010.0.1.1", reason: "write the address as four decimal numbers with no leading zero" },
+    { entry: "10.0.0.0/8", reason: "a range is not allowed" },
+    { entry: "example.com:443", reason: "a port is not allowed" },
+  ] } });
+  assert.deepEqual(JSON.parse(readFileSync(join(r.lists, "a.b.json"), "utf8")), { allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"], repo: "a/b" });
+  await settle();
+  assert.deepEqual(r.rx.pushes().at(-1), { ...W_BODY, lists: { "a.b": ["x.com"] } });
+  assert.deepEqual(copyOf(r, "w"), { allow: ["x.com"] });
+  assert.ok(r.rx.lines.length > 0 && !JSON.stringify(r.rx.lines).includes("10.0.1.1") && !JSON.stringify(r.rx.lines).includes("fe80"), "no address in the model's line");
+  assert.deepEqual([r.part.entriesOf("w"), r.part.useView("w").sites], [["x.com"], 1]);
+  assert.deepEqual((await r.req("lists_get")).data.lists, [{ name: "a.b", repo: "a/b", allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"], sessions: ["w"], error: "" }]);
+  assert.deepEqual((await status(r)).lists, ["a.b"], "the status's lists: the names only");
+  const more = Array.from({ length: 31 }, (_, i) => `10.0.2.${i + 1}`);
+  const c = await r.req("list_set", { list: "a.b", add: ["y.com", ...more], remove: [] });
+  assert.deepEqual([c.data.allow, c.data.addresses.length, c.data.refused], [["x.com", "y.com"], 32, [{ entry: "10.0.2.31", reason: ADDRESS_CAP_REASON }]], "30 fit, the 33rd is refused, the hosts still change");
+  const e = await r.req("list_set", { list: "a.b", add: [], remove: ["[fe80::1]", "x.com", ...more, "10.0.1.1", "bad entry", "010.0.1.1"] });
+  assert.deepEqual(e, { data: { allow: ["y.com"], addresses: [], refused: [] } });
+  assert.equal(readFileSync(join(r.lists, "a.b.json"), "utf8"), '{\n  "allow": [\n    "y.com"\n  ],\n  "repo": "a/b"\n}\n', "no key addresses with no address: today's bytes");
+  assert.ok(r.logs.includes("lists: list a.b changed: 1 entries, 2 addresses, 3 refused"));
+  assert.ok(r.logs.every((l) => !l.includes("10.0.") && !l.includes("fe80") && !l.includes("FE80")), "no address in a log line");
+}));
+
+test("lists_get gives a list's address errors: entries that are not canonical are counted, an addresses that cannot be read applies as none and its hosts still apply; list_set keeps such a file as it is", withRig(async (r) => {
+  writeList(r, "c.d", { allow: ["c.localhost"], addresses: ["10.0.0.1", "010.0.0.1", 7, "[::1]"], repo: "c/d" });
+  const damaged = JSON.stringify({ allow: ["e.localhost"], addresses: "10.0.0.1", repo: null });
+  writeList(r, "e.f", damaged);
+  await setSessions(r, [sess("v", "e/f")]);
+  const d = (await r.req("lists_get")).data;
+  assert.deepEqual(d.lists, [
+    { name: "c.d", repo: "c/d", allow: ["c.localhost"], addresses: ["10.0.0.1"], sessions: [], error: addressSkippedText(3) },
+    { name: "e.f", repo: "e/f", allow: ["e.localhost"], addresses: [], sessions: ["v"], error: ADDRESSES_DAMAGED_TEXT },
+  ]);
+  assert.ok((await status(r)).operator_text.includes(ADDRESSES_DAMAGED_TEXT), "the operator's text names the error");
+  assert.deepEqual(await r.req("list_set", { list: "e.f", add: ["x.example"], remove: [] }), { error: LIST_DAMAGED_ERROR.replace("{name}", "e.f") });
+  assert.equal(readFileSync(join(r.lists, "e.f.json"), "utf8"), damaged);
 }));
 
 test("a damaged list fails closed for its own repo and the push goes on; a lists folder that cannot be read makes every list empty; the operator's text names both", withRig(async (r) => {
@@ -656,7 +699,7 @@ test("prompt_allow adds the prompt's host to its list as a list_set does, closes
   const [p] = (await r.req("prompts_get")).data.prompts;
   r.evs.length = 0;
   const a = await r.req("prompt_allow", { prompt: p.id, host: "login.example", list: "a.b" });
-  assert.deepEqual(a, { data: { allow: ["app.example", "login.example"], refused: [] } });
+  assert.deepEqual(a, { data: { allow: ["app.example", "login.example"], addresses: [], refused: [] } });
   assert.deepEqual(r.evs, [{ t: "ev", ev: "prompt", id: p.id, state: "closed", host: "login.example", scope: "worker", list: "a.b", from: null, warnings: [] }]);
   assert.deepEqual((await r.req("prompts_get")).data.prompts, []);
   await settle();
@@ -907,6 +950,25 @@ test("an import needs no list push: it goes when set_scopes fails", withRig(asyn
   assert.deepEqual(await r.req("import", { payload: payload() }), { data: r.rx.importCounts });
 }));
 
+test("the name-only paths keep the host rules alone: a blocked report of an IP host makes no prompt and an IP from is no from, prompt_allow of an IP host is gone, an import for an IP domain is refused; prompt_allow answers as list_set does, with the list's addresses", withRig(async (r) => {
+  await blockedRig(r);
+  assert.deepEqual((await r.req("list_set", { list: "a.b", add: ["10.0.1.1", "::1"], remove: [] })).data.addresses, ["10.0.1.1", "::1"]);
+  r.evs.length = 0;
+  for (const host of ["10.0.1.1", "127.0.0.1", "[::1]", "::1", "0x0a000101", "10.0.1.2"]) { r.clock.t += 10_000; r.rx.events.blocked({ host, scope: "worker", from: null }); }
+  assert.deepEqual((await r.req("prompts_get")).data.prompts, [], "no prompt for an IP host, listed or not");
+  assert.deepEqual(r.evs, []);
+  assert.ok(r.logs.every((l) => !l.includes("blocked a navigation to 10.") && !l.includes("blocked a navigation to ::1")), "an IP host is no blocked report");
+  assert.deepEqual(await r.req("prompt_allow", { prompt: "p-x", host: "10.0.1.2", list: "a.b" }), { error: "this prompt is gone" });
+  r.rx.events.blocked({ host: "login.example", scope: "worker", from: "10.0.1.1" });
+  const [p] = (await r.req("prompts_get")).data.prompts;
+  assert.equal(p.from, null, "an IP host is no from");
+  assert.deepEqual(await r.req("prompt_allow", { prompt: p.id, host: "login.example", list: "a.b" }), { data: { allow: ["app.example", "login.example"], addresses: ["10.0.1.1", "::1"], refused: [] } });
+  await settle();
+  assert.deepEqual(r.rx.pushes().at(-1)!.lists["a.b"], ["app.example", "login.example"], "the push holds the hosts only");
+  assert.deepEqual(await r.req("import", { payload: payload({ domain: "10.0.1.1", url: "https://10.0.1.1/app", origin: "https://10.0.1.1" }) }), { error: "the sign-in send is not valid (field domain)" });
+  assert.equal(r.rx.imports().length, 0);
+}));
+
 test("an import before set_sessions, or with no box host, is refused (field box_hosts); a payload over the limit is too large; a send of the box's domain is refused; none reaches the receiver", withRig(async (r) => {
   r.rx.connect();
   assert.deepEqual(await r.req("import", { payload: payload() }), { error: "the sign-in send is not valid (field box_hosts)" });
@@ -984,11 +1046,11 @@ async function doorRig(o: { receiver?: ReceiverPort } = {}) {
   return { dir, logs, c, close: async () => { part.stop(); await door.stop(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
-test("the stage 1c service behind the control door: the vectors of its ops that its own state can give (r5, r7, the kinds, the gone prompts, the old form of list_set) get the vectors' answers, and its reads have C12's keys", async () => {
+test("the stage 1c service behind the control door: the vectors of its ops that its own state can give (r5, r7 to r7b, the kinds, the gone prompts, the old form of list_set) get the vectors' answers, and its reads have C12's keys", async () => {
   const d = await doorRig();
   try {
     const want = new Map<string, any>();
-    for (const v of [...control.requests, ...control.badRequests]) if (["r3", "r5", "r7", "b1", "b2", "b3", "b10", "b12", "b13", "b14"].includes(v.req.id)) want.set(v.req.id, v.res);
+    for (const v of [...control.requests, ...control.badRequests]) if (["r3", "r5", "r7", "r7a", "r7b", "b1", "b2", "b3", "b10", "b12", "b13", "b14"].includes(v.req.id)) want.set(v.req.id, v.res);
     for (const v of [...control.requests, ...control.badRequests]) if (want.has(v.req.id)) d.c.send(v.req);
     for (const [id, res] of want) assert.deepEqual(await d.c.answer(id), res, id);
     for (const [id, op, keys] of [["q2", "lists_get", ["lists", "old_allow"]], ["q3", "prompts_get", ["prompts"]]] as const) {
@@ -998,7 +1060,7 @@ test("the stage 1c service behind the control door: the vectors of its ops that 
       assert.deepEqual(Object.keys(a.data).sort(), [...keys].sort(), op);
     }
     const lists = (await d.c.answer("q2")).data.lists;
-    assert.deepEqual(lists.map((l: any) => Object.keys(l).sort()), lists.map(() => ["allow", "error", "name", "repo", "sessions"]));
+    assert.deepEqual(lists.map((l: any) => Object.keys(l).sort()), lists.map(() => ["addresses", "allow", "error", "name", "repo", "sessions"]));
     d.c.end();
   } finally { await d.close(); }
 });

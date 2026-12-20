@@ -9,9 +9,11 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { covers, coveredBy, EntryError, listNameFor, NO_REPO, normalizeHost, normalizeRepo, REPO, SCOPE, UNREAD_LIST } from "../src/service/lists/hosts.ts";
-import { DAMAGED_TEXT, ListDamagedError, ListFiles, OTHER_REPO_TEXT, SKIPPED_MANY_TEXT, SKIPPED_ONE_TEXT, skippedText } from "../src/service/lists/lists.ts";
+import { addressOrNull, covers, coveredBy, EntryError, hostOrNull, listNameFor, NO_REPO, normalizeAddress, normalizeHost, normalizeListEntry, normalizeRepo, REPO, SCOPE, UNREAD_LIST } from "../src/service/lists/hosts.ts";
+import { ADDRESS_CAP_REASON, ADDRESS_SKIPPED_MANY_TEXT, ADDRESS_SKIPPED_ONE_TEXT, ADDRESSES_DAMAGED_TEXT, addressSkippedText, DAMAGED_TEXT, ListDamagedError, ListFiles, MAX_ADDRESSES, OTHER_REPO_TEXT, SKIPPED_MANY_TEXT, SKIPPED_ONE_TEXT, skippedText } from "../src/service/lists/lists.ts";
 import { ListCopies } from "../src/service/lists/copies.ts";
+import { normalizeFetchEntry } from "../src/service/fetch/fetch-list.ts";
+import { fieldFits } from "../src/service/control.ts";
 
 const mode = (p: string) => statSync(p).mode & 0o777;
 const json = (p: string) => JSON.parse(readFileSync(p, "utf8"));
@@ -78,6 +80,116 @@ test("an entry covers itself and every subdomain", () => {
   assert.equal(coveredBy([], "example.com"), false);
 });
 
+// ------------------------------------------------------------------ the address entries (test/vectors/addresses.json)
+
+const ADDRESSES_V = JSON.parse(readFileSync(new URL("./vectors/addresses.json", import.meta.url), "utf8"));
+const outcome = (f: () => unknown): any => { try { return f(); } catch (e) { assert.ok(e instanceof EntryError); return { reason: (e as EntryError).reason }; } };
+const quads = (n: number, third = 0) => Array.from({ length: n }, (_, i) => `10.0.${third}.${i + 1}`);
+
+test("the address rule gives each case of the shared vectors (address and listEntry) its entry or its reason; each entry is canonical; the vectors' cap is the code's", () => {
+  for (const c of ADDRESSES_V.address) {
+    assert.deepEqual(outcome(() => ({ entry: normalizeAddress(c.in) })), "entry" in c ? { entry: c.entry } : { reason: c.reason }, JSON.stringify(c.in));
+    assert.equal(addressOrNull(c.in), "entry" in c ? c.entry : null, JSON.stringify(c.in));
+    if ("entry" in c) assert.equal(normalizeAddress(c.entry), c.entry, `${c.entry} is canonical`);
+  }
+  for (const c of ADDRESSES_V.listEntry) assert.deepEqual(outcome(() => normalizeListEntry(c.in)), "entry" in c ? { kind: c.kind, entry: c.entry } : { reason: c.reason }, JSON.stringify(c.in));
+  for (const c of ADDRESSES_V.match) for (const a of c.addresses) assert.equal(normalizeAddress(a), a, `${a} of a match case is canonical`);
+  assert.deepEqual([ADDRESSES_V.cap, ADDRESSES_V.capReason], [MAX_ADDRESSES, ADDRESS_CAP_REASON]);
+  // The order text's step 8: a bracket in the tail is no other bracket.
+  assert.equal(outcome(() => normalizeAddress("[::1]:[80]")).reason, "the address is not valid");
+});
+
+test("the name-only rule is unchanged: normalizeHost, hostOrNull, the fetch entry and the control door's domain refuse each address of the vectors with today's reason; each host that the host rules take is a host of a list change with the same entry", () => {
+  for (const c of ADDRESSES_V.address.filter((x: any) => "entry" in x)) {
+    assert.deepEqual([hostOrNull(c.in), hostOrNull(c.entry), fieldFits("domain", c.entry)], [null, null, false], c.in);
+    // A bare IPv6 address holds ":", which the host rules refuse first.
+    const want = c.in.trim().startsWith("[") || !c.entry.includes(":") ? "an IP address is not allowed" : "a port is not allowed";
+    assert.equal(reason(c.in), want, c.in);
+    assert.equal(outcome(() => normalizeFetchEntry(c.in)).reason, want, `the fetch entry ${c.in}`);
+  }
+  for (const s of ["Example.COM.", "  a.example ", "XN--Bcher-kva.example", "a.0xg", "a.1e3", "1e100.net", "123.example", "deadbeef.cafe"]) assert.deepEqual(normalizeListEntry(s), { kind: "host", entry: normalizeHost(s) }, s);
+  for (const s of [...BAD, ...TABLE.map(([x]) => x), ...ADDRESSES_V.listEntry.map((c: any) => c.in)]) {
+    const r = outcome(() => normalizeListEntry(s));
+    if (r.kind === "host") assert.equal(r.entry, normalizeHost(s), JSON.stringify(s));
+    else assert.equal(hostOrNull(s), null, `${JSON.stringify(s)}: the host rules refuse what a list change takes as an address or refuses`);
+  }
+});
+
+test("change routes each entry: a host to allow, an address to addresses in its canonical form, each once and sorted as text; the file gets the key addresses after allow only while it holds one", () => {
+  const t = temp();
+  try {
+    const r = t.files.change("a.b", ["b.example", "10.0.1.10", "[::1]", "10.0.1.9", "10.0.1.10", "FE80::1", "localhost", "010.0.1.1"], [], "a/b");
+    assert.deepEqual(r, { allow: ["b.example"], addresses: ["10.0.1.10", "10.0.1.9", "::1", "fe80::1"], refused: [
+      { entry: "localhost", reason: "the host needs at least two labels" },
+      { entry: "010.0.1.1", reason: "write the address as four decimal numbers with no leading zero" },
+    ] });
+    const f = t.files.file("a.b");
+    assert.equal(readFileSync(f, "utf8"), '{\n  "allow": [\n    "b.example"\n  ],\n  "addresses": [\n    "10.0.1.10",\n    "10.0.1.9",\n    "::1",\n    "fe80::1"\n  ],\n  "repo": "a/b"\n}\n');
+    assert.equal(mode(f), 0o600);
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: ["b.example"], addresses: ["10.0.1.10", "10.0.1.9", "::1", "fe80::1"], error: "" });
+    // A removal in any spelling of the rule; one that is not valid or not on the list is ignored; a removal wins over an add.
+    const r2 = t.files.change("a.b", ["10.0.1.11", "c.example"], ["0:0:0:0:0:0:0:1", "10.0.1.9", "10.9.9.9", "010.0.1.10", "10.0.1.11", "c.example", "bad entry", "B.EXAMPLE."], "a/b");
+    assert.deepEqual(r2, { allow: [], addresses: ["10.0.1.10", "fe80::1"], refused: [] });
+    t.files.change("a.b", ["b.example"], ["10.0.1.10", "[FE80::1]"], "a/b");
+    assert.equal(readFileSync(f, "utf8"), '{\n  "allow": [\n    "b.example"\n  ],\n  "repo": "a/b"\n}\n', "no address: the bytes of a list before the address entries");
+  } finally { t.done(); }
+});
+
+test("change refuses each address beyond the cap with the vectors' reason and keeps those that fit; the hosts of the same change still apply; an address on the list is no new one, and a removal in the same change makes room", () => {
+  const t = temp();
+  try {
+    const r = t.files.change("a.b", ["x.example", ...quads(34)], [], "a/b");
+    assert.deepEqual([r.allow, r.addresses, r.refused], [["x.example"], quads(32).sort(), [{ entry: "10.0.0.33", reason: ADDRESS_CAP_REASON }, { entry: "10.0.0.34", reason: ADDRESS_CAP_REASON }]]);
+    assert.deepEqual(t.files.change("a.b", ["10.0.0.1", "y.example"], [], "a/b").refused, [], "at the cap: an address on the list, and a host");
+    const r2 = t.files.change("a.b", ["10.0.0.33", "10.0.0.34"], ["10.0.0.1"], "a/b");
+    assert.deepEqual([r2.refused, r2.addresses.length, r2.addresses.includes("10.0.0.33"), r2.addresses.includes("10.0.0.1")], [[{ entry: "10.0.0.34", reason: ADDRESS_CAP_REASON }], MAX_ADDRESSES, true, false]);
+    assert.deepEqual(json(t.files.file("a.b")).addresses.length, MAX_ADDRESSES);
+    assert.equal(ADDRESS_CAP_REASON, "a list takes at most 32 addresses");
+    assert.equal(MAX_ADDRESSES, 32);
+  } finally { t.done(); }
+});
+
+test("read: no key addresses is no address; an addresses that is not a list or holds more than 32 entries applies as none, with its error, and the hosts still apply; an entry that is not canonical is left out and counted, never named", () => {
+  const t = temp();
+  try {
+    put(t.files, "a.b", JSON.stringify({ allow: ["x.com"], repo: "a/b" }));
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: ["x.com"], addresses: [], error: "" });
+    for (const addresses of ["10.0.0.1", null, {}, 5, quads(33)]) {
+      put(t.files, "a.b", JSON.stringify({ allow: ["x.com"], addresses, repo: "a/b" }));
+      assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: ["x.com"], addresses: [], error: ADDRESSES_DAMAGED_TEXT }, JSON.stringify(addresses));
+    }
+    put(t.files, "a.b", JSON.stringify({ allow: [], addresses: quads(32) }));
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], addresses: quads(32).sort(), error: "" }, "32 entries apply");
+    put(t.files, "a.b", JSON.stringify({ allow: ["x.com", "*.y.com"], addresses: ["10.0.0.2", "10.0.0.2", "010.0.0.1", "[::1]", "FE80::1", " 10.0.0.3", 7, "secret.example", "::1"], repo: "c/d" }));
+    const info = t.files.read("a.b");
+    assert.deepEqual(info, { name: "a.b", repo: null, hosts: ["x.com"], addresses: ["10.0.0.2", "::1"], error: `${OTHER_REPO_TEXT}; ${skippedText(1)}; ${addressSkippedText(6)}` });
+    for (const s of ["010.0", "FE80", "secret", "10.0.0.3"]) assert.ok(!info.error.includes(s), s);
+    put(t.files, "a.b", JSON.stringify({ allow: ["x.com"], addresses: ["10.0.0.1", "10.1"] }));
+    assert.equal(t.files.read("a.b").error, addressSkippedText(1));
+    put(t.files, "a.b", JSON.stringify({ allow: "x", addresses: ["10.0.0.1"] }));
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], addresses: [], error: DAMAGED_TEXT }, "a damaged file applies as empty, with no address");
+    assert.equal(ADDRESSES_DAMAGED_TEXT, "the list file's addresses cannot be read; they apply as none");
+    assert.equal(ADDRESS_SKIPPED_ONE_TEXT, "1 address of the list is not valid and is left out");
+    assert.equal(ADDRESS_SKIPPED_MANY_TEXT.replace("{count}", "2"), "2 addresses of the list are not valid and are left out");
+    assert.deepEqual([addressSkippedText(1), addressSkippedText(3)], [ADDRESS_SKIPPED_ONE_TEXT, ADDRESS_SKIPPED_MANY_TEXT.replace("{count}", "3")]);
+  } finally { t.done(); }
+});
+
+test("change keeps a file whose addresses cannot be read as it is and throws, as for a damaged file; it writes only the canonical addresses of a file", () => {
+  const t = temp();
+  try {
+    for (const addresses of ["10.0.0.1", quads(33)]) {
+      const body = JSON.stringify({ allow: ["x.com"], addresses, repo: "a/b" });
+      const f = put(t.files, "a.b", body);
+      assert.throws(() => t.files.change("a.b", ["y.com"], [], "a/b"), ListDamagedError);
+      assert.equal(readFileSync(f, "utf8"), body);
+    }
+    put(t.files, "a.b", JSON.stringify({ allow: ["x.com"], addresses: ["10.0.0.1", "010.0.0.1", "[::1]"], repo: "a/b" }));
+    assert.deepEqual(t.files.change("a.b", [], [], "a/b"), { allow: ["x.com"], addresses: ["10.0.0.1"], refused: [] });
+    assert.deepEqual(json(t.files.file("a.b")), { allow: ["x.com"], addresses: ["10.0.0.1"], repo: "a/b" });
+  } finally { t.done(); }
+});
+
 // ------------------------------------------------------------------ the list names (test_browser_lists.py)
 
 test("the list names follow the repo, and two repos never share a list name", () => {
@@ -114,26 +226,26 @@ test("change writes today's format with the repo (mode 0600 in a folder of mode 
   const t = temp();
   try {
     const r = t.files.change("a.b", ["Example.COM", "http://x.com/y"], [], "a/b");
-    assert.deepEqual(r, { allow: ["example.com"], refused: [{ entry: "http://x.com/y", reason: "paste the host only" }] });
+    assert.deepEqual(r, { allow: ["example.com"], addresses: [], refused: [{ entry: "http://x.com/y", reason: "paste the host only" }] });
     const f = t.files.file("a.b");
     assert.deepEqual(json(f), { allow: ["example.com"], repo: "a/b" });
     assert.equal(readFileSync(f, "utf8"), '{\n  "allow": [\n    "example.com"\n  ],\n  "repo": "a/b"\n}\n', "agentwatch's own form of the file");
     assert.equal(mode(f), 0o600);
     assert.equal(mode(t.files.folder), 0o700);
     assert.deepEqual(readdirSync(t.files.folder), ["a.b.json"], "no temp file stays");
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: ["example.com"], error: "" });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: ["example.com"], addresses: [], error: "" });
   } finally { t.done(); }
 });
 
 test("change of no-repo writes the repo null; a long repo's list is named by its hash", () => {
   const t = temp();
   try {
-    assert.deepEqual(t.files.change("no-repo", ["a.localhost.example"], []), { allow: ["a.localhost.example"], refused: [] });
+    assert.deepEqual(t.files.change("no-repo", ["a.localhost.example"], []), { allow: ["a.localhost.example"], addresses: [], refused: [] });
     assert.deepEqual(json(t.files.file("no-repo")), { allow: ["a.localhost.example"], repo: null });
     const repo = "o/" + "r".repeat(70);
     t.files.change(listNameFor(repo), ["x.example"], [], repo);
     const longs = t.files.loadAll().filter((i) => i.name.startsWith("r-"));
-    assert.deepEqual(longs, [{ name: listNameFor(repo), repo, hosts: ["x.example"], error: "" }]);
+    assert.deepEqual(longs, [{ name: listNameFor(repo), repo, hosts: ["x.example"], addresses: [], error: "" }]);
   } finally { t.done(); }
 });
 
@@ -153,7 +265,7 @@ test("change writes only the hosts that apply (agent-browser refuses a whole fil
   const t = temp();
   try {
     put(t.files, "a.b", JSON.stringify({ allow: [" X.example ", "*.y.example", 5], repo: "a/b" }));
-    assert.deepEqual(t.files.change("a.b", ["z.example"], [], "a/b"), { allow: ["x.example", "z.example"], refused: [] });
+    assert.deepEqual(t.files.change("a.b", ["z.example"], [], "a/b"), { allow: ["x.example", "z.example"], addresses: [], refused: [] });
     assert.deepEqual(json(t.files.file("a.b")), { allow: ["x.example", "z.example"], repo: "a/b" });
   } finally { t.done(); }
 });
@@ -190,17 +302,17 @@ test("change keeps a damaged list as it is and throws (also a list nested too de
 test("an absent list is empty; a damaged list reads as empty with its error and keeps its repo", () => {
   const t = temp();
   try {
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], error: "" });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], addresses: [], error: "" });
     for (const body of ['{"allow": "x"}', "{", "[]", "{}", "null", '{"allow": null}', Buffer.from([0xff, 0xfe]), '"x.example"']) {
       put(t.files, "a.b", body);
       const info = t.files.read("a.b");
       assert.deepEqual([info.hosts, info.error], [[], DAMAGED_TEXT], String(body));
     }
     put(t.files, "a.b", JSON.stringify({ allow: "x", repo: "A/B" }));
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: [], error: DAMAGED_TEXT });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: [], addresses: [], error: DAMAGED_TEXT });
     rmSync(t.files.file("a.b"));
     mkdirSync(t.files.file("a.b"));
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], error: DAMAGED_TEXT }, "a folder in place of the file");
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], addresses: [], error: DAMAGED_TEXT }, "a folder in place of the file");
   } finally { t.done(); }
 });
 
@@ -213,7 +325,7 @@ test("a hand-edited list is normalized, and its bad entries are counted, never n
     assert.equal(info.error, skippedText(2));
     assert.ok(!info.error.includes("y.com") && !info.error.includes("http"));
     put(t.files, "a.b", JSON.stringify({ allow: ["x.com", 7] }));
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.com"], error: skippedText(1) });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.com"], addresses: [], error: skippedText(1) });
     assert.equal(SKIPPED_ONE_TEXT, "1 entry of the list is not a valid host name and is left out");
     assert.equal(SKIPPED_MANY_TEXT.replace("{count}", "2"), "2 entries of the list are not valid host names and are left out");
     assert.equal(skippedText(1), SKIPPED_ONE_TEXT);
@@ -226,18 +338,18 @@ test("a list file that names another repo gets no repo and says so; a repo null 
   try {
     for (const stored of ["not a repo", "c/d", "a/b/c", 5, ["a/b"]]) {
       put(t.files, "a.b", JSON.stringify({ allow: ["x.example"], repo: stored }));
-      assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.example"], error: OTHER_REPO_TEXT }, JSON.stringify(stored));
+      assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.example"], addresses: [], error: OTHER_REPO_TEXT }, JSON.stringify(stored));
     }
     put(t.files, "no-repo", JSON.stringify({ allow: [], repo: "a/b" }));
-    assert.deepEqual(t.files.read("no-repo"), { name: "no-repo", repo: null, hosts: [], error: OTHER_REPO_TEXT });
+    assert.deepEqual(t.files.read("no-repo"), { name: "no-repo", repo: null, hosts: [], addresses: [], error: OTHER_REPO_TEXT });
     put(t.files, "a.b", JSON.stringify({ allow: ["x.example"], repo: null }));
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.example"], error: "" });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.example"], addresses: [], error: "" });
     put(t.files, "a.b", JSON.stringify({ allow: [], repo: " A/B " }));
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: [], error: "" });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: "a/b", hosts: [], addresses: [], error: "" });
     put(t.files, "a.b", JSON.stringify({ allow: ["x.example", "*.y.example"], repo: "c/d" }));
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.example"], error: `${OTHER_REPO_TEXT}; ${skippedText(1)}` });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: ["x.example"], addresses: [], error: `${OTHER_REPO_TEXT}; ${skippedText(1)}` });
     put(t.files, "a.b", JSON.stringify({ allow: "x", repo: "c/d" }));
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], error: `${DAMAGED_TEXT}; ${OTHER_REPO_TEXT}` });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], addresses: [], error: `${DAMAGED_TEXT}; ${OTHER_REPO_TEXT}` });
   } finally { t.done(); }
 });
 
@@ -258,10 +370,10 @@ test("loadAll reads each list that has a file, sorted by name; a damaged or deep
     writeFileSync(join(t.files.folder, "notes.txt"), "x");
     assert.deepEqual(t.files.loadAll().map((i) => [i.name, i.repo, i.hosts]), [["a.b", "a/b", ["a.example"]], ["c.d", "c/d", ["c.example"]], ["no-repo", null, ["n.example"]]]);
     put(t.files, "a.b", '{"allow": ' + "[".repeat(200_000) + "]".repeat(200_000) + "}");
-    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], error: DAMAGED_TEXT });
-    assert.deepEqual(t.files.loadAll()[1], { name: "c.d", repo: "c/d", hosts: ["c.example"], error: "" });
+    assert.deepEqual(t.files.read("a.b"), { name: "a.b", repo: null, hosts: [], addresses: [], error: DAMAGED_TEXT });
+    assert.deepEqual(t.files.loadAll()[1], { name: "c.d", repo: "c/d", hosts: ["c.example"], addresses: [], error: "" });
     put(t.files, "a.b", "{");
-    assert.deepEqual(t.files.loadAll()[0], { name: "a.b", repo: null, hosts: [], error: DAMAGED_TEXT });
+    assert.deepEqual(t.files.loadAll()[0], { name: "a.b", repo: null, hosts: [], addresses: [], error: DAMAGED_TEXT });
   } finally { t.done(); }
 });
 
