@@ -10,6 +10,7 @@ import { createHash, createPrivateKey, createPublicKey, diffieHellman } from "no
 import { readdirSync, readFileSync } from "node:fs";
 import { hostOrNull } from "../src/service/lists/hosts.ts";
 import { ADDRESS_CAP_REASON, ADDRESS_SKIPPED_MANY_TEXT, ADDRESS_SKIPPED_ONE_TEXT, ADDRESSES_DAMAGED_TEXT, MAX_ADDRESSES } from "../src/service/lists/lists.ts";
+import { RECEIVER_ADDRESSES } from "../src/service/lists/scopes.ts";
 import { checkBoxHosts } from "../src/service/signin/payload.ts";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -1223,7 +1224,7 @@ test("C12 states the part of stage 1c: the files, a session's repo, the object, 
   assert.ok(!/\/home\//.test(P), "no box path");
 });
 
-test("C12 states the address entries of a list: the file's key, list_set's routing, the cap and the reasons, the read's texts, the name-only paths, that nothing opens an address yet, and an older service's write; the texts and r7a and r7b are the code's", () => {
+test("C12 states the address entries of a list: the file's key, list_set's routing, the cap and the reasons, the read's texts, the name-only paths, the scopes that get addresses and each link's condition, and an older service's write; the texts and r7a and r7b are the code's", () => {
   const P = part(C12, "The lists, the scopes, the prompts and the sign-ins (stage 1c).");
   sayAll(P, [
     "A list can hold IP addresses next to its host names, in the list file's key `addresses` (the operator's decision of 2026-12-20: any address that the operator lists, with no floor, so loopback and the box's own addresses too).",
@@ -1234,11 +1235,16 @@ test("C12 states the address entries of a list: the file's key, list_set's routi
     `An \`addresses\` that is not a list, or a list of more than ${MAX_ADDRESSES} entries, applies as no address, the hosts still apply, and the list's \`error\` gets \`${ADDRESSES_DAMAGED_TEXT}\``,
     `\`${ADDRESS_SKIPPED_ONE_TEXT}\`, or \`${ADDRESS_SKIPPED_MANY_TEXT.replace("{count}", "<count>")}\``,
     "Every name-only path keeps the host rules alone, so it still refuses each IP address with `an IP address is not allowed` (an IPv6 address without brackets with `a port is not allowed`, as before): `prompt_allow`, `prompt_dismiss`, `import`, a blocked report (no prompt for an IP host), each agent path that names a host, `exclude` and a program's hosts.",
-    "In this version no address reaches `set_scopes`, a list copy, the relay, the client or a check: an address entry is stored, changed and shown, and it opens nothing yet.",
+    "The service gives addresses only to the scope of an ordinary local session, those of its scope's list (the list of its repo, or `no-repo`), in the shared profile and in a repo profile; never to a job's scope, a program's scope, a remote scope (a travel's too), the blanket scope, the operator's marked tabs (`operator`) or a scope with no list (`unread-repo` too).",
+    "On each link (the shared Chrome's, each repo profile's) the service's `set_scopes` holds C4's `addresses`, `{\"<scope>\":[<address>...]}` for those scopes, only while the hello of that link's receiver lists the feature `addresses`, and only while one of those scopes has an address.",
+    "The model's allowlist line of that link holds the same key under the same condition, so the relay and the receiver never disagree: with a receiver that lacks the feature, no key goes and the relay allows no address, so the address stays blocked.",
+    "The copy of a scope that gets addresses (the address entries, below) has `\"addresses\":[<address>...]` beside `allow` while its list holds one, also with no receiver of the feature `addresses`.",
     "A service of a version before the address entries reads such a list file as its hosts, and its next write of the list file drops `addresses`: the list gets narrower, never wider.",
   ]);
   const addressesV = JSON.parse(read("test/vectors/addresses.json"));
   assert.deepEqual([addressesV.cap, addressesV.capReason], [MAX_ADDRESSES, ADDRESS_CAP_REASON], "the cap of the shared vectors");
+  assert.equal(RECEIVER_ADDRESSES, "addresses", "the receiver's feature that C12 names");
+  for (const e of ADDRESSES_C12) assert.ok(says(C12, e.text) && !says(C12, `${e.old} The list files`), `the repo profiles' copy: ${e.text.slice(0, 80)}`);
   const r7a = control.requests.find((v: any) => v.req.id === "r7a"), r7b = control.requests.find((v: any) => v.req.id === "r7b");
   assert.equal(r7a.res.data.addresses.length, MAX_ADDRESSES, "r7a fills the list");
   assert.deepEqual(r7a.res.data.refused.map((x: any) => x.reason), ["write the address as four decimal numbers with no leading zero", ADDRESS_CAP_REASON], "r7a: another spelling and the cap");
@@ -4261,7 +4267,7 @@ test("the repo profiles: C12's part holds exactly the items of REPO_C12, in orde
   // The change of 2026-12-04 (the design, section 11): each decision in the part, and no old sentence of a list.
   for (const s of ["The change of 2026-12-04 (the design, section 11) holds in this part.", "The daemon puts no session of a repo with access off into `set_sessions`",
     "the service has no switch of its own", "its list is `\"*\"`, the blanket class of C4", "Each profile's Chrome reaches the network only through an address proxy of its own",
-    "`" + REPO_PROXY_SWITCH + "`", "`status`'s `prompts` is `[]`", "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`.", "The start needs no site",
+    "`" + REPO_PROXY_SWITCH + "`", "`status`'s `prompts` is `[]`", "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`", "The start needs no site",
     "`config` takes `seed_hosts` as data, `{\"<key>\":[\"<host>\",...]}`", "Each `config` replaces the last `seed_hosts`", "A profile with no entry in `seed_hosts` gets no copy",
     "Each profile's import takes all the cookies of the payload (C2: one domain), with no filter.", "each key that the `repos` of an approved record of the last `sign_ins` holds",
     "domain-matches `domain` (RFC 6265: the host is `domain`, or it ends with `.` and `domain`)", "With no such profile it answers `{\"profiles\":[]}`",
@@ -5283,8 +5289,13 @@ const UPDATE_START: { file: string; why: string; old: string; text: string }[] =
   { file: "C12", why: "the Mac's quiet start: the end of the blanket Chrome's sentence, as MAC_PROFILES pins it", old: "and its part has no 15 s note.", text: "its part has no 15 s note." },
   { file: "C12", why: "the repo profiles on the Mac: the quiet start takes no `Last Version` of the template", old: "with that folder and, for a profile with no `Last Version`, the template's `Last Version` in its place; each profile has its own 15 s note.", text: "with that folder; each profile has its own 15 s note." },
 ];
-/** A text of an earlier part as it is now: each old text of UPDATE_START reads as its new text. */
-const updateStartNow = (t: string) => UPDATE_START.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A text of an earlier part as it is now: each old text of UPDATE_START, then of ADDRESSES_C12, reads as its new text. */
+const updateStartNow = (t: string) => [...UPDATE_START, ...ADDRESSES_C12].reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A scope's addresses (C12, the address entries): the repo profiles' access item gives the list copy's key. */
+const ADDRESSES_C12: { old: string; text: string }[] = [
+  { old: "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`.",
+    text: "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`, and as `{\"allow\":[\"*\"],\"addresses\":[<address>...]}` while the scope's list holds an address (the address entries, above)." },
+];
 
 test("a start after a Chrome update on the Mac: C12 says each text of UPDATE_START exactly, each old text is gone, no `Last Version` and no version condition in the quiet start; no board ID", () => {
   assert.equal(UPDATE_START.length, 5);

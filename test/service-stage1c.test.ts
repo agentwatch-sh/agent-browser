@@ -69,6 +69,9 @@ class FakeReceiver implements ReceiverPort {
   readonly lines: AllowlistLine[] = [];
   readonly ends: string[] = [];
   readonly order: string[] = [];
+  /** The hello's features (C4): a test adds `addresses`. */
+  readonly feats = new Set<string>();
+  features() { return this.feats; }
   attach(e: ReceiverEvents) { this.events = e; }
   isUp() { return this.up; }
   request(op: "set_scopes" | "import", body: Record<string, unknown>, wait: number): Promise<Record<string, unknown>> {
@@ -95,12 +98,12 @@ class FakeReceiver implements ReceiverPort {
 type Rig = { dir: string; lists: string; state: string; clock: FakeClock; rx: FakeReceiver; part: Stage1c; svc: Stage1a; logs: string[]; evs: any[]; done: () => void;
   req: (op: string, fields?: Record<string, unknown>, kind?: string) => Promise<any> };
 let ids = 0;
-function rig(o: { receiver?: ReceiverPort; before?: (dir: string) => void; writeEnded?: (p: string, v: unknown) => void; foldCase?: boolean; receiverOff?: () => string | null; keep?: Stage1cOptions["keep"] } = {}): Rig {
+function rig(o: { receiver?: ReceiverPort; before?: (dir: string) => void; writeEnded?: (p: string, v: unknown) => void; foldCase?: boolean; receiverOff?: () => string | null; keep?: Stage1cOptions["keep"]; extra?: Partial<Stage1cOptions> } = {}): Rig {
   const dir = tempDir("ab-1c-");
   const lists = join(dir, "config", "browser", "lists"), state = join(dir, "state");
   o.before?.(dir);
   const clock = new FakeClock(), rx = new FakeReceiver(), logs: string[] = [], evs: any[] = [];
-  const part = new Stage1c({ listsFolder: lists, stateFolder: state, receiver: o.receiver ?? rx, log: (l) => logs.push(l), clock, wall: () => 1000 + clock.t / 1000, writeEnded: o.writeEnded, ...(o.receiverOff ? { receiverOff: o.receiverOff } : {}), ...(o.keep ? { keep: o.keep } : {}) });
+  const part = new Stage1c({ listsFolder: lists, stateFolder: state, receiver: o.receiver ?? rx, log: (l) => logs.push(l), clock, wall: () => 1000 + clock.t / 1000, writeEnded: o.writeEnded, ...(o.receiverOff ? { receiverOff: o.receiverOff } : {}), ...(o.keep ? { keep: o.keep } : {}), ...o.extra });
   // The second part lists remote_scopes (the MCP part's while its carrier rule can run; stage 5 T4), so status gives remote (C12's feature rule).
   const svc = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part, { ops: {}, features: () => ["remote_scopes"] }], foldCase: o.foldCase });
   svc.attach((ev) => evs.push(ev));
@@ -538,7 +541,7 @@ test("lists_get: each list that has a file or that a live session uses, with its
   assert.deepEqual(s.lists, ["a.b", "c.d", "e.f", "no-repo"]);
 }));
 
-test("list_set takes address entries: a host to allow, an address to addresses in its canonical form, the cap; the file holds addresses only with one; lists_get gives them; no address reaches set_scopes, the model's line, the list copy, the start's sites or a log line", withRig(async (r) => {
+test("list_set takes address entries: a host to allow, an address to addresses in its canonical form, the cap; the file holds addresses only with one; lists_get gives them; with a receiver that lacks the feature addresses no address reaches set_scopes or the model's line; the list copy holds them; none reaches the start's sites or a log line", withRig(async (r) => {
   await setSessions(r, [W]);
   r.rx.connect();
   await settle();
@@ -551,7 +554,7 @@ test("list_set takes address entries: a host to allow, an address to addresses i
   assert.deepEqual(JSON.parse(readFileSync(join(r.lists, "a.b.json"), "utf8")), { allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"], repo: "a/b" });
   await settle();
   assert.deepEqual(r.rx.pushes().at(-1), { ...W_BODY, lists: { "a.b": ["x.com"] } });
-  assert.deepEqual(copyOf(r, "w"), { allow: ["x.com"] });
+  assert.deepEqual(copyOf(r, "w"), { allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"] }, "the copy of an ordinary session's scope holds its list's addresses");
   assert.ok(r.rx.lines.length > 0 && !JSON.stringify(r.rx.lines).includes("10.0.1.1") && !JSON.stringify(r.rx.lines).includes("fe80"), "no address in the model's line");
   assert.deepEqual([r.part.entriesOf("w"), r.part.useView("w").sites], [["x.com"], 1]);
   assert.deepEqual((await r.req("lists_get")).data.lists, [{ name: "a.b", repo: "a/b", allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"], sessions: ["w"], error: "" }]);
@@ -1194,3 +1197,92 @@ test("stage 5 T2 (Q7): a set_sessions that drops a remote item ends its scope as
   await setAll(r, [W], [remoteItem("box1/web-8")]);
   assert.deepEqual(r.rx.ends, ["box1/web-9"], "a snapshot that keeps an item ends nothing; a local session that a snapshot drops ends only at its session_ended");
 }));
+
+// ------------------------------------------------------------------ the addresses of a scope (C12, the scopes that get addresses)
+
+test("set_scopes and the model's line give addresses only to an ordinary local session's scope, from its list, and only while the receiver lists the feature addresses: never a job's scope, a remote item or unread-repo", withRig(async (r) => {
+  writeList(r, "a.b", { allow: ["a.example"], addresses: ["10.0.1.1", "::1"], repo: "a/b" });
+  writeList(r, "no-repo", { allow: ["n.example"], addresses: ["127.0.0.1"], repo: null });
+  writeList(r, "c.d", { allow: ["c.example"], repo: "c/d" });
+  r.rx.feats.add("addresses");
+  await r.req("set_sessions", { sessions: [W, sess("m", null), sess("u", "not a repo"), sess("v", "c/d")], remote: [{ scope: "box1/web-9", box: "box1", list: "a.b", mcp_token: null }], box: BOX });
+  r.rx.connect();
+  await settle();
+  const job = r.part.jobStarts("job-1", "jobs/linkedin.profile-pdf", ["linkedin.com"]);
+  await settle();
+  await job;
+  const body = r.rx.pushes().at(-1);
+  assert.deepEqual(Object.keys(body.scopes).sort(), ["box1/web-9", "jobs/linkedin.profile-pdf", "m", "u", "v", "w"]);
+  assert.deepEqual(body.addresses, { w: ["10.0.1.1", "::1"], m: ["127.0.0.1"] }, "the ordinary sessions' scopes whose list holds an address");
+  assert.deepEqual(r.rx.lines.at(-1)!.addresses, body.addresses, "the model's line holds the same addresses");
+  assert.equal(r.part.listsConfirmed(), true);
+}));
+
+test("the blanket scope is in no object of the main link, so its list's addresses never reach it", withRig(async (r) => {
+  writeList(r, "a.b", { allow: ["a.example"], addresses: ["10.0.1.1"], repo: "a/b" });
+  r.rx.feats.add("addresses");
+  await setSessions(r, [W, sess("bl")]);
+  r.rx.connect();
+  await settle();
+  const body = r.rx.pushes().at(-1);
+  assert.deepEqual([Object.keys(body.scopes), body.addresses], [["w"], { w: ["10.0.1.1"] }]);
+  assert.equal(copyOf(r, "bl"), null, "no copy of the service's for the blanket scope");
+}, { extra: { blanketScope: () => "bl" } }));
+
+test("without the receiver's feature addresses, or with no address on a scope's list, the object and the line hold no key addresses; a list change sends the addresses at once; an ended scope leaves the line's addresses", withRig(async (r) => {
+  writeList(r, "a.b", { allow: ["a.example"], repo: "a/b" });
+  await setSessions(r, [W, sess("w2")]);
+  r.rx.connect();
+  await settle();
+  assert.equal(Object.hasOwn(r.rx.pushes().at(-1), "addresses"), false, "no address on the list");
+  await r.req("list_set", { list: "a.b", add: ["10.0.1.1"], remove: [] });
+  await settle();
+  assert.equal(Object.hasOwn(r.rx.pushes().at(-1), "addresses"), false, "a receiver without the feature gets no key");
+  assert.equal(Object.hasOwn(r.rx.lines.at(-1)!, "addresses"), false, "and the model's line none");
+  // The same link's next hello lists the feature (a reload of the receiver): the next push holds the addresses.
+  r.rx.feats.add("addresses");
+  r.rx.connect();
+  await settle();
+  assert.deepEqual(r.rx.pushes().at(-1).addresses, { w: ["10.0.1.1"], w2: ["10.0.1.1"] });
+  assert.equal(r.part.listsConfirmed(), true);
+  await r.req("list_set", { list: "a.b", add: ["[::1]"], remove: [] });
+  await settle();
+  assert.deepEqual(r.rx.pushes().at(-1).addresses, { w: ["10.0.1.1", "::1"], w2: ["10.0.1.1", "::1"] }, "a list change goes at once");
+  assert.deepEqual(r.rx.lines.at(-1)!.addresses, { w: ["10.0.1.1", "::1"], w2: ["10.0.1.1", "::1"] });
+  // The line of a body from before an end drops the ended scope's addresses with its scope.
+  const before = r.rx.pushes().at(-1);
+  r.rx.mode = "hold";
+  await r.req("session_ended", { scope: "w2" });
+  const line = r.part.book.line(before, true);
+  assert.deepEqual([Object.keys(line.scopes), line.addresses], [["w"], { w: ["10.0.1.1", "::1"] }]);
+  await settle();
+  assert.deepEqual(r.rx.pushes().at(-1).addresses, { w: ["10.0.1.1", "::1"] });
+  r.rx.mode = "ok";
+  r.rx.requests.at(-1)!.resolve({ rules: 1, closed: 0, refused: 0 });
+  await settle();
+  await r.req("list_set", { list: "a.b", add: [], remove: ["10.0.1.1", "::1"] });
+  await settle();
+  assert.equal(Object.hasOwn(r.rx.pushes().at(-1), "addresses"), false, "no key once the list holds no address");
+}));
+
+test("the list copies: an ordinary session's scope gets {\"allow\",\"addresses\"} while its list holds an address, else {\"allow\"}; with repo profiles {\"allow\":[\"*\"],\"addresses\"}; unread-repo gets none; each list change calls listsChanged", async () => {
+  const changed: number[] = [];
+  let repo = false;
+  const r = rig({ extra: { repoMode: () => repo, listsChanged: () => changed.push(1) } });
+  try {
+    writeList(r, "a.b", { allow: ["a.example"], addresses: ["10.0.1.1"], repo: "a/b" });
+    writeList(r, "c.d", { allow: ["c.example"], repo: "c/d" });
+    await setSessions(r, [W, sess("v", "c/d"), sess("u", "not a repo")]);
+    assert.deepEqual([copyOf(r, "w"), copyOf(r, "v"), copyOf(r, "u")], [{ allow: ["a.example"], addresses: ["10.0.1.1"] }, { allow: ["c.example"] }, null]);
+    await r.req("list_set", { list: "c.d", add: ["192.168.1.254"], remove: [] });
+    assert.deepEqual(copyOf(r, "v"), { allow: ["c.example"], addresses: ["192.168.1.254"] });
+    assert.equal(changed.length, 1);
+    repo = true;
+    r.part.modeChanged();
+    assert.deepEqual([copyOf(r, "w"), copyOf(r, "v"), copyOf(r, "u")], [{ allow: ["*"], addresses: ["10.0.1.1"] }, { allow: ["*"], addresses: ["192.168.1.254"] }, { allow: ["*"] }]);
+    await r.req("list_set", { list: "a.b", add: [], remove: ["10.0.1.1"] });
+    assert.deepEqual(copyOf(r, "w"), { allow: ["*"] }, "no key once the list holds no address");
+    assert.equal(changed.length, 2);
+    assert.deepEqual([r.part.addressesOfScope("v"), r.part.addressesOfScope("u"), r.part.addressesOfScope("gone")], [["192.168.1.254"], [], []]);
+  } finally { r.done(); }
+});

@@ -7,7 +7,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { By } from "../control.ts";
 import type { ReceiverPort } from "../receiver.ts";
-import type { AllowlistLine } from "../lists/scopes.ts";
+import { RECEIVER_ADDRESSES, type AllowlistLine } from "../lists/scopes.ts";
 import { Carrier } from "../link/carrier.ts";
 import { LinkReceiverPort, NativeLink, NOT_CONNECTED_TEXT, type LinkPeerCheck } from "../link/link.ts";
 import { linkPeerCheck } from "../link/peer.ts";
@@ -145,10 +145,10 @@ export type ProfileRow = {
 };
 
 /**
- * A scope of the profile's set_scopes: a local scope with its session's roots, which gets "*"; in the profile `jobs` a
- * job's scope with its kind's list.
+ * A scope of the profile's set_scopes: a local scope with its session's roots, which gets "*", and the addresses of its
+ * list (C12, the scopes that get addresses); in the profile `jobs` a job's scope with its kind's list.
  */
-export type ProfileScope = { scope: string; roots: readonly Root[]; list?: { name: string; hosts: readonly string[] } };
+export type ProfileScope = { scope: string; roots: readonly Root[]; list?: { name: string; hosts: readonly string[] }; addresses?: readonly string[] };
 
 export type ProfilePort = ReceiverPort & { features(): ReadonlySet<string> };
 export type ProfileModelView = { notReady(): string | null; named(scope: string): boolean };
@@ -426,7 +426,11 @@ export class ProfilePart {
     }
     let exclude: string[] = [];
     try { exclude = [...(this.o.exclude?.() ?? [])]; } catch {}
-    return { lists: {}, scopes: Object.fromEntries(this.scopes.map((s) => [s.scope, "*"])), default: null, operator: "*", exclude };
+    const addresses: Record<string, string[]> = {};
+    let withAddresses = false;
+    try { withAddresses = this.o.port.features().has(RECEIVER_ADDRESSES); } catch {}
+    if (withAddresses) for (const s of this.scopes) if (s.addresses?.length) addresses[s.scope] = [...new Set(s.addresses)];
+    return { lists: {}, scopes: Object.fromEntries(this.scopes.map((s) => [s.scope, "*"])), default: null, operator: "*", exclude, ...(Object.keys(addresses).length ? { addresses } : {}) };
   }
 
   private line(body: Record<string, unknown>): AllowlistLine {
@@ -437,7 +441,8 @@ export class ProfilePart {
 
   /** The profile's scopes now, in the order of `sessions`: the next set_scopes and line name only them. */
   push(scopes: readonly ProfileScope[]): void {
-    this.scopes = scopes.map((s) => ({ scope: s.scope, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })), ...(s.list ? { list: { name: s.list.name, hosts: [...s.list.hosts] } } : {}) }));
+    this.scopes = scopes.map((s) => ({ scope: s.scope, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })), ...(s.list ? { list: { name: s.list.name, hosts: [...s.list.hosts] } } : {}),
+      ...(s.addresses?.length ? { addresses: [...s.addresses] } : {}) }));
     if (this.o.program) this.programItem();
     if (this.o.programHosts) void this.dropHosts();
     if (!this.o.port.isUp()) return;

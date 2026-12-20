@@ -28,6 +28,12 @@ export function isProfileKey(key: unknown): key is string {
 }
 
 /**
+ * A repo profile whose key is the list name of its scopes (`no-repo` or a repo's list): its scopes and its address proxy
+ * take that list's addresses (C12, the scopes that get addresses). The jobs profile, a program's and a travel's never do.
+ */
+export const listKey = (key: string): boolean => key === NO_REPO || repoListName(key);
+
+/**
  * A profile whose link gets the shape of stage 1c (C12, the jobs profile and the programs): its scopes with their own
  * lists, `default` null and no "*" scope, so a receiver without `repo_scopes` serves it.
  */

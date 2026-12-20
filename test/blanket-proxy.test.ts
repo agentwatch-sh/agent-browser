@@ -803,3 +803,50 @@ test("the blanket Chrome's flags, and the switches of chrome_args that it refuse
   assert.equal(proxySwitchRefusal(["-Proxy-Server=x"]), "the config's chrome_args hold --proxy-server, which would take the blanket Chrome past its address proxy", "the name, never the value");
   for (const a of ["--force-dark-mode", "--proxy-serverx=1", "proxy-server", "--lang=--proxy-server", "--disable-quic", "--host-resolver-rules=MAP * 1.2.3.4"]) assert.equal(proxySwitchRefusal([a]), null, a);
 });
+
+// C11, the repo profiles: a repo profile's proxy passes an IP literal that its list lists (`listed`), with no floor.
+test("a repo profile's listed addresses: a CONNECT to a listed IP literal passes with no range check and no check of the box's own addresses (also loopback and an own address); an unlisted private literal and a zone stay refused; a name that resolves to a listed address stays refused; a list change applies at the next connection; a proxy with no `listed` passes nothing new", async () => {
+  const listed = new Set(["127.0.0.1", "::1", "10.0.1.1", "63.141.248.173", "fe80::1"]);
+  const asked: string[] = [];
+  const r = await rig({ names: { "app.example": ["10.0.1.1"], "loop.example": ["127.0.0.1"] }, own: ["127.0.0.1", "::1", "63.141.248.173"],
+    extra: { prefix: "profile acme.web", listed: (a) => { asked.push(a); return listed.has(a); } } });
+  try {
+    for (const req of [byV4("127.0.0.1", 3000), byV4("10.0.1.1", 80), byV4("63.141.248.173", 8080), byV6("::1", 8080), byV6("0:0:0:0:0:0:0:1"), byName("127.0.0.1"), byName("[::1]"), byName("[0:0:0:0:0:0:0:1]")]) {
+      const x = await via(r, req);
+      assert.equal(x.reply[1], REPLY.ok, `${[...req]}`);
+      assert.equal(x.after, "hello", "the bytes pass");
+    }
+    assert.deepEqual(r.dials, ["127.0.0.1 3000", "10.0.1.1 80", "63.141.248.173 8080", "0:0:0:0:0:0:0:1 8080", "0:0:0:0:0:0:0:1 443", "127.0.0.1 443", "::1 443", "0:0:0:0:0:0:0:1 443"]);
+    assert.ok(asked.every((a) => [...listed].includes(a)), `the canonical form only: ${asked.join(" ")}`);
+    const refused = async (req: Buffer, line: string) => {
+      const before = r.logs.length, dials = r.dials.length;
+      const x = await via(r, req);
+      assert.equal(x.reply[1], REPLY.notAllowed, line);
+      assert.deepEqual(r.logs.slice(before), [`profile acme.web: the address proxy refused ${line}`]);
+      assert.equal(r.dials.length, dials, "no connect");
+    };
+    await refused(byV4("127.0.0.2"), "a connection to an IPv4 address: it is a loopback address");
+    await refused(byV4("192.168.1.1"), "a connection to an IPv4 address: it is a private address");
+    await refused(byV6("::ffff:10.0.1.1"), "a connection to an IPv6 address: it is a private address in an IPv6 form");
+    await refused(byName("fe80::1%25eth0"), "a connection to an IPv6 address: it is a link-local address");
+    assert.equal((await via(r, byName("[fe80::1]"))).reply[1], REPLY.ok, "the same address with no zone is listed");
+    const asks = asked.length;
+    await refused(byName("app.example"), "a connection to a name: it has a private address");
+    await refused(byName("loop.example"), "a connection to a name: it has a loopback address");
+    assert.equal(asked.length, asks, "a name's addresses never ask the list");
+    // A list change applies at the next connection.
+    listed.delete("10.0.1.1");
+    await refused(byV4("10.0.1.1"), "a connection to an IPv4 address: it is a private address");
+    listed.add("192.168.1.1");
+    assert.equal((await via(r, byV4("192.168.1.1"))).reply[1], REPLY.ok);
+  } finally { await r.close(); }
+  // The blanket's proxy (and a profile with no list: the jobs profile, a program's, a travel's) has no `listed`.
+  const b = await rig({ own: ["127.0.0.1", "::1"] });
+  try {
+    for (const req of [byV4("127.0.0.1"), byV4("10.0.1.1"), byV6("::1")]) assert.equal((await via(b, req)).reply[1], REPLY.notAllowed);
+    assert.deepEqual(b.dials, []);
+  } finally { await b.close(); }
+  // A `listed` that throws lists nothing.
+  const t = await rig({ extra: { prefix: "profile acme.web", listed: () => { throw new Error("the list cannot be read"); } } });
+  try { assert.equal((await via(t, byV4("10.0.1.1"))).reply[1], REPLY.notAllowed); } finally { await t.close(); }
+});

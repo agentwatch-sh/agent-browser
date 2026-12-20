@@ -26,7 +26,7 @@ import { errorKind, own } from "./lists/files.ts";
 import { normalizeRepo, UNREAD_LIST } from "./lists/hosts.ts";
 import { ListCopies } from "./lists/copies.ts";
 import { ListDamagedError, ListFiles, type ListInfo } from "./lists/lists.ts";
-import { EndedFile, listOfRow, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
+import { EndedFile, listOfRow, RECEIVER_ADDRESSES, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
 import { profileKey } from "./profiles/key.ts";
 import { PromptBook, type Blocked, type PromptEvent, type Recipient, type Target } from "./prompts/prompts.ts";
 import { boxCookie, checkBoxHosts, checkPayload, PayloadError, TooLargeError, type SignInState } from "./signin/payload.ts";
@@ -108,6 +108,8 @@ export type Stage1cOptions = {
   noRemote?: () => boolean;
   /** C12, the shared profile's write (unit/shared-keep.ts): its lock holds each import into the shared profile. */
   keep?: { sendImport<T>(f: () => Promise<T>): Promise<T>; lock<T>(f: () => Promise<T>): Promise<T> };
+  /** After each list change of list_set and prompt_allow: the repo profiles' set_scopes take the lists' addresses again. */
+  listsChanged?: () => void;
 };
 
 type C12Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token?: string | null };
@@ -157,6 +159,7 @@ export class Stage1c implements ServicePart {
   private readonly repoMode: () => boolean;
   private readonly noRemote: () => boolean;
   private readonly keep: NonNullable<Stage1cOptions["keep"]>;
+  private readonly listsChanged: () => void;
   /** C13: the row of each job that runs, by the job, and the wait of each job for a line that names its scope. */
   private readonly jobs = new Map<string, SessionRow>();
   private readonly jobWaits = new Map<string, { scope: string; named: () => void; down: (e: Error) => void }>();
@@ -170,6 +173,7 @@ export class Stage1c implements ServicePart {
     this.repoMode = o.repoMode ?? (() => false);
     this.noRemote = o.noRemote ?? (() => false);
     this.keep = o.keep ?? { sendImport: (f) => f(), lock: (f) => f() };
+    this.listsChanged = o.listsChanged ?? (() => {});
     this.clock = o.clock ?? REAL_CLOCK;
     this.receiver = o.receiver ?? NO_RECEIVER;
     this.files = new ListFiles(o.listsFolder);
@@ -217,7 +221,7 @@ export class Stage1c implements ServicePart {
     const blanket = this.blanketScope();
     this.book.setSessions(this.repoMode() ? [] : [...this.sessions.filter((s) => s.scope !== blanket).map(toRow), ...(this.noRemote() ? [] : this.remoteRows)]);
     if (this.receiver.isUp()) {
-      const t = this.book.ticket();
+      const t = this.ticket();
       if (t !== null && !isDeepStrictEqual(t.body, this.sentBody)) this.wake();
     }
     this.checkRoots();
@@ -282,10 +286,17 @@ export class Stage1c implements ServicePart {
 
   // ------------------------------------------------------------------ the push of set_scopes and the model's line
 
+  /** The main link's object of now: with the scopes' addresses only while the link's receiver has RECEIVER_ADDRESSES. */
+  private ticket(): Ticket | null {
+    let addresses = false;
+    try { addresses = this.receiver.features?.().has(RECEIVER_ADDRESSES) ?? false; } catch {}
+    return this.book.ticket({ addresses });
+  }
+
   /** The receiver of the current link confirmed the current object in time (for the Chrome unit's fail-closed watch). */
   listsConfirmed(): boolean {
     if (!this.receiver.isUp() || this.confirmedBody === null) return false;
-    const t = this.book.ticket();
+    const t = this.ticket();
     return t !== null && isDeepStrictEqual(t.body, this.confirmedBody);
   }
 
@@ -347,7 +358,7 @@ export class Stage1c implements ServicePart {
 
   private async pushOnce(): Promise<void> {
     if (!this.receiver.isUp()) return;
-    const ticket: Ticket | null = this.book.ticket();
+    const ticket: Ticket | null = this.ticket();
     if (ticket === null) return; // no complete set_sessions yet: no object goes (C4 rule 1)
     const hello = this.hello;
     const again = this.pruneRetrying && isDeepStrictEqual(ticket.body, this.confirmedBody);
@@ -374,7 +385,7 @@ export class Stage1c implements ServicePart {
     if (count("refused")) this.log(`lists: the receiver refused ${count("refused")} entries of the lists`);
     if (freed) this.wanted = true;
     else {
-      const now = this.book.ticket();
+      const now = this.ticket();
       if (now !== null && !isDeepStrictEqual(now.body, ticket.body)) this.wanted = true;
     }
     this.afterChange();
@@ -454,7 +465,7 @@ export class Stage1c implements ServicePart {
 
   /** Write the list copy of each scope that the current object names with a list that has a file, when it changed. */
   private syncCopies(): void {
-    const t = this.book.ticket();
+    const t = this.ticket();
     if (t === null) return;
     if (this.repoMode()) { this.syncStarCopies(); return; }
     // The blanket scope has no copy of the service's (board ab-4wh.3): the main object never names it.
@@ -468,28 +479,49 @@ export class Stage1c implements ServicePart {
       const name = own(t.body.scopes, scope);
       if (name === undefined || name === null || name === UNREAD_LIST || !this.files.exists(name)) { this.copies.remove(scope); this.written.delete(scope); }
     }
+    const rows = this.book.rows();
     for (const [scope, name] of Object.entries(t.body.scopes)) {
       if (scope === blanket) continue;
       // A list with no file has no copy: agent-browser's CLI refuses a session whose list has no site yet.
       if (name === null || name === UNREAD_LIST || !this.files.exists(name)) continue;
       const info = this.files.read(name);
-      const text = JSON.stringify(info.hosts);
+      const row = rows.get(scope);
+      const addresses = row !== undefined && row.list === undefined && row.hosts === undefined ? info.addresses : [];
+      const text = JSON.stringify([info.hosts, addresses]);
       if (this.written.get(scope) === text) continue;
-      if (this.copies.write(scope, info.hosts)) this.written.set(scope, text);
+      if (this.copies.write(scope, info.hosts, addresses)) this.written.set(scope, text);
     }
   }
 
-  /** With repo profiles (C12, the access): the copy of each local scope that one live session holds is {"allow":["*"]}. */
+  /**
+   * With repo profiles (C12, the access): the copy of each local scope that one live session holds is {"allow":["*"]},
+   * with the addresses of the scope's list (its profile's key) when it holds one.
+   */
   private syncStarCopies(): void {
     const count = new Map<string, number>();
     for (const s of this.sessions) count.set(s.scope, (count.get(s.scope) ?? 0) + 1);
     const want = new Set([...count].filter(([, n]) => n === 1).map(([scope]) => scope));
-    const star = JSON.stringify(["*"]);
     for (const scope of [...this.written.keys()]) if (!want.has(scope)) { this.copies.remove(scope); this.written.delete(scope); }
     for (const scope of want) {
-      if (this.written.get(scope) === star) continue;
-      if (this.copies.write(scope, ["*"])) this.written.set(scope, star);
+      const addresses = this.addressesOfScope(scope);
+      const text = JSON.stringify([["*"], addresses]);
+      if (this.written.get(scope) === text) continue;
+      if (this.copies.write(scope, ["*"], addresses)) this.written.set(scope, text);
     }
+  }
+
+  /**
+   * The addresses of the live local scope `scope` (C12, the scopes that get addresses): the addresses of its list, which
+   * is its profile's key; none for `unread-repo` and a scope that two live sessions share.
+   */
+  addressesOfScope(scope: string): string[] {
+    const key = this.profileOfScope(scope);
+    return key === null ? [] : this.listAddresses(key);
+  }
+
+  /** Read from the file at each call: a repo profile's address proxy takes a list change at its next connection. */
+  listAddresses(name: string): string[] {
+    try { return [...new Set(this.files.read(name).addresses)]; } catch { return []; }
   }
 
   private repoHint(name: string): string | null {
@@ -509,6 +541,7 @@ export class Stage1c implements ServicePart {
     this.log(`lists: list ${name} changed: ${r.allow.length} entries, ${r.addresses.length} addresses, ${r.refused.length} refused`);
     this.wake();
     this.afterChange();
+    try { this.listsChanged(); } catch (e) { this.log(`lists: the repo profiles did not take the list change (${(e as Error).name})`); }
     return { data: { allow: r.allow, addresses: r.addresses, refused: r.refused } };
   }
 
@@ -541,7 +574,7 @@ export class Stage1c implements ServicePart {
 
   /** A scope's list now: the list that the current object gives it (null: none, also the always empty unread-repo). */
   private targets(): (scope: string) => Target | null {
-    const t = this.book.ticket();
+    const t = this.ticket();
     const rows = this.book.rows();
     return (scope) => {
       if (t === null) return null;
@@ -747,7 +780,7 @@ export class Stage1c implements ServicePart {
    * sessions share, or a scope of no live session, never; and the scope's list (or null) with its number of sites.
    */
   useView(scope: string): { named: boolean; nameable: boolean; list: string | null; sites: number } {
-    const t = this.book.ticket();
+    const t = this.ticket();
     if (t === null) return { named: false, nameable: false, list: null, sites: 0 };
     if (Object.hasOwn(t.body.scopes, scope)) {
       // A list that the object names but does not hold is no list (C11, step 7).
@@ -763,7 +796,7 @@ export class Stage1c implements ServicePart {
   // ------------------------------------------------------------------ status
 
   status(): Record<string, unknown> {
-    const t = this.book.ticket();
+    const t = this.ticket();
     return {
       // mcp_token: whether the session's item has a fingerprint (C12, the token design); never the fingerprint.
       sessions: this.sessions.map((s) => ({ scope: s.scope, repo: s.repo, list: (t !== null ? own(t.body.scopes, s.scope) : null) ?? null, mcp_token: (s.mcp_token ?? null) !== null })),

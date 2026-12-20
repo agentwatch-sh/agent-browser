@@ -7645,7 +7645,7 @@ const TRAVEL_C12: { old: string; text: string }[] = [
   {"old": "A call that a remote token admitted never gets past the method's check 1 (C11): it sends", "text": "A call that a remote token admitted never gets past the method's check 1 (C11), unless its scope has a travel (C11, the travel): it sends"},
 ];
 /** A text of an earlier part as it is now: each old text of TRAVEL (and of TRAVEL_C12) reads as its new text. */
-const travelNow = (t: string) => [...TRAVEL, ...TRAVEL_C12, ...CARD_TRAVEL_C11].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+const travelNow = (t: string) => [...TRAVEL, ...TRAVEL_C12, ...CARD_TRAVEL_C11, ...ADDRESSES_C11].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 /** The new item of TRAVEL that starts with these words. */
 const travelItem = (start: string) => cardTravelC11(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
 /** In a flat new item of TRAVEL, the start of each sub-item (a " - " before a number is a minus). */
@@ -8031,4 +8031,30 @@ test("a program's scope: C11's earlier parts point to the new part exactly, and 
   const ses = part(C11, "The scope's session (the peer check;");
   for (const s of ["What a program that no agentwatch session started gets: the session's 403 (step 6)", "a command of `systemd-run --user` cannot connect",
     "The **walk** goes from the peer to its parent"]) assert.ok(says(ses, s), s);
+});
+
+// A scope's addresses (C4, the IP addresses of a list; C12, the scopes that get addresses): the changed texts of the repo
+// profiles' access item, exactly; the parts that pin their texts read them through travelNow.
+const ADDRESSES_C11: { old: string; text: string }[] = [
+  { old: "before any bridge request. The model makes no allow prompt, and the service makes none; the blocked-site page goes with the prompts (the design, 11.1). Each other rule of this file that reads the scope's list reads the class: the permission grants and the content settings, the host checks of the sign-in act and of type_secret, and the card payment's check 5.",
+    text: "before any bridge request. A host that one of the scope's addresses names (C12, the scopes that get addresses; the refusals, above) passes layer 1 and the class check, with no check of its address; the text stays for each other IP host, also an address of another scope. The model makes no allow prompt, and the service makes none; the blocked-site page goes with the prompts (the design, 11.1). Each other rule of this file that reads the scope's list reads the class: the permission grants and the content settings, the host checks of the sign-in act and of type_secret (which takes the scope's addresses too: type_secret, below), and the card payment's check 5." },
+  { old: "So a public name that resolves to a private address never reaches the box.",
+    text: "So a public name that resolves to a private address never reaches the box. The one more rule of a repo profile's proxy (`listed`): a `CONNECT` to an IP literal (brackets removed; a zone stays refused) that is, in its canonical form (C5), one of the addresses of the profile's list (its key, C12) passes with no range check and no check of the box's own addresses (the operator's choice: no floor, so also loopback and the box's own ports). The proxy reads the list at each connection, so a list change applies with no restart of Chrome. It never asks it for a name's addresses: a name that resolves to a listed address stays refused. The blanket Chrome's proxy, the jobs profile's, a program's and a travel's have no such rule." },
+];
+
+test("C11 states a scope's addresses: layer 1 and its paths, the class check of a repo profile, the address proxy's `listed` rule and type_secret's check 2; the act stays names only", () => {
+  for (const e of ADDRESSES_C11) assert.ok(!says(C11, e.old) || says(C11, e.text), `the old text is gone: ${e.old.slice(0, 80)}`);
+  sayAll(part(C11, "Refusals."), [
+    "The service's models apply the line's `addresses` by C4's rules, as the receiver applies them (the shared vector `test/vectors/scopes.json`, the cases marked `\"feature\":\"addresses\"`); the relay of the old path ignores the key.",
+    "So layer 1 passes it for `Page.navigate`, `Target.createTarget`, `Network.loadNetworkResource`, `Fetch.continueRequest`, the relay's navigation of a new tab after the hold and a job page's popup.",
+    "An IP host that no address of the scope names keeps the texts of the rows. A permission grant and the content settings stay names only.",
+  ]);
+  sayAll(part(C11, "The repo profiles (the per-repo profiles design, part 1; Linux)."), [
+    "A host that one of the scope's addresses names (C12, the scopes that get addresses; the refusals, above) passes layer 1 and the class check, with no check of its address; the text stays for each other IP host, also an address of another scope.",
+    "The one more rule of a repo profile's proxy (`listed`): a `CONNECT` to an IP literal (brackets removed; a zone stays refused) that is, in its canonical form (C5), one of the addresses of the profile's list (its key, C12) passes with no range check and no check of the box's own addresses (the operator's choice: no floor, so also loopback and the box's own ports).",
+    "It never asks it for a name's addresses: a name that resolves to a listed address stays refused. The blanket Chrome's proxy, the jobs profile's, a program's and a travel's have no such rule.",
+  ]);
+  sayAll(part(C11, "type_secret (the operator's decision of 2026-12-03)."), [
+    "Here a host that one of the scope's addresses names (C12, the scopes that get addresses) counts as covered too; the sign-in act's own checks stay names only.",
+  ]);
 });

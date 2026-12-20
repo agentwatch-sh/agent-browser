@@ -19,13 +19,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import type { CDPConnection } from "../src/cdp.ts";
+import { CDPConnection } from "../src/cdp.ts";
 import { CLOSE, NOT_READY, TAB_SCOPE_WAIT_MS } from "../src/relay/model.ts";
-import { offList } from "../src/relay/policy.ts";
+import { BLANKET_TEXT, offList } from "../src/relay/policy.ts";
 import * as scopes from "../src/relay/scopes.ts";
 import { covers, normalizeEntry, parseScopes, SCOPE } from "../src/relay/scopes.ts";
 import WebSocket from "ws";
-import { harness, leaseAnswer, leaseOption, LINE, plain, raw, until, type Harness } from "./fake-bridge.ts";
+import { FakeReceiver, harness, leaseAnswer, leaseOption, LINE, plain, raw, transportOf, until, type Harness } from "./fake-bridge.ts";
 
 const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-7972654/${name}.json`, import.meta.url), "utf8"));
 const scopesV = copy("scopes"), bridgeV = copy("bridge");
@@ -888,4 +888,126 @@ test("at a link up, a bridge.info that fails (timeout) is tried again a few time
       assert.ok(h.fake.sent("bridge.info").length <= 4, `at most 4 tries, not ${h.fake.sent("bridge.info").length}`);
     } finally { await h.close(); }
   }
+});
+
+// ------------------------------------------------------------------ a scope's addresses (C4, the IP addresses of a list)
+
+// The receiver 0.3.32's cases marked "feature": "addresses" of chrome-extension's test/vectors/scopes.json, as they read
+// on its branch of that receiver (not merged yet). The pin of the merged commit copies its vectors, and this test then
+// reads them there.
+const RECEIVER_ADDRESS_CASES: any[] = [
+  {"note":"A list-shaped object with addresses (C4, addresses; the operator's own case): a local scope that this object names with a list gets its addresses, IPv4 and IPv6 in the canonical form of C5; another scope of the same list gets none.","feature":"addresses","in":{"lists":{"home":["example.com"]},"scopes":{"md-lead":"home","md-two":"home"},"default":null,"operator":"*","addresses":{"md-lead":["10.0.1.1","127.0.0.1","::1","fd00::10:1"]}},"applies":{"lists":{"home":["example.com"]},"scopes":{"md-lead":"home","md-two":"home"},"default":null,"operator":"*","addresses":{"md-lead":["10.0.1.1","127.0.0.1","::1","fd00::10:1"]}},"refused":0,"listOf":{"md-lead":"home","md-two":"home"}},
+  {"note":"A key applies only for a local scope that this object's scopes names and that has a list in it (a list name of lists, or \"*\" that applies). Each other key counts 1, and 1 more for each entry of its array: a scope with null, a scope whose list is not in lists, a scope that scopes does not name (also when default gives it a list), a remote scope, a scope whose \"*\" fails closed, the key operator (the marked tabs never get addresses), and a name of no scope. The scopes, lists and default apply as before.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md","md-none":null,"md-gone":"nolist","linux/web-1":"md","md-star":"*"},"default":"md","addresses":{"md-lead":["10.0.1.1"],"md-none":["10.0.1.2"],"md-gone":["10.0.1.3","10.0.1.4"],"md-new":["10.0.1.5"],"linux/web-1":["10.0.1.6"],"md-star":["10.0.1.7"],"operator":["10.0.1.8"],"bad name":"10.0.1.9"}},"applies":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md","md-none":null,"md-gone":"nolist","linux/web-1":"md","md-star":null},"default":"md","operator":null,"addresses":{"md-lead":["10.0.1.1"]}},"refused":15,"listOf":{"md-lead":"md","md-new":"md","linux/web-1":"md","md-star":null}},
+  {"note":"A value applies only when it is an array of at most 32 entries, each once; else it counts 1, and 1 more for each entry of its array, and none applies for that scope. An entry that is not a canonical address (C5: normalizeAddress gives it back unchanged) is left out and counts 1; the other entries apply. An empty array applies as none.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":{"s-text":"md","s-33":"md","s-32":"md","s-twice":"md","s-mixed":"md","s-empty":"md"},"default":null,"addresses":{"s-text":"10.0.1.1","s-33":["10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5","10.0.0.6","10.0.0.7","10.0.0.8","10.0.0.9","10.0.0.10","10.0.0.11","10.0.0.12","10.0.0.13","10.0.0.14","10.0.0.15","10.0.0.16","10.0.0.17","10.0.0.18","10.0.0.19","10.0.0.20","10.0.0.21","10.0.0.22","10.0.0.23","10.0.0.24","10.0.0.25","10.0.0.26","10.0.0.27","10.0.0.28","10.0.0.29","10.0.0.30","10.0.0.31","10.0.0.32","10.0.0.33"],"s-32":["10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5","10.0.0.6","10.0.0.7","10.0.0.8","10.0.0.9","10.0.0.10","10.0.0.11","10.0.0.12","10.0.0.13","10.0.0.14","10.0.0.15","10.0.0.16","10.0.0.17","10.0.0.18","10.0.0.19","10.0.0.20","10.0.0.21","10.0.0.22","10.0.0.23","10.0.0.24","10.0.0.25","10.0.0.26","10.0.0.27","10.0.0.28","10.0.0.29","10.0.0.30","10.0.0.31","10.0.0.32"],"s-twice":["10.0.1.1","10.0.1.1"],"s-mixed":["10.0.1.1","[::1]","FE80::1","010.0.1.1","10.0.1.1:80","10.0.0.0/8","example.com",5,null,"fe80::1","::ffff:a00:101"],"s-empty":[]}},"applies":{"lists":{"md":["a.example"]},"scopes":{"s-text":"md","s-33":"md","s-32":"md","s-twice":"md","s-mixed":"md","s-empty":"md"},"default":null,"operator":null,"addresses":{"s-32":["10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5","10.0.0.6","10.0.0.7","10.0.0.8","10.0.0.9","10.0.0.10","10.0.0.11","10.0.0.12","10.0.0.13","10.0.0.14","10.0.0.15","10.0.0.16","10.0.0.17","10.0.0.18","10.0.0.19","10.0.0.20","10.0.0.21","10.0.0.22","10.0.0.23","10.0.0.24","10.0.0.25","10.0.0.26","10.0.0.27","10.0.0.28","10.0.0.29","10.0.0.30","10.0.0.31","10.0.0.32"],"s-mixed":["10.0.1.1","fe80::1","::ffff:a00:101"],"s-empty":[]}},"refused":46,"listOf":{"s-32":"md","s-mixed":"md"}},
+  {"note":"A repo-shaped object (C4, the repo profiles): a local scope with \"*\" takes addresses too; a value that is not an array counts 1.","feature":"addresses","in":{"lists":{},"scopes":{"web-1":"*","web-2":"*"},"default":null,"operator":"*","exclude":[],"addresses":{"web-1":["10.0.1.1","::1"],"web-2":"10.0.1.1"}},"applies":{"lists":{},"scopes":{"web-1":"*","web-2":"*"},"default":null,"operator":"*","addresses":{"web-1":["10.0.1.1","::1"]}},"refused":1,"listOf":{"web-1":"*","web-2":"*"}},
+  {"note":"A blanket-shaped object (the blanket Chrome's link) never applies addresses: the blanket stays public-only. Its key counts 1 and 1 for its entry.","feature":"addresses","in":{"lists":{},"scopes":{"blanket-1":"*"},"default":null,"addresses":{"blanket-1":["10.0.1.1"]}},"applies":{"lists":{},"scopes":{"blanket-1":"*"},"default":null,"operator":null,"addresses":{}},"refused":2,"listOf":{"blanket-1":"*"}},
+  {"note":"An addresses that is not an object counts 1, and none applies.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md"},"default":null,"addresses":["10.0.1.1"]},"applies":{"lists":{"md":["a.example"]},"scopes":{"md-lead":"md"},"default":null,"operator":null,"addresses":{}},"refused":1,"listOf":{"md-lead":"md"}},
+  {"note":"A scopes that is not an object names no scope, so each key of addresses counts (here 1 and 1 for its entry), beside the 1 of scopes.","feature":"addresses","in":{"lists":{"md":["a.example"]},"scopes":"md-lead","default":null,"addresses":{"md-lead":["10.0.1.1"]}},"applies":{"lists":{"md":["a.example"]},"scopes":{},"default":null,"operator":null,"addresses":{}},"refused":3,"listOf":{"md-lead":null}},
+];
+
+const omit = (o: Record<string, unknown>, k: string) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+
+test("the relay's parse of a line's addresses is the receiver's twin (its scopes.json cases of the feature addresses): what applies and the count in refused; without the option the key is ignored with no count", () => {
+  assert.equal(RECEIVER_ADDRESS_CASES.length, 7);
+  for (const v of RECEIVER_ADDRESS_CASES) {
+    assert.equal(v.feature, "addresses");
+    const opts = { remote: true, repo: repoLine(v) };
+    const s = parseScopes(v.in, { ...opts, addresses: true });
+    assert.deepEqual(Object.fromEntries(s.addresses), v.applies.addresses ?? {}, `addresses: ${v.note}`);
+    assert.deepEqual(Object.fromEntries(s.lists), v.applies.lists, `lists: ${v.note}`);
+    assert.deepEqual(Object.fromEntries(s.scopes), v.applies.scopes, `scopes: ${v.note}`);
+    assert.equal(s.refused, v.refused, `refused: ${v.note}`);
+    for (const [scope, list] of Object.entries(v.listOf ?? {})) assert.equal(s.listOf(scope), list, `the list of ${scope}: ${v.note}`);
+    for (const [scope, a] of Object.entries(v.applies.addresses ?? {})) assert.deepEqual(s.addressesOf(scope), a);
+    // Without the feature: as the object with no key addresses.
+    const plain = parseScopes(v.in, opts), bare = parseScopes(omit(v.in, "addresses"), opts);
+    assert.deepEqual([plain.addresses.size, plain.refused, Object.fromEntries(plain.scopes), Object.fromEntries(plain.lists)], [0, bare.refused, Object.fromEntries(bare.scopes), Object.fromEntries(bare.lists)], `no option: ${v.note}`);
+  }
+  // A remote scope never gets addresses, also in the service's model with remote scopes; a scope that default gives a list gets none.
+  const s = parseScopes({ lists: { md: ["a.example"] }, scopes: { "box/s": "md", lead: "md" }, default: "md", addresses: { "box/s": ["10.0.1.1"], lead: ["10.0.1.2"], other: ["10.0.1.3"] } }, { remote: true, namedOnly: true, addresses: true });
+  assert.deepEqual([Object.fromEntries(s.addresses), s.refused], [{ lead: ["10.0.1.2"] }, 4]);
+});
+
+/** Two scopes of one list; sa holds two addresses. */
+const ADDR = { t: "allowlist", lists: { a: ["a.example"] }, scopes: { sa: "a", sb: "a" }, default: null, addresses: { sa: ["10.0.1.1", "::1"] } };
+
+test("layer 1 with a scope's addresses: a tab of the scope opens each of them (exact match, every port, http and https), and only them; another scope of the same list, a relay without the option and a line without the key refuse them; a grant stays names only", async () => {
+  const h = await harness({ addresses: true });
+  try {
+    await h.ready(ADDR);
+    const a = await h.connect("sa"), b = await h.connect("sb");
+    const pa = await page(h, a), pb = await page(h, b);
+    const nav = (c: CDPConnection, sid: string, url: string) => failure(c.send("Page.navigate", { url }, sid));
+    for (const url of ["http://10.0.1.1/", "https://10.0.1.1:8443/admin?x=1", "http://user@10.0.1.1/", "http://0x0a000101/", "http://[::1]:8080/", "http://[0:0:0:0:0:0:0:1]/", "https://a.example/"])
+      assert.equal(await nav(a, pa.sessionId, url), "no error", url);
+    const before = h.fake.requests.length;
+    for (const [url, host] of [["http://10.0.1.10/", "10.0.1.10"], ["http://[::ffff:10.0.1.1]/", "[::ffff:a00:101]"], ["http://127.0.0.1/", "127.0.0.1"]])
+      assert.equal(await nav(a, pa.sessionId, url), `Not allowed: ${host} is not on the allowlist`, url);
+    assert.equal(await nav(b, pb.sessionId, "http://10.0.1.1/"), "Not allowed: 10.0.1.1 is not on the allowlist", "another scope of the same list");
+    assert.equal(await failure(b.send("Target.createTarget", { url: "http://10.0.1.1/" })), "Not allowed: 10.0.1.1 is not on the allowlist");
+    assert.equal(await failure(b.send("Network.loadNetworkResource", { frameId: "F2", url: "http://10.0.1.1/x" }, pb.sessionId)), "Not allowed: 10.0.1.1 is not on the allowlist");
+    assert.deepEqual(h.fake.requests.slice(before).filter((r: any) => r.op !== "daemon.blocked"), [], "no refused call reached Chrome");
+    assert.equal(await failure(a.send("Network.loadNetworkResource", { frameId: "F2", url: "http://10.0.1.1/v.mp4" }, pa.sessionId)), "no error");
+    const creates = h.fake.sent("windows.create").length;
+    await a.send("Target.createTarget", { url: "http://10.0.1.1:3000/" });
+    assert.equal(h.fake.sent("windows.create").length, creates + 1, "a new tab of the address");
+    // A permission grant stays names only; type_secret's port takes the scope's addresses, the act's port names only.
+    assert.equal(await failure(a.send("Browser.grantPermissions", { permissions: ["geolocation"], origin: "http://10.0.1.1" })), "Not allowed: 10.0.1.1 is not on the allowlist");
+    assert.deepEqual([h.relay.model.typePort().addresses("sa"), h.relay.model.typePort().addresses("sb")], [["10.0.1.1", "::1"], []]);
+    assert.deepEqual([Object.hasOwn(h.relay.model.actPort(), "addresses"), h.relay.model.actPort().entries("sa")], [false, ["a.example"]]);
+    // A line without the key: no address.
+    h.fake.line(omit(ADDR, "addresses"));
+    let m = "no error";
+    for (let i = 0; i < 200 && m === "no error"; i++) { m = await nav(a, pa.sessionId, "http://10.0.1.1/"); if (m === "no error") await sleep(5); }
+    assert.equal(m, "Not allowed: 10.0.1.1 is not on the allowlist");
+  } finally { await h.close(); }
+  const old = await harness();
+  try {
+    await old.ready(ADDR);
+    const a = await old.connect("sa");
+    const pa = await page(old, a);
+    assert.equal(await failure(a.send("Page.navigate", { url: "http://10.0.1.1/" }, pa.sessionId)), "Not allowed: 10.0.1.1 is not on the allowlist", "the relay of the old path ignores the key");
+  } finally { await old.close(); }
+});
+
+test("the relay's navigation of a new tab after the hold goes to the scope's address; a line that drops the address during the hold stops it", async () => {
+  const h = await harness({ addresses: true });
+  try {
+    await h.ready(ADDR);
+    const c = await h.connect("sa");
+    await c.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    let attached = c.waitForEvent("Target.attachedToTarget");
+    await c.send("Target.createTarget", { url: "http://10.0.1.1/x" });
+    let ev = await attached;
+    await c.send("Runtime.runIfWaitingForDebugger", {}, ev.sessionId);
+    await until(() => h.fake.sent("debugger.sendCommand", "Page.navigate").some((r) => r.args[2]?.url === "http://10.0.1.1/x"), "the new tab's navigation to the address");
+    attached = c.waitForEvent("Target.attachedToTarget");
+    await c.send("Target.createTarget", { url: "http://[::1]/y" });
+    ev = await attached;
+    h.fake.line(omit(ADDR, "addresses"));
+    await until(() => h.relay.model.refuse("sa") === null, "the new line");
+    await sleep(50);
+    await c.send("Runtime.runIfWaitingForDebugger", {}, ev.sessionId);
+    await sleep(100);
+    assert.ok(!h.fake.sent("debugger.sendCommand", "Page.navigate").some((r) => r.args[2]?.url === "http://[::1]/y"), "no navigation to an address that the scope lost");
+    assert.ok(h.logs.some((l) => /\[::1\] is not on the allowlist/.test(l)), h.logs.join("\n"));
+  } finally { await h.close(); }
+});
+
+test("the blanket stays public-only: a blanket line's addresses apply to no scope, and the blanket scope's tab gets the blanket text for the address", { timeout: 30_000 }, async () => {
+  const blanketFake = new FakeReceiver();
+  const h = await harness({ addresses: true, blanket: { transport: transportOf(blanketFake), scope: () => "bl" } } as any);
+  try {
+    await h.ready({ t: "allowlist", lists: { a: ["a.example"] }, scopes: { s1: "a" }, default: null });
+    blanketFake.line({ t: "link", up: true, version: "0.3.32" });
+    blanketFake.line({ t: "allowlist", lists: {}, scopes: { bl: "*" }, default: null, operator: null, exclude: [], addresses: { bl: ["10.0.1.1"] } });
+    await until(() => h.relay.blanketModel!.notReady() === null, "the blanket model to be ready");
+    const bl = await CDPConnection.connect(h.url("bl"));
+    try {
+      const m = await failure(bl.send("Target.createTarget", { url: "http://10.0.1.1/" }));
+      assert.equal(m, BLANKET_TEXT.notPublic("10.0.1.1"));
+      assert.equal(blanketFake.sent("windows.create").length, 0);
+      assert.ok(h.logs.some((l) => l.includes("blanket: relay: the allowlist line has 2 refused item(s)")), h.logs.join("\n"));
+    } finally { await bl.close(); }
+  } finally { blanketFake.input.end(); await h.close(); }
 });

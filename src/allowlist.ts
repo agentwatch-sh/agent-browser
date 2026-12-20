@@ -7,9 +7,16 @@
 // broad entry such as "google.com" covers every one of its subdomains, mail.google.com included.
 
 import { readFileSync } from "node:fs";
+import { addressHostCovers, canonicalAddress } from "./addresses.ts";
 import { NotAllowedError, UsageError } from "./errors.ts";
 import { ANY_HOST, publicHost } from "./host-class.ts";
 import { covers, normalizeEntry } from "./relay/scopes.ts";
+
+/**
+ * The mark of an address entry in a list that loadAllowlist gives: "=" and a canonical address (C5, an address entry).
+ * validateAllowlist refuses "=", so only the file's `addresses` makes such an entry.
+ */
+export const ADDRESS_MARK = "=";
 
 const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -32,13 +39,22 @@ export function validateAllowlist(entries: unknown, source = "allowlist"): strin
   });
 }
 
-/** Read `{ "allow": [...] }` from the consumer's file. */
+/**
+ * Read `{ "allow": [...], "addresses": [...] }` from the consumer's file: `addresses` is optional, an array of canonical
+ * IP addresses (C5), each of which covers exactly that address; anything else in it refuses the whole file. Each address
+ * comes back as ADDRESS_MARK and the address, after the hosts.
+ */
 export function loadAllowlist(file: string): string[] {
   let cfg: unknown;
   try { cfg = JSON.parse(readFileSync(file, "utf8")); }
   catch (e) { throw new UsageError(`cannot read the allowlist ${file}: ${(e as Error).message}`); }
-  return validateAllowlist((cfg as { allow?: unknown } | null)?.allow, file);
+  const allow = validateAllowlist((cfg as { allow?: unknown } | null)?.allow, file);
+  const addresses = cfg !== null && typeof cfg === "object" && Object.hasOwn(cfg, "addresses") ? (cfg as { addresses: unknown }).addresses : [];
+  if (!Array.isArray(addresses) || !addresses.every(canonicalAddress)) throw new UsageError(`${file}: "addresses" must be an array of IP addresses in their canonical form (no port, range, zone or brackets)`);
+  return [...allow, ...addresses.map((a) => `${ADDRESS_MARK}${a}`)];
 }
+
+const addressesIn = (allow: readonly string[]) => allow.filter((d) => d.startsWith(ADDRESS_MARK)).map((d) => d.slice(ADDRESS_MARK.length));
 
 export function isAllowedUrl(url: string, allow: readonly string[]): boolean {
   if (url === "about:blank") return true;
@@ -47,7 +63,7 @@ export function isAllowedUrl(url: string, allow: readonly string[]): boolean {
   if (u.protocol !== "https:" && u.protocol !== "http:") return false;
   const host = u.hostname.toLowerCase();
   // A blanket scope's "*" (validateAllowlist): every host of the class, never a local or IP host.
-  return allow.some((d) => (d === ANY_HOST ? publicHost(host) : host === d || host.endsWith("." + d)));
+  return allow.some((d) => (d === ANY_HOST ? publicHost(host) : d.startsWith(ADDRESS_MARK) ? addressHostCovers([d.slice(ADDRESS_MARK.length)], host) : host === d || host.endsWith("." + d)));
 }
 
 /**
@@ -65,7 +81,8 @@ export function guardCovers(host: string, allow: readonly string[]): boolean {
 /** Board ab-9au. */
 export function guardMatcher(allow: readonly string[]): (host: string) => boolean {
   const entries = allow.filter((d) => d === ANY_HOST || normalizeEntry(d) === d);
-  return (host) => covers(entries, host);
+  const addresses = addressesIn(allow);
+  return (host) => covers(entries, host) || addressHostCovers(addresses, host);
 }
 
 export function assertAllowedUrl(url: string, allow: readonly string[]): void {

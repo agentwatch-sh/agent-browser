@@ -127,6 +127,31 @@ test("a scope that moves to another profile: the old profile's line leaves it ou
   } finally { await r.close(); }
 });
 
+test("a scope's addresses in a profile's line (C4; C11, the repo profiles): the class check passes each listed address of the scope with no address check, also loopback; another scope of the profile, another IP host and a profile model of the old path keep the repo text", { timeout: 30_000 }, async () => {
+  const r = await rig({ addresses: true });
+  try {
+    await r.up(A, { ...repoLine(["a1", "a2"]), addresses: { a1: ["127.0.0.1", "::1"] } });
+    const a1 = await r.connect("a1"), a2 = await r.connect("a2");
+    for (const url of ["http://127.0.0.1:3000/", "https://127.0.0.1/", "http://[::1]:8080/x", "http://0x7f.1/"]) await a1.send("Target.createTarget", { url });
+    assert.equal(creates(r.fakes[A]), 4, "each listed address opens");
+    assert.ok(!r.checked.some((h) => h.includes("127.0.0.1") || h.includes("::1")), `no address check of a listed address: ${r.checked.join(" ")}`);
+    for (const [c, url, host] of [[a1, "http://127.0.0.2/", "127.0.0.2"], [a1, "http://localhost/", "localhost"], [a2, "http://127.0.0.1:3000/", "127.0.0.1"], [a2, "http://[::1]/", "[::1]"]] as const) {
+      const m = await refusal(c.send("Target.createTarget", { url }));
+      assert.ok(m.endsWith(REPO_TEXT.notPublic(host)), `${url}: ${m}`);
+    }
+    assert.equal(creates(r.fakes[A]), 4, "no refusal reached the profile's Chrome");
+    // A public name still goes through the address check.
+    await a1.send("Target.createTarget", { url: "https://news.example.org/" });
+    assert.ok(r.checked.includes("news.example.org"));
+  } finally { await r.close(); }
+  const old = await rig();
+  try {
+    await old.up(A, { ...repoLine(["a1"]), addresses: { a1: ["127.0.0.1"] } });
+    const a1 = await old.connect("a1");
+    assert.ok((await refusal(a1.send("Target.createTarget", { url: "http://127.0.0.1/" }))).endsWith(REPO_TEXT.notPublic("127.0.0.1")), "a relay without the option ignores the key");
+  } finally { await old.close(); }
+});
+
 test("a scope of a profile opens a public host; layer 1 refuses localhost, an IP literal, a name of the box and a name with a private address with the repo text, with no prompt; the blanket texts do not apply", { timeout: 30_000 }, async () => {
   const r = await rig();
   try {

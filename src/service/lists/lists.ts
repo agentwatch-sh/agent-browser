@@ -16,7 +16,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { addressOrNull, listNameFor, normalizeHost, normalizeListEntry, normalizeRepo, SCOPE, EntryError } from "./hosts.ts";
+import { addressOrNull, listNameFor, MAX_ADDRESSES, normalizeHost, normalizeListEntry, normalizeRepo, SCOPE, EntryError } from "./hosts.ts";
 import { parseJsonBytes, writeJson } from "./files.ts";
 
 /** The error of a list file that is not JSON, not an object, or whose `allow` is not a list. */
@@ -27,8 +27,7 @@ export const OTHER_REPO_TEXT = "the list file names another repo; that repo is l
 export const SKIPPED_ONE_TEXT = "1 entry of the list is not a valid host name and is left out";
 export const SKIPPED_MANY_TEXT = "{count} entries of the list are not valid host names and are left out";
 export const skippedText = (count: number) => (count === 1 ? SKIPPED_ONE_TEXT : SKIPPED_MANY_TEXT.replace("{count}", String(count)));
-/** A list holds at most this many addresses (test/vectors/addresses.json, `cap`). */
-export const MAX_ADDRESSES = 32;
+export { MAX_ADDRESSES };
 /** The reason of each address of a change beyond MAX_ADDRESSES (the vectors' `capReason`). */
 export const ADDRESS_CAP_REASON = "a list takes at most 32 addresses";
 /** The error of a list file whose `addresses` is not a list or holds more than MAX_ADDRESSES entries: its hosts still apply. */
@@ -39,8 +38,8 @@ export const ADDRESS_SKIPPED_MANY_TEXT = "{count} addresses of the list are not 
 export const addressSkippedText = (count: number) => (count === 1 ? ADDRESS_SKIPPED_ONE_TEXT : ADDRESS_SKIPPED_MANY_TEXT.replace("{count}", String(count)));
 
 /**
- * One list as it applies: its name, its repo, its normalized hosts, its canonical addresses and its error ("" when it
- * has none). No address reaches set_scopes, a list copy or a check yet: `addresses` is stored and shown only.
+ * One list as it applies: its name, its repo, its normalized hosts, its canonical addresses (sorted, each once, at most
+ * MAX_ADDRESSES) and its error ("" when it has none).
  */
 export type ListInfo = { name: string; repo: string | null; hosts: string[]; addresses: string[]; error: string };
 /** An entry of `add` that the list rules refused, with the operator's own input and the reason. */

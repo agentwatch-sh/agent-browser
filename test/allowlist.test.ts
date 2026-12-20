@@ -3,9 +3,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isAllowedUrl, loadAllowlist, validateAllowlist } from "../src/allowlist.ts";
+import { addressCovers, addressHostCovers } from "../src/addresses.ts";
+import { ADDRESS_MARK, assertNavigationUrl, guardMatcher, isAllowedUrl, loadAllowlist, validateAllowlist } from "../src/allowlist.ts";
 import { NotAllowedError } from "../src/errors.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -69,3 +70,58 @@ test("a refusal names only the host, never the full URL", () => {
   assert.equal(e.message, "refusing: bank.example.com is not on the allowlist");
   assert.equal(e.code, "not_allowed");
 });
+
+const addressesV = JSON.parse(readFileSync(new URL("./vectors/addresses.json", import.meta.url), "utf8"));
+
+test("the address rule's match (test/vectors/addresses.json, match): an address covers exactly its own http(s) host, every port, any user name", () => {
+  assert.ok(addressesV.match.length >= 12);
+  for (const v of addressesV.match) {
+    assert.equal(addressCovers(v.addresses, v.url), v.covers, `${v.url} ${JSON.stringify(v.addresses)}`);
+    let host = "";
+    try { host = new URL(v.url).hostname; } catch {}
+    if (/^https?:/.test(v.url)) assert.equal(addressHostCovers(v.addresses, host), v.covers, `the host of ${v.url}`);
+  }
+});
+
+test("the allowlist file's addresses: an optional array of canonical addresses, each covering exactly that address (the vectors' match) in isAllowedUrl, guardMatcher and assertNavigationUrl; anything else refuses the whole file", () => {
+  const dir = tempDir("ab-allow-addr-");
+  try {
+    const file = join(dir, "sites.json");
+    writeFileSync(file, JSON.stringify({ allow: ["suno.com"], addresses: ["10.0.1.1", "::1"] }));
+    const allow = loadAllowlist(file);
+    assert.deepEqual(allow, ["suno.com", `${ADDRESS_MARK}10.0.1.1`, `${ADDRESS_MARK}::1`]);
+    for (const v of addressesV.match) {
+      const list = loadOne(dir, { allow: ["suno.com"], addresses: v.addresses });
+      assert.equal(isAllowedUrl(v.url, list), v.covers, `isAllowedUrl ${v.url}`);
+      let host = "";
+      try { host = new URL(v.url).hostname; } catch {}
+      if (/^https?:/.test(v.url) && !v.url.includes("example.com")) assert.equal(guardMatcher(list)(host), v.covers, `guardMatcher ${v.url}`);
+    }
+    assert.ok(isAllowedUrl("https://suno.com/", allow) && isAllowedUrl("http://[::1]:8080/x", allow) && isAllowedUrl("https://10.0.1.1:8443/", allow));
+    assert.ok(!isAllowedUrl("http://10.0.1.2/", allow) && !isAllowedUrl("http://127.0.0.1/", allow) && !isAllowedUrl("http://x.10.0.1.1/", allow));
+    assert.doesNotThrow(() => assertNavigationUrl("http://10.0.1.1/", allow));
+    assert.throws(() => assertNavigationUrl("http://10.0.1.2/", allow), NotAllowedError);
+    const guard = guardMatcher(allow);
+    assert.deepEqual([guard("suno.com"), guard("10.0.1.1"), guard("[::1]"), guard("10.0.1.2"), guard("1.1")], [true, true, true, false, false]);
+    // A repo profile's copy: "*" and its addresses; the class still refuses every other IP host.
+    const star = loadOne(dir, { allow: ["*"], addresses: ["127.0.0.1"] });
+    assert.deepEqual(star, ["*", `${ADDRESS_MARK}127.0.0.1`]);
+    assert.ok(isAllowedUrl("http://127.0.0.1:3000/", star) && isAllowedUrl("https://example.org/", star) && !isAllowedUrl("http://127.0.0.2/", star) && !isAllowedUrl("http://localhost/", star));
+    assert.deepEqual([guardMatcher(star)("127.0.0.1"), guardMatcher(star)("example.org"), guardMatcher(star)("10.0.0.1")], [true, true, false]);
+    // No key, and an empty array: no address.
+    assert.deepEqual(loadOne(dir, { allow: ["suno.com"] }), ["suno.com"]);
+    assert.deepEqual(loadOne(dir, { allow: ["suno.com"], addresses: [] }), ["suno.com"]);
+    for (const bad of ["10.0.1.1", null, {}, [5], ["010.0.1.1"], ["[::1]"], ["FE80::1"], ["10.0.1.1:80"], ["10.0.0.0/8"], ["fe80::1%eth0"], ["example.com"], ["10.0.1.1", "x"]]) {
+      writeFileSync(file, JSON.stringify({ allow: ["suno.com"], addresses: bad }));
+      assert.throws(() => loadAllowlist(file), /"addresses" must be an array of IP addresses/, JSON.stringify(bad));
+    }
+    // The library's own array takes no mark: only the file's addresses make an address entry.
+    assert.throws(() => validateAllowlist([`${ADDRESS_MARK}10.0.1.1`]), /allowlist/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+function loadOne(dir: string, body: unknown): string[] {
+  const file = join(dir, "one.json");
+  writeFileSync(file, JSON.stringify(body));
+  return loadAllowlist(file);
+}
