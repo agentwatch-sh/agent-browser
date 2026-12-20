@@ -93,7 +93,7 @@ extension back.
 | The native link (host manifest, wrapper, Node, the agent-browser build, `link.sock`) | read on the Mac | all present; not the cause |
 | agentwatch's cleanup of old agent-browser builds at its restart (12:02Z) | agentwatch's prune (`agentwatch/tools/install.py`, `_prune_agent_browser`) keeps the pinned build that the service runs; the build was present | not the cause |
 | A Node upgrade under the running service | the Homebrew Node folders | unchanged since 2026-11-09; not the cause |
-| The new receiver package (0.3.15) and its folder swap at the same start | Chrome indexed the new folder's rulesets at the failed start | Chrome read the folder; **not tested alone** (a patch update with a new package reset nothing on 2026-12-14; a major version with a new package at once is not tested) |
+| The new receiver package (0.3.15) and its folder swap at the same start | Chrome indexed the new folder's rulesets at the failed start | Chrome read the folder; **not tested alone** (a patch update with a new package reset nothing on 2026-12-14; a new package at a start under an unchanged Chrome version has no read of these keys) |
 | The Chrome update 157 -> 158 | the reset time is the first 158 start of the agent profile; the 2026-11-03 research saw a "Load unpacked" extension lost in 3 of 3 `update` runs on the Mac, while relaunches under one version kept it | **most likely cause; not replayable** (the Mac has no Chrome 157 binary now) |
 
 The 2026-11-03 `update` runs differ from this case: they changed the channel too (stable 156.0.8078.80 to Beta
