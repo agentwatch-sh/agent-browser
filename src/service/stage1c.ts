@@ -43,7 +43,6 @@ export const PUSH_RETRY_MS = 10_000;
 /** launch_check's refusal (today's launch_refusal): the caller is often an agent, so it names no stop or start (I2). */
 export const LAUNCH_HELD_TEXT = "A session named {name} ended a moment ago, and the agent browser could not record it ({error}). Choose another name, or wait until the agent browser confirms its lists.";
 export const SCOPES_ERROR_TEXT = "the agent extension did not confirm the lists: {error}";
-/** The operator's sentence after SCOPES_ERROR_TEXT when the refused object held `addresses` (C12, the address entries). */
 export const SCOPES_ADDRESSES_TEXT = "The update held IP address rules.";
 export const LISTS_FOLDER_TEXT = "the folder of the lists cannot be read ({kind}); every list applies as empty";
 export const UNREAD_TEXT = "the repo of the session's launch folder cannot be read yet; its list is empty until it can";
@@ -110,7 +109,7 @@ export type Stage1cOptions = {
   noRemote?: () => boolean;
   /** C12, the shared profile's write (unit/shared-keep.ts): its lock holds each import into the shared profile. */
   keep?: { sendImport<T>(f: () => Promise<T>): Promise<T>; lock<T>(f: () => Promise<T>): Promise<T> };
-  /** After each list change of list_set and prompt_allow: the repo profiles' set_scopes take the lists' addresses again. */
+  /** Also at prompt_allow's change, which goes through list_set's. */
   listsChanged?: () => void;
 };
 
@@ -288,7 +287,6 @@ export class Stage1c implements ServicePart {
 
   // ------------------------------------------------------------------ the push of set_scopes and the model's line
 
-  /** The main link's object of now: with the scopes' addresses only while the link's receiver has RECEIVER_ADDRESSES. */
   private ticket(): Ticket | null {
     let addresses = false;
     try { addresses = this.receiver.features?.().has(RECEIVER_ADDRESSES) ?? false; } catch {}
@@ -497,10 +495,7 @@ export class Stage1c implements ServicePart {
     }
   }
 
-  /**
-   * With repo profiles (C12, the access): the copy of each local scope that one live session holds is {"allow":["*"]},
-   * with the addresses of the scope's list (its profile's key) when it holds one.
-   */
+  /** With repo profiles (C12, the access): the copy of each local scope that one live session holds is {"allow":["*"]}. */
   private syncStarCopies(): void {
     const count = new Map<string, number>();
     for (const s of this.sessions) count.set(s.scope, (count.get(s.scope) ?? 0) + 1);
@@ -514,10 +509,7 @@ export class Stage1c implements ServicePart {
     }
   }
 
-  /**
-   * The addresses of the live local scope `scope` (C12, the scopes that get addresses): the addresses of its list, which
-   * is its profile's key; none for `unread-repo` and a scope that two live sessions share.
-   */
+  /** None for `unread-repo` and for a scope that two live sessions share: they have no profile key (profileOfScope). */
   addressesOfScope(scope: string): string[] {
     const key = this.profileOfScope(scope);
     return key === null ? [] : this.listAddresses(key);
@@ -798,7 +790,6 @@ export class Stage1c implements ServicePart {
     return { named: false, nameable: true, list, sites: list === UNREAD_LIST ? 0 : this.files.read(list).hosts.length + this.addressSites(scope, list) };
   }
 
-  /** The number of the list `list`'s addresses that `scope` gets: only a live local session's scope gets any. */
   private addressSites(scope: string, list: string): number {
     const row = this.book.rows().get(scope);
     return row === undefined || row.list !== undefined || row.hosts !== undefined || list === UNREAD_LIST ? 0 : this.listAddresses(list).length;

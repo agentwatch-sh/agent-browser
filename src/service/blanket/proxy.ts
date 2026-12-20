@@ -529,7 +529,7 @@ export class AddressProxy {
 
   // ------------------------------------------------------------------ the rule
 
-  /** `literal` (no brackets) is one of the profile's listed addresses; a zone never is. A `listed` that throws lists none. */
+  /** A zone is never listed; a `listed` that throws lists none. */
   private listedLiteral(literal: string): boolean {
     if (!this.o.listed || literal.includes("%")) return false;
     const address = addressOrNull(literal);

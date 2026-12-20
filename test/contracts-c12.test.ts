@@ -5298,6 +5298,8 @@ const UPDATE_START: { file: string; why: string; old: string; text: string }[] =
 const updateStartNow = (t: string) => [...UPDATE_START, ...ADDRESSES_C12].reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 /** A scope's addresses (C12, the address entries): the repo profiles' access item gives the list copy's key. */
 const ADDRESSES_C12: { old: string; text: string }[] = [
+  { old: "for each profile whose last start failed, until that profile's next start, or the next `config` that changes the way.",
+    text: "for each profile whose last start failed, until that profile's next start, or the next `config` that changes the way. When the receiver refused items of the start's object and that object held `addresses`, the sentence is followed by \"The update held IP address rules.\" (the address entries, above)." },
   { old: "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`.",
     text: "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`, and as `{\"allow\":[\"*\"],\"addresses\":[<address>...]}` while the scope's list holds an address (the address entries, above)." },
 ];

@@ -1320,3 +1320,18 @@ test("a refusal of an object that held addresses: the operator's text names the 
   }
   assert.equal(SCOPES_ADDRESSES_TEXT, "The update held IP address rules.");
 });
+
+test("prompt_allow goes through list_set's change, so it calls listsChanged too (the repo profiles push again)", async () => {
+  const changed: string[] = [];
+  const r = rig({ extra: { listsChanged: () => changed.push("changed") } });
+  try {
+    await blockedRig(r);
+    r.rx.events.blocked({ host: "login.example", scope: "worker", from: null });
+    const [p] = (await r.req("prompts_get")).data.prompts;
+    const before = changed.length;
+    await r.req("prompt_allow", { prompt: p.id, host: "login.example", list: "a.b" });
+    assert.equal(changed.length, before + 1);
+    await r.req("prompt_allow", { prompt: p.id, host: "login.example", list: "a.b" });
+    assert.equal(changed.length, before + 1, "a prompt that is gone changes no list");
+  } finally { r.done(); }
+});

@@ -13,7 +13,7 @@ import { LinkReceiverPort, NativeLink, NOT_CONNECTED_TEXT, type LinkPeerCheck } 
 import { linkPeerCheck } from "../link/peer.ts";
 import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
 import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, isoOf, USE_RETRY_MS, useFailed } from "../unit/part.ts";
-import { PUSH_RETRY_MS } from "../stage1c.ts";
+import { PUSH_RETRY_MS, SCOPES_ADDRESSES_TEXT } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
 import { PROFILE_NOT_READY, type RelayTransport } from "../../relay/endpoint.ts";
@@ -335,6 +335,7 @@ export class ProfilePart {
   private scopes: ProfileScope[] = [];
   private stateNow: ProfileState = "stopped";
   private failure = "";
+  private failureHeld = false;
   /** The answer of the last failed start and its time: the requests of USE_RETRY_MS get it at once. */
   private failed: { answer: string; at: number } | null = null;
   /** C12: one `stopped` start_failed for a run of failed starts, until a start works. */
@@ -350,6 +351,7 @@ export class ProfilePart {
   private confirmed: Record<string, unknown> | null = null;
   private lastLine = "";
   private refusedBy = 0;
+  private refusedHeld = false;
   private resend: ReturnType<typeof setTimeout> | null = null;
   private hello = 0;
   private starting: Promise<string | HeldAnswer | null> | null = null;
@@ -468,6 +470,7 @@ export class ProfilePart {
     const refused = Number.isSafeInteger(data?.refused) ? (data.refused as number) : 0;
     if (refused !== 0 && !listShaped(this.key)) {
       this.refusedBy = refused;
+      this.refusedHeld = Object.hasOwn(body, "addresses");
       this.o.log(`profile ${this.key}: the extension refused ${refused} item(s) of the scopes' object; the scopes are not confirmed`);
       this.resendLater();
       return;
@@ -633,11 +636,12 @@ export class ProfilePart {
     await this.stopFor(quiet ? "travel" : "idle");
   }
 
-  private fail(reason: string, answer = useFailed(reason)): string {
+  private fail(reason: string, answer = useFailed(reason), held = false): string {
     this.o.log(`profile ${this.key}: the start failed: ${reason}`);
     if (this.quietStart) return answer;
     this.stateNow = "failed";
     this.failure = reason;
+    this.failureHeld = held;
     this.failed = { answer, at: this.clock() };
     if (!this.failTold) { this.failTold = true; this.stoppedEvent("start_failed", null); }
     return answer;
@@ -781,7 +785,7 @@ export class ProfilePart {
     const readyEnd = this.clock() + (this.o.readyWaitMs ?? PROFILE_READY_WAIT_MS);
     while (still() && !this.ready() && this.refusedBy === 0 && chrome.running() && this.clock() < readyEnd) await this.sleep(50);
     if (!still()) return null;
-    if (this.refusedBy !== 0) { const t = this.fail(PROFILE_TEXT.refused(this.refusedBy)); await stopIt(); return t; }
+    if (this.refusedBy !== 0) { const t = this.fail(PROFILE_TEXT.refused(this.refusedBy), undefined, this.refusedHeld); await stopIt(); return t; }
     if (!this.ready()) { const t = this.fail(chrome.running() ? PROFILE_TEXT.noConfirm : PROFILE_TEXT.exited); await stopIt(); return t; }
     this.stateNow = "ready";
     this.keepAt = this.clock();
@@ -1178,7 +1182,10 @@ export class ProfilePart {
   // ------------------------------------------------------------------ status
 
   /** The operator's sentence of a failed last start, until the next start. */
-  note(): string | null { return this.stateNow === "failed" && this.failure ? PROFILE_TEXT.operatorFailed(this.key, this.failure) : null; }
+  note(): string | null {
+    if (this.stateNow !== "failed" || !this.failure) return null;
+    return PROFILE_TEXT.operatorFailed(this.key, this.failure) + (this.failureHeld ? ` ${SCOPES_ADDRESSES_TEXT}` : "");
+  }
 
   /** C12, a row's `last_use`. */
   private lastUseOf(): string | null {

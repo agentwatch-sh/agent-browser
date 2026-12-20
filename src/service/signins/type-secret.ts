@@ -43,7 +43,6 @@ export type TypeClick = (a: { element?: string; target: string }) => Promise<{ o
 export interface TypeModelPort {
   notReady(): string | null;
   entries(scope: string): readonly string[] | null;
-  /** The scope's addresses (C4): the host check takes each of them, exactly. */
   addresses?(scope: string): readonly string[];
   call<T = any>(op: string, args?: unknown[], o?: { wait?: number }): Promise<T>;
   inputLock<T>(fn: () => Promise<T>): Promise<T>;

@@ -57,7 +57,6 @@ export function addressOrNull(input: unknown): string | null {
   try { return normalizeAddress(input); } catch { return null; }
 }
 
-/** `e` is an address in its canonical form (the rule gives it back unchanged). */
 export const canonicalAddress = (e: unknown): e is string => typeof e === "string" && addressOrNull(e) === e;
 
 /**

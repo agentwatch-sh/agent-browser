@@ -362,7 +362,6 @@ export class RepoProfilesPart implements ServicePart {
   /** The programs' scopes changed apart from a set_sessions (C12, the programs: a removal's end). */
   programsChanged(): void { this.push(); }
 
-  /** A list changed (C12, the scopes that get addresses): each profile's set_scopes takes its scopes' addresses again. */
   listsChanged(): void { this.push(); }
 
   /** The answer comes when the profile jobs is ready with the job's scope: its receiver's ok, and the model's line that names it. */
