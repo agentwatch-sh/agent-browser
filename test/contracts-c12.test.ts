@@ -12,6 +12,7 @@ import { hostOrNull } from "../src/service/lists/hosts.ts";
 import { ADDRESS_CAP_REASON, ADDRESS_SKIPPED_MANY_TEXT, ADDRESS_SKIPPED_ONE_TEXT, ADDRESSES_DAMAGED_TEXT, MAX_ADDRESSES } from "../src/service/lists/lists.ts";
 import { RECEIVER_ADDRESSES } from "../src/service/lists/scopes.ts";
 import { SCOPES_ADDRESSES_TEXT } from "../src/service/stage1c.ts";
+import { addressesMarked } from "../src/service/control.ts";
 import { checkBoxHosts } from "../src/service/signin/payload.ts";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -141,6 +142,9 @@ const FIELD_RULES: FieldRule[] = [
   // The token design (board ab-v16.94.10; this stage, board ab-v16.94.5): the fingerprint of each session's connection token, never the token.
   ["`mcp_token` (of an item of `sessions` or of `remote`) is `null` or 64 lowercase hex digits: the fingerprint of the session's connection token, the lowercase hex SHA-256 of the token's ASCII bytes (the connection tokens, below). It is never the token itself.",
     (f, v) => (f === "sessions" || f === "remote" ? Array.isArray(v) && v.every((x: any) => !isObj(x) || fingerprintOrNull(x.mcp_token)) : null)],
+  // The mark (C12, the mark): the shape step takes every value of a session's `addresses`, so the rule checks nothing.
+  ["`addresses` of an item of `sessions` (the mark, in the part of stage 1c, below) is optional, and the shape step refuses no value of it, unlike `blanket`: with no key or with `true` the item has no mark, and with `false` or any other value (a string, a number, `null`, a list or an object) the item is marked, so a value that the service does not know fails closed.",
+    () => null],
   ["One fingerprint appears at most once in a snapshot (in `sessions` and `remote` together). One scope appears at most once in `sessions`, and one remote scope at most once in `remote` (stage 5): the daemon sends no item for a launch name that two live sessions have, so neither of them gets a list or a token. To a service whose hello lists `context_roots`, the daemon sends their roots in `context_roots` (above). The daemon sends `session_ended` for a launch name only when the last live session of that name ends: when one of two live sessions of a name ends, its next snapshot names the survivor with the survivor's own `lifetime_id` and an `mcp_token` that is the fingerprint of the token that the daemon minted at the survivor's own launch, or `null` when it minted none then (a session launched while the name was shared has none, so agentwatch writes no MCP entry for it: its client sends no `Authorization` header and gets the first 401 of C11's step 7, and only a request with a bearer gets the second 401). An item with `\"lifetime_id\":null` has `\"mcp_token\":null`. A snapshot that breaks one of these rules gets `bad request`, and the service keeps its old snapshot.",
     () => null, (req, fields) => !fields.includes("sessions") || snapshotFits(req)],
   ["`enabled` and `control` are booleans; `chrome_bin` is a string or `null`; `chrome_args` is a list of strings.",
@@ -1256,6 +1260,31 @@ test("C12 states the address entries of a list: the file's key, list_set's routi
   assert.deepEqual(r7b.res.data.addresses, [], "r7b empties the addresses");
   const at = (id: string) => control.requests.findIndex((v: any) => v.req.id === id);
   assert.ok(at("r7") < at("r7a") && at("r7a") < at("r7b") && at("r7b") < at("r8"), "r7a and r7b run between r7 and r8, so r8's list is r7's");
+});
+
+// The mark (agentwatch's lead confirmed it on 2026-12-20): a session that agentwatch marks gets no IP address, per scope
+// in the shared profile and profile-wide in a repo profile; the moment a marked session starts is stated from the code.
+test("C12 states the mark: the set_sessions row, the field rule (any value, fail closed), the marked scope's paths, per scope in the shared profile and profile-wide in a repo profile, the push at its change, the start of a marked session, and agentwatch's issue-triage sessions; the code reads the mark so", () => {
+  const P = part(C12, "The lists, the scopes, the prompts and the sign-ins (stage 1c).");
+  assert.ok(says(table(C12, "| Op | Fields | What the service does, and its answer's `data` |").get("set_sessions")![1], "An item of `sessions` can carry `addresses`, the mark of a session that gets no IP address (the field rules; the mark, in the part of stage 1c, below)."), "the set_sessions row");
+  sayAll(P, [
+    "An item of `set_sessions`' `sessions` can carry `addresses`: with no key or with `true` its scope gets addresses as above, and with `false` or any other value its scope is marked (the field rules, above).",
+    "A marked scope gets no address anywhere: none in `set_scopes`' `addresses`, none in the model's allowlist line, none in its list copy and none for type_secret, and its sites (the start needs a site, and the MCP path's step 8) are its hosts only.",
+    "agentwatch sends `\"addresses\": false` for each issue-triage session, which works on untrusted issue text.",
+    "In the shared profile the mark acts on the marked scope only: another scope of the same list keeps its addresses.",
+    "In a repo profile the mark acts on the whole profile: one Chrome serves every session of the repo, so its address proxy cannot tell the marked session's connections from the others'.",
+    "While a live session of the profile is marked, no scope of that profile gets addresses: the profile's `set_scopes` and its model's line hold no `addresses`, no list copy of its scopes holds one, type_secret takes none, and the profile's address proxy lists no address (C11, the address proxy's `listed`).",
+    "When no live session of the profile is marked any more (its `session_ended`, a `set_sessions` that drops it, or one that drops its mark), the profile's next push gives its scopes their addresses again, and the proxy lists them again at its next connection.",
+    "A `set_sessions` or a `session_ended` that changes the mark sends each object that it changes again: the shared link's object, or the object of the marked session's repo profile.",
+    "From the `set_sessions` on, the profile's address proxy refuses each new `CONNECT` to the address by its address rule alone: an address of a private, loopback or link-local range, or of the box's own interfaces (a public address passes the proxy as any IP literal does, and only the receiver and the relay refuse it).",
+    "The receiver applies it: its closing rule closes each tab of the profile whose host is the address (a scope's `\"*\"` covers the public host class only, and no scope has the address now), its guard sends a later navigation to the address away, its rules of the address go, and it removes the service workers, as for a list that loses an entry (C4, C5).",
+    "After the receiver's ok in time the model's line holds no `addresses`, so layer 1 refuses a client's call that loads the address, and type_secret refuses a record of it.",
+    "A connection that the proxy opened before the `set_sessions` stays open until one of its sides ends it: the proxy judges a connection only at its `CONNECT`.",
+  ]);
+  for (const [v, marked] of [[undefined, false], [true, false], [false, true], ["true", true], [1, true], [null, true], [[], true], [{}, true]] as const) {
+    const item = v === undefined ? { scope: "s" } : { scope: "s", addresses: v };
+    assert.equal(addressesMarked(item), marked, `the code's mark of ${JSON.stringify(v)}`);
+  }
 });
 
 test("C12 states the ops of stage 1b part 2 (board ab-v16.94.9): sender and its data, extension_version, the agent package, the native link, the receiver port, the model and the watch; the values are the code's", async () => {
@@ -5301,7 +5330,7 @@ const ADDRESSES_C12: { old: string; text: string }[] = [
   { old: "for each profile whose last start failed, until that profile's next start, or the next `config` that changes the way.",
     text: "for each profile whose last start failed, until that profile's next start, or the next `config` that changes the way. When the receiver refused items of the start's object and that object held `addresses`, the sentence is followed by \"The update held IP address rules.\" (the address entries, above)." },
   { old: "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`.",
-    text: "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`, and as `{\"allow\":[\"*\"],\"addresses\":[<address>...]}` while the scope's list holds an address (the address entries, above)." },
+    text: "It writes each local scope's list copy as `{\"allow\":[\"*\"]}`, and as `{\"allow\":[\"*\"],\"addresses\":[<address>...]}` while the scope's list holds an address and no live session of its profile is marked (the address entries, above)." },
 ];
 
 test("a start after a Chrome update on the Mac: C12 says each text of UPDATE_START exactly, each old text is gone, no `Last Version` and no version condition in the quiet start; no board ID", () => {
