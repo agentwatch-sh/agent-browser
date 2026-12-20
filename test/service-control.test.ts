@@ -797,6 +797,29 @@ test("the fake's own rules: a start in the state off sends the vectors' first re
   } finally { await d.close(); }
 });
 
+test("the fake's list_set and lists_get have the service's address entries: the routing, the canonical form, a refused spelling, the cap and the removal; prompt_allow answers as list_set does; the status's lists are names", async () => {
+  const d = await openDoor(new FakeService({ agentDoor: AGENT_DOOR }));
+  try {
+    const { c } = await hello(d.path);
+    const op = { kind: "operator", user: "ann", via: "web" };
+    const own = { kind: "daemon", user: "ann", via: "daemon" };
+    const more = Array.from({ length: 31 }, (_, i) => `10.0.2.${i + 1}`);
+    c.send({ t: "req", id: "1", op: "list_set", by: op, list: "owner-repo", add: ["b.example", "10.0.1.1", "[FE80::1]", "010.0.1.1", ...more], remove: ["old.example"] });
+    const a = await c.answer("1");
+    assert.deepEqual([a.data.allow, a.data.addresses.length, a.data.addresses.slice(0, 2), a.data.addresses.at(-1)], [["a.example", "b.example"], 32, ["10.0.1.1", "10.0.2.1"], "fe80::1"]);
+    assert.deepEqual(a.data.refused, [{ entry: "010.0.1.1", reason: "write the address as four decimal numbers with no leading zero" }, { entry: "10.0.2.31", reason: "a list takes at most 32 addresses" }]);
+    c.send({ t: "req", id: "2", op: "list_set", by: op, list: "owner-repo", add: [], remove: ["[fe80::1]", ...more, "bad entry"] });
+    assert.deepEqual((await c.answer("2")).data, { allow: ["a.example", "b.example"], addresses: ["10.0.1.1"], refused: [] });
+    c.send({ t: "req", id: "3", op: "lists_get", by: own });
+    assert.deepEqual((await c.answer("3")).data.lists, [{ name: "owner-repo", repo: "owner/repo", allow: ["a.example", "b.example"], addresses: ["10.0.1.1"], sessions: [], error: "" }]);
+    c.send({ t: "req", id: "4", op: "prompt_allow", by: op, prompt: "p1", host: "login.example", list: "owner-repo" });
+    assert.deepEqual((await c.answer("4")).data, { allow: ["a.example", "b.example", "login.example"], addresses: ["10.0.1.1"], refused: [] });
+    c.send({ t: "req", id: "5", op: "status", by: own });
+    assert.deepEqual((await c.answer("5")).data.lists, ["owner-repo"]);
+    c.end();
+  } finally { await d.close(); }
+});
+
 test("the fake follows the start and the stop by use where C12 says it does (board ab-v16.94.11): its config takes idle_stop_minutes by the service's rule, its status gives it, and it runs no stop by use (a test sends stopped idle on its standard input)", async () => {
   const d = await openDoor(new FakeService({}));
   try {

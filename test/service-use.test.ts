@@ -1037,7 +1037,7 @@ test("C12's start needs a site, on the agent door: a session whose list is empty
       assert.ok(events.some((e) => e.ev === "prompt" && e.state === "open" && e.host === "off.example" && e.list === "owner.repo"), `${what}: the prompt event`);
       // The operator's allow makes the list's file with the host as its first site.
       const allow = await x.state.handle({ t: "req", id: "a", op: "prompt_allow", by: OPERATOR, prompt: prompts[0].id, host: "off.example", list: "owner.repo" } as any) as any;
-      assert.deepEqual(allow, { data: { allow: ["off.example"], refused: [] } }, what);
+      assert.deepEqual(allow, { data: { allow: ["off.example"], addresses: [], refused: [] } }, what);
       const file = JSON.parse(readFileSync(join(x.dir, "lists", "owner.repo.json"), "utf8"));
       assert.deepEqual(file, { allow: ["off.example"], repo: "owner/repo" }, `${what}: the list's file`);
       // After the push and its confirm, the host passes (a covered host).

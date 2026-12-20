@@ -53,6 +53,7 @@
      "a.example",
      "old.example"
     ],
+    "addresses": [],
     "error": ""
    }
   ],
@@ -540,7 +541,7 @@
    }
   },
   {
-   "note": "lists_get: each list with its repo, its entries, the scopes that use it and its read error, and the old single list",
+   "note": "lists_get: each list with its repo, its entries, its address entries (addresses, [] for a list with none), the scopes that use it and its read error, and the old single list",
    "req": {
     "t": "req",
     "id": "q2",
@@ -564,6 +565,7 @@
         "a.example",
         "old.example"
        ],
+       "addresses": [],
        "sessions": [
         "web-1",
         "web-2"
@@ -778,12 +780,183 @@
       "a.example",
       "example.com"
      ],
+     "addresses": [],
      "refused": [
       {
        "entry": "https://bad/x",
        "reason": "paste the host only"
       }
      ]
+    }
+   }
+  },
+  {
+   "note": "list_set with address entries (the vectors' addresses.json): an address goes to addresses in its canonical form ([::1] is ::1), each once and sorted as text; an address that is not in its canonical spelling is refused with its reason; a list holds at most 32 addresses, so the 33rd is refused with the cap's reason; the hosts stay as they are; a removal that is not on the list is ignored",
+   "req": {
+    "t": "req",
+    "id": "r7a",
+    "op": "list_set",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "list": "owner-repo",
+    "add": [
+     "10.0.1.1",
+     "[::1]",
+     "010.0.1.1",
+     "10.0.1.2",
+     "10.0.1.3",
+     "10.0.1.4",
+     "10.0.1.5",
+     "10.0.1.6",
+     "10.0.1.7",
+     "10.0.1.8",
+     "10.0.1.9",
+     "10.0.1.10",
+     "10.0.1.11",
+     "10.0.1.12",
+     "10.0.1.13",
+     "10.0.1.14",
+     "10.0.1.15",
+     "10.0.1.16",
+     "10.0.1.17",
+     "10.0.1.18",
+     "10.0.1.19",
+     "10.0.1.20",
+     "10.0.1.21",
+     "10.0.1.22",
+     "10.0.1.23",
+     "10.0.1.24",
+     "10.0.1.25",
+     "10.0.1.26",
+     "10.0.1.27",
+     "10.0.1.28",
+     "10.0.1.29",
+     "10.0.1.30",
+     "10.0.1.31",
+     "10.0.1.32"
+    ],
+    "remove": [
+     "10.9.9.9"
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "r7a",
+    "ok": true,
+    "data": {
+     "allow": [
+      "a.example",
+      "example.com"
+     ],
+     "addresses": [
+      "10.0.1.1",
+      "10.0.1.10",
+      "10.0.1.11",
+      "10.0.1.12",
+      "10.0.1.13",
+      "10.0.1.14",
+      "10.0.1.15",
+      "10.0.1.16",
+      "10.0.1.17",
+      "10.0.1.18",
+      "10.0.1.19",
+      "10.0.1.2",
+      "10.0.1.20",
+      "10.0.1.21",
+      "10.0.1.22",
+      "10.0.1.23",
+      "10.0.1.24",
+      "10.0.1.25",
+      "10.0.1.26",
+      "10.0.1.27",
+      "10.0.1.28",
+      "10.0.1.29",
+      "10.0.1.3",
+      "10.0.1.30",
+      "10.0.1.31",
+      "10.0.1.4",
+      "10.0.1.5",
+      "10.0.1.6",
+      "10.0.1.7",
+      "10.0.1.8",
+      "10.0.1.9",
+      "::1"
+     ],
+     "refused": [
+      {
+       "entry": "010.0.1.1",
+       "reason": "write the address as four decimal numbers with no leading zero"
+      },
+      {
+       "entry": "10.0.1.32",
+       "reason": "a list takes at most 32 addresses"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "note": "list_set removes address entries by the same rule ([::1] removes ::1): the list holds no address again, so its file has no key addresses",
+   "req": {
+    "t": "req",
+    "id": "r7b",
+    "op": "list_set",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "list": "owner-repo",
+    "add": [],
+    "remove": [
+     "[::1]",
+     "10.0.1.1",
+     "10.0.1.10",
+     "10.0.1.11",
+     "10.0.1.12",
+     "10.0.1.13",
+     "10.0.1.14",
+     "10.0.1.15",
+     "10.0.1.16",
+     "10.0.1.17",
+     "10.0.1.18",
+     "10.0.1.19",
+     "10.0.1.2",
+     "10.0.1.20",
+     "10.0.1.21",
+     "10.0.1.22",
+     "10.0.1.23",
+     "10.0.1.24",
+     "10.0.1.25",
+     "10.0.1.26",
+     "10.0.1.27",
+     "10.0.1.28",
+     "10.0.1.29",
+     "10.0.1.3",
+     "10.0.1.30",
+     "10.0.1.31",
+     "10.0.1.4",
+     "10.0.1.5",
+     "10.0.1.6",
+     "10.0.1.7",
+     "10.0.1.8",
+     "10.0.1.9"
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "r7b",
+    "ok": true,
+    "data": {
+     "allow": [
+      "a.example",
+      "example.com"
+     ],
+     "addresses": [],
+     "refused": []
     }
    }
   },
@@ -812,6 +985,7 @@
       "example.com",
       "login.example"
      ],
+     "addresses": [],
      "refused": []
     }
    }

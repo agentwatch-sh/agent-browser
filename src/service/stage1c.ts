@@ -113,7 +113,7 @@ export type Stage1cOptions = {
 type C12Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token?: string | null };
 /** A remote item of C12's set_sessions (stage 5): `<box>/<session>`, its box, the list of its grant, its fingerprint. */
 type C12Remote = { scope: string; box: string; list: string; mcp_token: string | null };
-type ListView = { name: string; repo: string | null; allow: string[]; sessions: string[]; error: string };
+type ListView = { name: string; repo: string | null; allow: string[]; addresses: string[]; sessions: string[]; error: string };
 
 export class Stage1c implements ServicePart {
   readonly ops: Readonly<Record<string, (req: Req) => Answer | Promise<Answer>>>;
@@ -499,17 +499,17 @@ export class Stage1c implements ServicePart {
 
   private listSet(name: string, add: string[], remove: string[]): Answer {
     if (name === UNREAD_LIST) return { error: UNREAD_LIST_ERROR };
-    let r: { allow: string[]; refused: { entry: string; reason: string }[] };
+    let r: { allow: string[]; addresses: string[]; refused: { entry: string; reason: string }[] };
     try { r = this.files.change(name, add, remove, this.repoHint(name)); }
     catch (e) {
       if (e instanceof ListDamagedError) return { error: LIST_DAMAGED_ERROR.replace("{name}", () => name) };
       this.log(`lists: list ${name} cannot be written (${errorKind(e)})`);
       return { error: LIST_WRITE_ERROR.replace("{name}", () => name).replace("{kind}", () => errorKind(e)) };
     }
-    this.log(`lists: list ${name} changed: ${r.allow.length} entries, ${r.refused.length} refused`);
+    this.log(`lists: list ${name} changed: ${r.allow.length} entries, ${r.addresses.length} addresses, ${r.refused.length} refused`);
     this.wake();
     this.afterChange();
-    return { data: { allow: r.allow, refused: r.refused } };
+    return { data: { allow: r.allow, addresses: r.addresses, refused: r.refused } };
   }
 
   /** The lists: each list that has a file and each list that a live session uses, and the folder's error (or ""). */
@@ -528,11 +528,11 @@ export class Stage1c implements ServicePart {
     const out: ListView[] = [];
     for (const name of [...new Set([...infos.keys(), ...users.keys()])].sort()) {
       if (name === UNREAD_LIST) {
-        if (users.has(name)) out.push({ name, repo: null, allow: [], sessions: [...users.get(name)!].sort(), error: UNREAD_TEXT });
+        if (users.has(name)) out.push({ name, repo: null, allow: [], addresses: [], sessions: [...users.get(name)!].sort(), error: UNREAD_TEXT });
         continue;
       }
       const info = infos.get(name) ?? this.files.read(name);
-      out.push({ name, repo: info.repo ?? repos.get(name) ?? null, allow: [...info.hosts], sessions: [...(users.get(name) ?? [])].sort(), error: info.error });
+      out.push({ name, repo: info.repo ?? repos.get(name) ?? null, allow: [...info.hosts], addresses: [...info.addresses], sessions: [...(users.get(name) ?? [])].sort(), error: info.error });
     }
     return { lists: out, folderError };
   }
