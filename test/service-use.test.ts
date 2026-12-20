@@ -2359,3 +2359,14 @@ test("scope_uses: a refused upgrade (a scope with no site, control off) adds no 
   assert.equal(off.status, 503);
   assert.deepEqual(usesOf(x), {});
 });
+
+test("C12's start needs a site: a list's addresses count as its sites, so a session whose list holds only an address is no list with no site: its upgrade while Chrome is off starts Chrome", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: {} });
+  writeFileSync(join(x.dir, "lists", "owner.repo.json"), JSON.stringify({ allow: [], addresses: ["10.0.1.1"], repo: "owner/repo" }));
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
+  assert.deepEqual(s1c.useView("web-1"), { named: true, nameable: true, list: "owner.repo", sites: 1 }, "the address is a site");
+  const r = await raw(x.url("web-1"));
+  assert.deepEqual([r.ws ? 101 : r.status, starts(x)], [101, 1], `no 503 of a list with no site: ${r.body}`);
+  r.ws?.close();
+});

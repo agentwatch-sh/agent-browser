@@ -727,12 +727,14 @@ export class Model {
   }
 
   /**
-   * The MCP path's step 8 (C11, from stage 1d): the number of sites of `scope`'s list, or null when the last line does not
-   * name the scope or gives it no list (the no-list 503 of steps 5 and 7 before the upgrade).
+   * The MCP path's step 8 (C11, from stage 1d): the number of sites of `scope`'s list, its hosts and its addresses (C12,
+   * the start needs a site), or null when the last line does not name the scope or gives it no list (the no-list 503 of
+   * steps 5 and 7 before the upgrade).
    */
   sitesOf(scope: string): number | null {
     if (!this.named(scope) || this.noList(scope)) return null;
-    return this.entriesOf(scope)?.length ?? null;
+    const entries = this.entriesOf(scope);
+    return entries === null ? null : entries.length + this.addressesOf(scope).length;
   }
 
   /** The entries of a scope's list in the last allowlist line, or null for a scope with no list. */

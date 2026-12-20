@@ -1095,3 +1095,39 @@ test("a repo profile's restart while PageFetch moves its window off the screen: 
   assert.deepEqual(ownOps(st.fresh.shim.fr, st.fresh.mark, 50, 51), [], "no op of the fetch on the new link");
   assert.deepEqual(later, ["fetch_end"]);
 });
+
+// C11, the repo profiles: a repo profile's address proxy on Linux takes the addresses of its list (`listed`), read at each
+// connection: a CONNECT to a listed loopback literal passes to a local server, an unlisted one is refused.
+test("a repo profile's address proxy on Linux passes an IP literal of its list's addresses (also loopback), read at each connection, and refuses one that the list does not hold", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const { createServer } = await import("node:net");
+  const server = createServer((c) => { c.on("error", () => {}); c.end("hello"); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.after(() => new Promise<void>((r) => server.close(() => r())));
+  const local = (server.address() as { port: number }).port;
+  const x = await svc(t);
+  writeFileSync(join(x.dir, "lists", `${A}.json`), JSON.stringify({ allow: [], addresses: ["127.0.0.1"], repo: "acme/web" }));
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  await a1.close();
+  const flag = x.onProfile(x.profileOf(A))!.argv.find((a) => a.startsWith("--proxy-server=socks5://127.0.0.1:"))!;
+  const port = Number(flag.slice(flag.lastIndexOf(":") + 1));
+  const via = (ip: number[]) => new Promise<number[]>((resolve) => {
+    const s = connect(port, "127.0.0.1");
+    let got = Buffer.alloc(0);
+    s.on("error", () => resolve([...got]));
+    const timer = setTimeout(() => s.destroy(), 10_000);
+    s.on("data", (d: Buffer) => { got = Buffer.concat([got, d]); });
+    s.on("close", () => { clearTimeout(timer); resolve([...got]); });
+    s.once("connect", () => s.write(Buffer.from([5, 1, 0, 5, 1, 0, 1, ...ip, local >> 8, local & 255])));
+  });
+  const ok = await via([127, 0, 0, 1]);
+  assert.deepEqual(ok.slice(0, 4), [5, 0, 5, 0], `the listed literal passes: ${ok}`);
+  assert.equal(Buffer.from(ok.slice(12)).toString(), "hello");
+  const no = await via([127, 0, 0, 2]);
+  assert.deepEqual(no.slice(0, 4), [5, 0, 5, 2], `an unlisted loopback literal is refused: ${no}`);
+  writeFileSync(join(x.dir, "lists", `${A}.json`), JSON.stringify({ allow: [], repo: "acme/web" }));
+  const gone = await via([127, 0, 0, 1]);
+  assert.deepEqual(gone.slice(0, 4), [5, 0, 5, 2], `the list change applies at the next connection: ${gone}`);
+  assert.ok(x.logs.includes(`profile ${A}: the address proxy refused a connection to an IPv4 address: it is a loopback address`), x.logs.filter((l) => l.includes("address proxy")).join("\n"));
+});

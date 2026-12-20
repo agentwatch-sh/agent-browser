@@ -16,7 +16,7 @@ import { STAGE_1B1_OPS } from "../src/service/unit/part.ts";
 import { STAGE_1E1_OPS } from "../src/service/signins/part.ts";
 import { LEASE_OPS } from "../src/service/lease.ts";
 import { NO_RECEIVER, ReceiverError, type ReceiverEvents, type ReceiverPort } from "../src/service/receiver.ts";
-import { AGENT_LISTS_WAIT, DISMISS_WRITE_ERROR, IMPORT_WAIT_MS, LAUNCH_HELD_TEXT, LIST_DAMAGED_ERROR, LISTS_FOLDER_TEXT, PUSH_RETRY_MS, SCOPES_ERROR_TEXT, SET_SCOPES_WAIT_MS, Stage1c, STAGE_1C_OPS, UNREAD_LIST_ERROR, UNREAD_TEXT, type Clock, type Stage1cOptions } from "../src/service/stage1c.ts";
+import { AGENT_LISTS_WAIT, SCOPES_ADDRESSES_TEXT, DISMISS_WRITE_ERROR, IMPORT_WAIT_MS, LAUNCH_HELD_TEXT, LIST_DAMAGED_ERROR, LISTS_FOLDER_TEXT, PUSH_RETRY_MS, SCOPES_ERROR_TEXT, SET_SCOPES_WAIT_MS, Stage1c, STAGE_1C_OPS, UNREAD_LIST_ERROR, UNREAD_TEXT, type Clock, type Stage1cOptions } from "../src/service/stage1c.ts";
 import { ADDRESS_CAP_REASON, ADDRESSES_DAMAGED_TEXT, addressSkippedText, DAMAGED_TEXT } from "../src/service/lists/lists.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { RECEIVER_MISSING_TEXT, RECEIVER_OFF_SEND_TEXT, RECEIVER_WAIT_MS } from "../src/service/signin/send-text.ts";
@@ -541,7 +541,7 @@ test("lists_get: each list that has a file or that a live session uses, with its
   assert.deepEqual(s.lists, ["a.b", "c.d", "e.f", "no-repo"]);
 }));
 
-test("list_set takes address entries: a host to allow, an address to addresses in its canonical form, the cap; the file holds addresses only with one; lists_get gives them; with a receiver that lacks the feature addresses no address reaches set_scopes or the model's line; the list copy holds them; none reaches the start's sites or a log line", withRig(async (r) => {
+test("list_set takes address entries: a host to allow, an address to addresses in its canonical form, the cap; the file holds addresses only with one; lists_get gives them; with a receiver that lacks the feature addresses no address reaches set_scopes or the model's line; the list copy holds them and the start's sites count them; none reaches a log line", withRig(async (r) => {
   await setSessions(r, [W]);
   r.rx.connect();
   await settle();
@@ -556,7 +556,7 @@ test("list_set takes address entries: a host to allow, an address to addresses i
   assert.deepEqual(r.rx.pushes().at(-1), { ...W_BODY, lists: { "a.b": ["x.com"] } });
   assert.deepEqual(copyOf(r, "w"), { allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"] }, "the copy of an ordinary session's scope holds its list's addresses");
   assert.ok(r.rx.lines.length > 0 && !JSON.stringify(r.rx.lines).includes("10.0.1.1") && !JSON.stringify(r.rx.lines).includes("fe80"), "no address in the model's line");
-  assert.deepEqual([r.part.entriesOf("w"), r.part.useView("w").sites], [["x.com"], 1]);
+  assert.deepEqual([r.part.entriesOf("w"), r.part.useView("w").sites], [["x.com"], 3], "a list's addresses count as its sites (C12, the start needs a site)");
   assert.deepEqual((await r.req("lists_get")).data.lists, [{ name: "a.b", repo: "a/b", allow: ["x.com"], addresses: ["10.0.1.1", "fe80::1"], sessions: ["w"], error: "" }]);
   assert.deepEqual((await status(r)).lists, ["a.b"], "the status's lists: the names only");
   const more = Array.from({ length: 31 }, (_, i) => `10.0.2.${i + 1}`);
@@ -1285,4 +1285,38 @@ test("the list copies: an ordinary session's scope gets {\"allow\",\"addresses\"
     assert.equal(changed.length, 2);
     assert.deepEqual([r.part.addressesOfScope("v"), r.part.addressesOfScope("u"), r.part.addressesOfScope("gone")], [["192.168.1.254"], [], []]);
   } finally { r.done(); }
+});
+
+test("a list's addresses count as its sites (C12, the start needs a site): a list that holds only addresses has sites for an ordinary session's scope, also while no receiver takes them; a remote item of the same list and unread-repo count none", withRig(async (r) => {
+  writeList(r, "a.b", { allow: [], addresses: ["10.0.1.1", "::1"], repo: "a/b" });
+  await r.req("set_sessions", { sessions: [W, sess("u", "not a repo")], remote: [{ scope: "box1/web-9", box: "box1", list: "a.b", mcp_token: null }], box: BOX });
+  assert.deepEqual([r.part.useView("w"), r.part.useView("box1/web-9").sites, r.part.useView("u").sites], [{ named: true, nameable: true, list: "a.b", sites: 2 }, 0, 0]);
+  await r.req("list_set", { list: "a.b", add: ["x.example"], remove: ["::1"] });
+  assert.equal(r.part.useView("w").sites, 2, "one host and one address");
+}));
+
+test("a refusal of an object that held addresses: the operator's text names the address rules after the receiver's error; the agent's text stays; a refusal with no addresses and a timeout name none", async () => {
+  for (const [mode, withAddress, named] of [["refuse", true, true], ["refuse", false, false], ["timeout", true, false]] as const) {
+    const r = rig();
+    try {
+      writeList(r, "a.b", { allow: ["a.example"], ...(withAddress ? { addresses: ["10.0.1.1"] } : {}), repo: "a/b" });
+      r.rx.feats.add("addresses");
+      r.rx.refuseText = "the rule update failed";
+      await setSessions(r, [W]);
+      r.rx.mode = mode;
+      r.rx.connect();
+      await settle();
+      assert.equal(Object.hasOwn(r.rx.pushes().at(-1), "addresses"), withAddress);
+      const s = await status(r);
+      const error = mode === "refuse" ? "the rule update failed" : "timeout";
+      const text = `The agent extension did not confirm the lists: ${error}.${named ? ` ${SCOPES_ADDRESSES_TEXT}` : ""}`;
+      assert.ok(s.operator_text.includes(text), `${mode} ${withAddress}: ${s.operator_text}`);
+      assert.equal(s.operator_text.includes(SCOPES_ADDRESSES_TEXT), named, `${mode} ${withAddress}`);
+      assert.ok(s.agent_text.includes(AGENT_LISTS_WAIT) && !s.agent_text.includes("IP address") && !s.agent_text.includes(error), "the agent's text as it is");
+      r.rx.mode = "ok";
+      await r.clock.advance(PUSH_RETRY_MS);
+      assert.ok(!(await status(r)).operator_text.includes("did not confirm the lists"), "an ok clears it");
+    } finally { r.done(); }
+  }
+  assert.equal(SCOPES_ADDRESSES_TEXT, "The update held IP address rules.");
 });

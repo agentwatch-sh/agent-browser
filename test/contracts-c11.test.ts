@@ -3660,6 +3660,8 @@ const SIGN_IN_ITEMS: string[] = [
   "The record opens: its seal's tag holds with its plain fields as the additional data, so its `approved` is `true` in the seal too; its `gen` is not lower than the highest `gen` that the service saw for its `id`; and its `id` is not a removed id.",
   "The credential is not stopped, and fewer than 6 of its acts started in the last hour.",
   "No other act and no PageFetch runs: the act and PageFetch share the one private window (PageFetch, above). An act waits for the window at most 60 s, and, when a fetch holds the window at the act's request, also that fetch's longest hold (80 s): an act waits for a running fetch and never fails because of it (the daemon lead's rule); a waiting act gets the window before every waiting fetch. A request that waited is checked again at its turn: checks 4, 5 and 6 run again before the act starts, and the record's values open only then, so a stop of the credential or the hour's last act by an act before it, or a lock during the wait, refuses it as a check before the act does.",
+  // A scope's addresses (C4, the IP addresses of a list): the act stays names only, and the limit of an act tab.
+  "Checks 2 and 3, the outcome's host and the sign-ins that `AgentBrowser.signIns` lists read the scope's host names only, never its addresses (C12, the address entries): the act never starts for a record with an address, never opens one, and never types into a page of one. The limit: the receiver keeps an act tab a tab of its scope (C10), so it lets that tab load the scope's listed addresses. A sign-in page's own redirect can therefore load a listed address of the act's scope before the act ends with `off_list` (the outcome's host is on no list of names).",
   "The act is a use for the start and the stop by use (board ab-v16.94.11): an act that finds Chrome down starts it, and Chrome does not stop while an act runs.",
   "A request that a check refuses is no act: it counts for none of the hour's limit of 6, the acts of C12's `status` and the results in a row of the lockout guard (below). It sends one `end` event with an act id of its own and no `start` (C12, the stored sign-ins), within the rate of the refusal ends: at most 10 for one scope in any 60 s; past that, one a minute, which carries `dropped`, the number that did not go (C12). Each refused request still gets its answer and its log line.",
   "The act window and its context.",
@@ -4902,8 +4904,6 @@ const PIN_SENDER_024: { file: "C11" | "C12"; why: string; old: string; text: str
   { file: "C12", why: "the sender's version", old: PIN_SENDER_023[1].text,
     text: "`version` is the version in the manifest of that commit's `operator/` folder (`0.2.4`), not the receiver's version." },
 ];
-/** A text as CARD_HOSTED changed it (board ab-sta.14). */
-const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
 // chrome-extension e47dc5e (PR #77): the receiver 0.3.32, whose hello has the feature addresses (C4, the IP addresses of
 // a list), and the sender 0.2.5 with no change of behaviour (the sync of shared/domains.js changed operator/lib/domains.js).
 // C11's release item and C12's texts that name the pin and the sender's version change.
@@ -4916,6 +4916,8 @@ const PIN_0332: { file: "C11" | "C12"; why: string; old: string; text: string }[
     text: "`version` is the version in the manifest of that commit's `operator/` folder (`0.2.5`), not the receiver's version." },
 ];
 const pin0332Now = (s: string) => pin0331Now(s).replace(PIN_0332[0].old, PIN_0332[0].text);
+/** A text as CARD_HOSTED changed it (board ab-sta.14). */
+const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
 const linkNow = (s: string) => { let t = flat(s); for (const f of CARD_LINK) if (t.includes(flat(f.old))) t = t.replace(flat(f.old), flat(f.text)); return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
@@ -6412,9 +6414,9 @@ test("C12 named the pin of chrome-extension a4f8859 and the sender 0.2.4 (the po
   assert.deepEqual([AGENT_VERSION, AGENT_CRX_SHA256], ["0.3.32", "3fefcd3eec211745db8fa918f2b3e78850b09ee16de8da8ba5d2679f1be97747"], "the receiver of the later pin");
   assert.equal(crxManifest(readFileSync(AGENT_CRX)).version, AGENT_VERSION);
   assert.equal(PIN_SENDER_024.length, 2);
+  const later = (t: string) => PIN_0332.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_SENDER_024) {
     assert.equal(e.file, "C12", "C11 names no sender");
-  const later = (t: string) => PIN_0332.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
     assert.ok(says(C12P, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     assert.ok(!says(C12P, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
@@ -6433,8 +6435,6 @@ test("C12 named the pin of chrome-extension a4f8859 and the sender 0.2.4 (the po
 });
 
 
-// Board ab-v16.94.7.8 (stage 5: the service removes Chrome's own copy of a remote download; the daemon lead's later item
-// on PR #196): C11 says the new rule exactly, in place of T4's "the service removes no file there"; the guard's texts
 // chrome-extension e47dc5e (PR #77): the service pins the receiver 0.3.32, whose hello has the feature addresses (C4, the
 // IP addresses of a list: set_scopes' optional addresses, which only agent-browser's service sends), and the sender 0.2.5,
 // whose only change is the sync of shared/domains.js into operator/lib/domains.js. C11 and C12 say each text of PIN_0332
@@ -6472,6 +6472,8 @@ test("C11 and C12 name the pin of the receiver 0.3.32 (a list's IP addresses) an
   assert.ok(String(scopesV.addressesNote).includes("0.3.32"), "the copied scopes.json's note names the receiver 0.3.32");
 });
 
+// Board ab-v16.94.7.8 (stage 5: the service removes Chrome's own copy of a remote download; the daemon lead's later item
+// on PR #196): C11 says the new rule exactly, in place of T4's "the service removes no file there"; the guard's texts
 // and the model's line are the code's.
 const CHROME_COPY_C11 = {
   old: "as before: the service removes no file there, and only the remote scope's copy in its folder goes at the scope's end.",
@@ -8100,6 +8102,7 @@ test("C11 states a scope's addresses: layer 1 and its paths, the class check of 
     "The service's models apply the line's `addresses` by C4's rules, as the receiver applies them (the shared vector `test/vectors/scopes.json`, the cases marked `\"feature\":\"addresses\"`); the relay of the old path ignores the key.",
     "So layer 1 passes it for `Page.navigate`, `Target.createTarget`, `Network.loadNetworkResource`, `Fetch.continueRequest`, the relay's navigation of a new tab after the hold and a job page's popup.",
     "An IP host that no address of the scope names keeps the texts of the rows. A permission grant and the content settings stay names only.",
+    "A list's sites are its hosts and the scope's addresses (C12, the sites of a list): a list that holds only addresses has sites for the start at a use and for step 8 of the MCP path.",
   ]);
   sayAll(part(C11, "The repo profiles (the per-repo profiles design, part 1; Linux)."), [
     "A host that one of the scope's addresses names (C12, the scopes that get addresses; the refusals, above) passes layer 1 and the class check, with no check of its address; the text stays for each other IP host, also an address of another scope.",

@@ -43,6 +43,8 @@ export const PUSH_RETRY_MS = 10_000;
 /** launch_check's refusal (today's launch_refusal): the caller is often an agent, so it names no stop or start (I2). */
 export const LAUNCH_HELD_TEXT = "A session named {name} ended a moment ago, and the agent browser could not record it ({error}). Choose another name, or wait until the agent browser confirms its lists.";
 export const SCOPES_ERROR_TEXT = "the agent extension did not confirm the lists: {error}";
+/** The operator's sentence after SCOPES_ERROR_TEXT when the refused object held `addresses` (C12, the address entries). */
+export const SCOPES_ADDRESSES_TEXT = "The update held IP address rules.";
 export const LISTS_FOLDER_TEXT = "the folder of the lists cannot be read ({kind}); every list applies as empty";
 export const UNREAD_TEXT = "the repo of the session's launch folder cannot be read yet; its list is empty until it can";
 /** list_set's errors (C12, the part of stage 1c). */
@@ -370,7 +372,9 @@ export class Stage1c implements ServicePart {
     catch (e) {
       // ok:false or no answer in time: no line; the retry sends the current object again.
       const text = String((e as Error).message ?? e).slice(0, 300);
-      this.scopesError = SCOPES_ERROR_TEXT.replace("{error}", () => text);
+      const base = SCOPES_ERROR_TEXT.replace("{error}", () => text);
+      const refused = e instanceof ReceiverError && e.kind === "refused";
+      this.scopesError = refused && ticket.body.addresses !== undefined ? `${sentence(base)} ${SCOPES_ADDRESSES_TEXT}` : base;
       this.log(`lists: the receiver did not confirm the lists: ${text}`);
       return;
     }
@@ -777,7 +781,8 @@ export class Stage1c implements ServicePart {
    * receiver gets next): whether it names the scope; whether a confirm can name it (`nameable`): a live session's scope
    * that the object leaves out only for the restart gate (a launch after the service's start) or for rule 2 (a name that
    * ended while Chrome was off) can be named after a push and its confirm, which need Chrome; a scope that two live
-   * sessions share, or a scope of no live session, never; and the scope's list (or null) with its number of sites.
+   * sessions share, or a scope of no live session, never; and the scope's list (or null) with its number of sites: its
+   * hosts and the addresses that the scope gets (C12, the start needs a site), also while no receiver takes them.
    */
   useView(scope: string): { named: boolean; nameable: boolean; list: string | null; sites: number } {
     const t = this.ticket();
@@ -786,11 +791,17 @@ export class Stage1c implements ServicePart {
       // A list that the object names but does not hold is no list (C11, step 7).
       const named = own(t.body.scopes, scope) ?? null;
       const list = named !== null && Object.hasOwn(t.body.lists, named) ? named : null;
-      return { named: true, nameable: true, list, sites: list === null ? 0 : t.body.lists[list].length };
+      return { named: true, nameable: true, list, sites: list === null ? 0 : t.body.lists[list].length + this.addressSites(scope, list) };
     }
     const list = this.book.shared().has(scope) ? null : this.book.listOf(scope);
     if (list === null) return { named: false, nameable: false, list: null, sites: 0 };
-    return { named: false, nameable: true, list, sites: list === UNREAD_LIST ? 0 : this.files.read(list).hosts.length };
+    return { named: false, nameable: true, list, sites: list === UNREAD_LIST ? 0 : this.files.read(list).hosts.length + this.addressSites(scope, list) };
+  }
+
+  /** The number of the list `list`'s addresses that `scope` gets: only a live local session's scope gets any. */
+  private addressSites(scope: string, list: string): number {
+    const row = this.book.rows().get(scope);
+    return row === undefined || row.list !== undefined || row.hosts !== undefined || list === UNREAD_LIST ? 0 : this.listAddresses(list).length;
   }
 
   // ------------------------------------------------------------------ status

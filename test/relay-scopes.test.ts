@@ -947,6 +947,7 @@ test("layer 1 with a scope's addresses: a tab of the scope opens each of them (e
     // A permission grant stays names only; type_secret's port takes the scope's addresses, the act's port names only.
     assert.equal(await failure(a.send("Browser.grantPermissions", { permissions: ["geolocation"], origin: "http://10.0.1.1" })), "Not allowed: 10.0.1.1 is not on the allowlist");
     assert.deepEqual([h.relay.model.typePort().addresses("sa"), h.relay.model.typePort().addresses("sb")], [["10.0.1.1", "::1"], []]);
+    assert.deepEqual([h.relay.model.sitesOf("sa"), h.relay.model.sitesOf("sb")], [3, 1], "the MCP path's step 8 counts a list's hosts and the scope's addresses");
     assert.deepEqual([Object.hasOwn(h.relay.model.actPort(), "addresses"), h.relay.model.actPort().entries("sa")], [false, ["a.example"]]);
     // A line without the key: no address.
     h.fake.line(omit(ADDR, "addresses"));

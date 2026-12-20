@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { hostOrNull } from "../src/service/lists/hosts.ts";
 import { ADDRESS_CAP_REASON, ADDRESS_SKIPPED_MANY_TEXT, ADDRESS_SKIPPED_ONE_TEXT, ADDRESSES_DAMAGED_TEXT, MAX_ADDRESSES } from "../src/service/lists/lists.ts";
 import { RECEIVER_ADDRESSES } from "../src/service/lists/scopes.ts";
+import { SCOPES_ADDRESSES_TEXT } from "../src/service/stage1c.ts";
 import { checkBoxHosts } from "../src/service/signin/payload.ts";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -1244,6 +1245,10 @@ test("C12 states the address entries of a list: the file's key, list_set's routi
   const addressesV = JSON.parse(read("test/vectors/chrome-extension-e47dc5e/addresses.json"));
   assert.deepEqual([addressesV.cap, addressesV.capReason], [MAX_ADDRESSES, ADDRESS_CAP_REASON], "the cap of the shared vectors");
   assert.equal(RECEIVER_ADDRESSES, "addresses", "the receiver's feature that C12 names");
+  sayAll(P, [
+    "A list's sites are its hosts and the addresses that the scope gets: a list that holds only addresses is no list with no site. So the start needs a site (below) and the MCP path's step 8 (C11) count the hosts and the addresses together.",
+    `("The agent extension did not confirm the lists: <error>.", followed by "${SCOPES_ADDRESSES_TEXT}" when the refused object held \`addresses\`: the address entries, below)`,
+  ]);
   for (const e of ADDRESSES_C12) assert.ok(says(C12, e.text) && !says(C12, `${e.old} The list files`), `the repo profiles' copy: ${e.text.slice(0, 80)}`);
   const r7a = control.requests.find((v: any) => v.req.id === "r7a"), r7b = control.requests.find((v: any) => v.req.id === "r7b");
   assert.equal(r7a.res.data.addresses.length, MAX_ADDRESSES, "r7a fills the list");
