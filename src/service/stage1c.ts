@@ -495,7 +495,7 @@ export class Stage1c implements ServicePart {
     }
   }
 
-  /** With repo profiles (C12, the access): the copy of each local scope that one live session holds is {"allow":["*"]}. */
+  /** With repo profiles (C12, the access): the copy of each local scope that one live session holds is {"allow":["*"]}, with its addresses. */
   private syncStarCopies(): void {
     const count = new Map<string, number>();
     for (const s of this.sessions) count.set(s.scope, (count.get(s.scope) ?? 0) + 1);
