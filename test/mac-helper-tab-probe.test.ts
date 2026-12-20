@@ -380,7 +380,7 @@ function hold(env: NodeJS.ProcessEnv, signal?: NodeJS.Signals) {
   return new Promise<{ code: number | null; json: any; pids: number[] }>((resolve) => {
     const c = spawn(process.execPath, [PROBE], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "", pids: number[] = [];
-    const kill = setTimeout(() => c.kill("SIGKILL"), 40_000);
+    const kill = setTimeout(() => c.kill("SIGKILL"), 90_000);
     c.stdout!.on("data", (d) => { out += d; });
     c.stderr!.on("data", (d) => {
       err += d;

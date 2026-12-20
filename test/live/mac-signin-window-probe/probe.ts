@@ -192,6 +192,7 @@ function crash(e: unknown): void {
   finish({ ok: false, reason: "an uncaught error stopped the probe", detail: `an uncaught ${kind}`, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
 }
 function stopAtLimit(reason: string): void {
+  if (printed) return;
   const c = cleanupSync();
   finish({ ok: false, reason, cleanup: { atStop: true, leftAtStop: c.left, folderRemoved: c.folderRemoved } }, 1);
 }
