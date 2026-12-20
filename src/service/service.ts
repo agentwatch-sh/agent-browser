@@ -96,7 +96,7 @@ import { signalGroup, type UnitDeps } from "./unit/unit.ts";
 import { offFields, receiverOff } from "./unit/access.ts";
 import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
-import { isProfileKey, isProgramKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
+import { isProfileKey, isProgramKey, JOBS, listKey, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { DISK_KEEP_SHUTDOWN_MS_MAC, FIRST_USE_TEXT, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
 import { keptChrome, SharedKeep, writesBeforeStop } from "./unit/shared-keep.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
@@ -1037,7 +1037,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const repoOn = () => repoPart?.on() ?? false;
   if (o.lists) stage1c = new Stage1c({ ...o.lists, ...(port ? { receiver: port } : {}), log: o.log, ...(part && port ? { wake: () => (part!.failClosedHold() ? Promise.resolve(NOT_CONNECTED_TEXT) : part!.wake(() => port.isUp(), { send: true })) } : {}),
     ...(part ? { receiverOff: () => part!.receiverOffText() } : {}), blanketScope: () => (repoOn() ? null : blanketPart?.holder() ?? null), repoMode: repoOn, noRemote: () => serving !== null,
-    ...(cookieGuard ? { imported: (domain: string, set: number) => cookieGuard.imported(domain, set) } : {}), ...(sharedKeep ? { keep: sharedKeep } : {}) });
+    ...(cookieGuard ? { imported: (domain: string, set: number) => cookieGuard.imported(domain, set) } : {}), ...(sharedKeep ? { keep: sharedKeep } : {}),
+    listsChanged: () => repoPart?.listsChanged() });
   const blanketModel = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.blanketModel ?? null;
   if (blanketChrome && blanketPort && stage1c) {
     const lists = stage1c;
@@ -1178,6 +1179,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       seeds, seedHostsOf: (key) => seedHostsFor(key), seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
       sessionCookies: cookieCalls,
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
+      addresses: (key) => lists.listAddresses(key),
     }) : null;
     profiles = new Profiles({
       log: o.log,
@@ -1197,7 +1199,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         const chrome = new ProfileChrome({
           key, paths, procs, log: o.log,
           plan: () => unitPart.unit.profilePlan(), display: (xauth) => unitPart.unit.startOwnedXvfb(xauth), launch: (plan, x) => unitPart.unit.profileLaunch(plan, x),
-          proxy: new AddressProxy({ log: o.log, prefix: `profile ${key}`, ...o.profiles?.proxy }),
+          proxy: new AddressProxy({ log: o.log, prefix: `profile ${key}`, ...(listKey(key) ? { listed: (address: string) => lists.listAddresses(key).includes(address) } : {}), ...o.profiles?.proxy }),
           hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
           ...(key === JOBS ? { sessions: jobsFiles } : {}),
           ...o.profiles?.chrome,
@@ -1288,7 +1290,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const programs = programsPart;
     repoPart = new RepoProfilesPart({
       profiles: registry, feature: repoFeature, log: o.log, programScopes: () => programs?.profileScopes() ?? [], program: (key) => programs?.byKey(key) ?? null,
-      scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
+      scopes: () => lists.localScopes(), addresses: (scope) => lists.addressesOfScope(scope), modeChanged: () => lists.modeChanged(),
       ...(travelFolder ? { travelScopes: () => serving?.scopes().map((t) => ({ key: t.key, scopes: t.scopes.map((scope) => ({ scope, roots: [] })) })) ?? [] } : {}),
       stopShared: async () => { blanketPart?.stopFor("off"); await unitPart.stopForSwitch(); },
       shared: { start: (req) => unitPart.ops.start(req), stop: (req) => unitPart.ops.stop(req) },

@@ -16,6 +16,7 @@
 // never a value, a page's text, a URL path or a query.
 
 import { randomBytes } from "node:crypto";
+import { addressHostCovers } from "../../addresses.ts";
 import type { SecretWatch } from "../../relay/secret-hide.ts";
 import { listCovers, nameText } from "./act.ts";
 import { granted } from "./store.ts";
@@ -42,6 +43,7 @@ export type TypeClick = (a: { element?: string; target: string }) => Promise<{ o
 export interface TypeModelPort {
   notReady(): string | null;
   entries(scope: string): readonly string[] | null;
+  addresses?(scope: string): readonly string[];
   call<T = any>(op: string, args?: unknown[], o?: { wait?: number }): Promise<T>;
   inputLock<T>(fn: () => Promise<T>): Promise<T>;
   /** From now on the model keeps each tab of `scope` where a client's press goes; the returned stop gives them. */
@@ -186,13 +188,15 @@ export class TypeSecret {
     if (lost !== null) refuse("locked", lost);
     // The sign-in act's checks 2 and 3 (C11): an approved record of the name whose hosts the scope's list covers.
     const entries = this.o.model.entries(c.scope) ?? [];
+    const addresses = this.o.model.addresses?.(c.scope) ?? [];
+    const covered = (host: string) => listCovers(entries, host) || addressHostCovers(addresses, host);
     const found = this.o.store.named(name as string);
     let key: string | null = null;
     try { key = this.o.grant?.(c.scope) ?? null; } catch {}
-    if (!found || (this.o.grant && !granted(found.fields, key)) || !listCovers(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", TYPE_TEXT.no_such_name.replace("<name>", () => nameText(name)));
+    if (!found || (this.o.grant && !granted(found.fields, key)) || !covered(new URL(found.fields.origin).hostname)) refuse("no_such_name", TYPE_TEXT.no_such_name.replace("<name>", () => nameText(name)));
     const record = found!.fields;
     audit.record = record;
-    const offList = hostsOf(record.send_to).find((h) => !listCovers(entries, h));
+    const offList = hostsOf(record.send_to).find((h) => !covered(h));
     if (offList !== undefined) refuse("not_allowed", TYPE_TEXT.not_allowed.replace("<host>", () => offList));
     if (record.agent_typing !== true) refuse("no_mark", TYPE_TEXT.no_mark.replace("<name>", () => nameText(name)));
     if (this.o.store.state() !== "open") refuse("locked", TYPE_TEXT.locked);

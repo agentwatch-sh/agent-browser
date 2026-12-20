@@ -46,8 +46,13 @@ export type Root = { readonly pid: number; readonly start: number };
 export type SessionRow = { readonly scope: string; readonly repo: string | null; readonly repoKnown: boolean; readonly roots: readonly Root[]; readonly list?: string;
   /** A job's row (C13): its list's own hosts, from no list file. */
   readonly hosts?: readonly string[] };
-/** The set_scopes object (C4). */
-export type ScopesBody = { lists: Record<string, string[]>; scopes: Record<string, string | null>; default: null; operator: string };
+/** The receiver's feature that takes set_scopes' `addresses` (C4, the IP addresses of a list; the receiver 0.3.32). */
+export const RECEIVER_ADDRESSES = "addresses";
+/**
+ * The set_scopes object (C4). `addresses` only for a receiver with RECEIVER_ADDRESSES and only while a scope has one: an
+ * ordinary local session's scope -> its list's addresses (C12, the scopes that get addresses).
+ */
+export type ScopesBody = { lists: Record<string, string[]>; scopes: Record<string, string | null>; default: null; operator: string; addresses?: Record<string, string[]> };
 /** The model's allowlist line (C10): the confirmed object with its tag, and with the peer check each session's roots. */
 export type AllowlistLine = ScopesBody & { t: "allowlist"; roots?: Record<string, Root[]> };
 /** A set_scopes object, and the sequence number of the last end that it knows. */
@@ -236,8 +241,12 @@ export class ScopeBook {
     return this.rowsNow.some((r) => listOfRow(r) === list) ? "session" : null;
   }
 
-  /** The set_scopes object of now, or null before the first complete read. Each list that it names is read now. */
-  ticket(): Ticket | null {
+  /**
+   * The set_scopes object of now, or null before the first complete read. Each list that it names is read now.
+   * `addresses`: the receiver has RECEIVER_ADDRESSES, so the object gives each scope of a live local session (no job, no
+   * remote item, no `unread-repo`) its list's addresses.
+   */
+  ticket(o: { addresses?: boolean } = {}): Ticket | null {
     if (!this.readDoneNow) return null;
     const rows = this.rows();
     for (const r of this.jobRowsNow) if (!rows.has(r.scope)) rows.set(r.scope, r);
@@ -250,8 +259,19 @@ export class ScopeBook {
       scopes[s] = row.hosts !== undefined && !fixed.has(listOfRow(row)) ? null : listOfRow(row);
     }
     const lists: Record<string, string[]> = {};
-    for (const name of [...new Set(Object.values(scopes).filter((v): v is string => v !== null))].sort()) lists[name] = fixed.has(name) ? [...fixed.get(name)!] : name === UNREAD_LIST ? [] : [...this.readList(name).hosts];
-    return { body: { lists, scopes, default: null, operator: OPERATOR }, seq: this.seq };
+    const read = new Map<string, ListInfo>();
+    const info = (name: string) => { if (!read.has(name)) read.set(name, this.readList(name)); return read.get(name)!; };
+    for (const name of [...new Set(Object.values(scopes).filter((v): v is string => v !== null))].sort()) lists[name] = fixed.has(name) ? [...fixed.get(name)!] : name === UNREAD_LIST ? [] : [...info(name).hosts];
+    const addresses: Record<string, string[]> = {};
+    if (o.addresses) {
+      for (const [scope, name] of Object.entries(scopes)) {
+        const row = rows.get(scope)!;
+        if (name === null || name === UNREAD_LIST || row.list !== undefined || row.hosts !== undefined) continue;
+        const a = [...new Set(info(name).addresses)];
+        if (a.length) addresses[scope] = a;
+      }
+    }
+    return { body: { lists, scopes, default: null, operator: OPERATOR, ...(Object.keys(addresses).length ? { addresses } : {}) }, seq: this.seq };
   }
 
   /**
@@ -265,7 +285,10 @@ export class ScopeBook {
     for (const name of this.ended.keys()) delete scopes[name];
     const lists: Record<string, string[]> = {};
     if (body.lists !== null && typeof body.lists === "object") for (const [n, h] of Object.entries(body.lists)) lists[n] = [...h];
-    const out: AllowlistLine = { t: "allowlist", ...body, lists, scopes };
+    const { addresses: given, ...rest } = body;
+    const addresses: Record<string, string[]> = {};
+    for (const [scope, a] of Object.entries(given ?? {})) if (Object.hasOwn(scopes, scope)) addresses[scope] = [...a];
+    const out: AllowlistLine = { t: "allowlist", ...rest, lists, scopes, ...(Object.keys(addresses).length ? { addresses } : {}) };
     if (roots) out.roots = this.roots();
     return out;
   }

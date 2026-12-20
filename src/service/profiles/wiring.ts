@@ -130,6 +130,8 @@ export type RepoProfilesOptions = {
   feature: boolean;
   /** The live local scopes with their profiles (stage1c.ts, localScopes). */
   scopes: () => readonly LocalScope[];
+  /** The addresses of a live local scope (stage1c.ts, addressesOfScope): its list's, read at each push; none for any other scope. */
+  addresses?: (scope: string) => readonly string[];
   /** The serving box's travels (C12, the travel): each travel's key with its remote scopes, which get "*" on that travel's link only. */
   travelScopes?: () => readonly { key: string; scopes: readonly ProfileScope[] }[];
   /** After a switch of the way: the main link's object, the list copies and the prompts follow it (stage1c.ts, modeChanged). */
@@ -360,6 +362,8 @@ export class RepoProfilesPart implements ServicePart {
   /** The programs' scopes changed apart from a set_sessions (C12, the programs: a removal's end). */
   programsChanged(): void { this.push(); }
 
+  listsChanged(): void { this.push(); }
+
   /** The answer comes when the profile jobs is ready with the job's scope: its receiver's ok, and the model's line that names it. */
   private async jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void> {
     const part = this.o.profiles.has(JOBS), port = this.o.port(JOBS);
@@ -402,7 +406,12 @@ export class RepoProfilesPart implements ServicePart {
   private push(): void {
     const next = new Map<string, ProfileScope[]>();
     if (this.on()) {
-      for (const s of this.o.scopes()) if (s.key !== null) next.set(s.key, [...(next.get(s.key) ?? []), { scope: s.scope, roots: s.roots }]);
+      for (const s of this.o.scopes()) {
+        if (s.key === null) continue;
+        let addresses: readonly string[] = [];
+        try { addresses = this.o.addresses?.(s.scope) ?? []; } catch (e) { this.o.log(`profiles: the addresses of a scope cannot be read (${(e as Error).name})`); }
+        next.set(s.key, [...(next.get(s.key) ?? []), { scope: s.scope, roots: s.roots, ...(addresses.length ? { addresses } : {}) }]);
+      }
       const jobs = [...new Map([...this.jobRows.values()].map((r) => [r.scope, r])).values()];
       if (jobs.length) next.set(JOBS, jobs);
       try { for (const t of this.o.travelScopes?.() ?? []) next.set(t.key, [...t.scopes]); } catch (e) { this.o.log(`profiles: the travels' scopes cannot be read (${(e as Error).message})`); }

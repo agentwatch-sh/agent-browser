@@ -4,7 +4,7 @@
 // Chrome.
 
 import { BridgeError, REQUEST_TOO_LARGE } from "./bridge.ts";
-import { covers, isAnyScope, normalizeEntry } from "./scopes.ts";
+import { addressHostCovers, covers, isAnyScope, normalizeEntry } from "./scopes.ts";
 
 /**
  * C10 daemon.blocked: never send a host or scope that the carrier cannot accept. The scope is null, a local scope or a
@@ -207,9 +207,10 @@ function hostOf(url: string): string {
  * not refused (O11), nor a navigation on a child session (a frame or a worker of the tab). A Page.navigate with no
  * frameId, or with the frameId of the tab's own target (Playwright's goto sends it), is the main frame's. Other client
  * actions still navigate as the page does (Runtime.evaluate, input on a link, Page.reload): DNR and the receiver's
- * guard cover them. Call it after refusal(): the schemes that this does not name are refused there.
+ * guard cover them. Call it after refusal(): the schemes that this does not name are refused there. `addresses`: the
+ * scope's addresses (C4), each of which covers exactly its own IP host.
  */
-export function offList(method: string, params: any, entries: readonly string[] | null, mainFrameId: string | null | undefined): string | null {
+export function offList(method: string, params: any, entries: readonly string[] | null, mainFrameId: string | null | undefined, addresses: readonly string[] = []): string | null {
   const p = params ?? {};
   let url: string | undefined;
   if (method === "Target.createTarget") url = p.url ? String(p.url) : undefined;
@@ -220,7 +221,7 @@ export function offList(method: string, params: any, entries: readonly string[] 
   if (scheme !== "http:" && scheme !== "https:" && !(scheme === "blob:" && /^blob:https?:\/\//i.test(url))) return null;
   const host = hostOf(url);
   // covers(): a blanket scope's "*" covers each host of the blanket host class (scopes.ts; board ab-4wh.3).
-  const covered = !!entries && covers(entries, host);
+  const covered = (!!entries && covers(entries, host)) || addressHostCovers(addresses, host);
   return covered ? null : host;
 }
 
@@ -247,13 +248,13 @@ export const REPO_TEXT = {
  * (Page.navigate of any frame, Network.loadNetworkResource, Fetch.continueRequest with a `url`, Target.createTarget with
  * a `url`) whose host is outside the public host class, or null. Call it after refusal(): an http(s) URL, or a blob: URL
  * with an http(s) inner origin, is judged; every other scheme that passed the scheme rules (data:, about:blank) has no
- * host to judge.
+ * host to judge. A host that one of the scope's `addresses` names passes (C4: a repo profile's "*" scope).
  */
-export function outsideClass(method: string, params: any, entries: readonly string[] | null = null): string | null {
+export function outsideClass(method: string, params: any, entries: readonly string[] | null = null, addresses: readonly string[] = []): string | null {
   const host = loadedHost(method, params);
   if (host === null) return null;
   // The blanket list (with its excluded names: the box's own), else the class alone ("*", host-class.ts's ANY_HOST).
-  return covers(entries ?? ["*"], host) ? null : host;
+  return covers(entries ?? ["*"], host) || addressHostCovers(addresses, host) ? null : host;
 }
 
 /**

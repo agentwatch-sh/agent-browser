@@ -2719,3 +2719,20 @@ test("the write at the service's own stop catches its own failure: the step logs
     noKeepCookieInLogs(r.logs);
   } finally { process.off("unhandledRejection", on); await r.done(); }
 });
+
+test("a refused start whose object held addresses: the operator's note names the address rules after the reason; the agent's answer stays; with no addresses no such sentence", async () => {
+  const { SCOPES_ADDRESSES_TEXT } = await import("../src/service/stage1c.ts");
+  const r = rig();
+  try {
+    r.kit(A).chrome.hello = ["scopes", "bridge", RECEIVER_REPO_SCOPES, "addresses"];
+    r.kit(A).port.refusedCount = 1;
+    r.reg.of(A).push([{ scope: "a1", roots: [], addresses: ["10.0.1.1"] }]);
+    assert.equal(await r.reg.wake(A), useFailed(PROFILE_TEXT.refused(1)), "the agent's answer as it is");
+    assert.ok(Object.hasOwn(r.kit(A).port.pushes().at(-1), "addresses"), "the refused object held addresses");
+    assert.deepEqual(r.reg.notes(), [`${PROFILE_TEXT.operatorFailed(A, PROFILE_TEXT.refused(1))} ${SCOPES_ADDRESSES_TEXT}`]);
+    r.kit(B).port.refusedCount = 1;
+    r.reg.of(B).push([{ scope: "b1", roots: [] }]);
+    assert.equal(await r.reg.wake(B), useFailed(PROFILE_TEXT.refused(1)));
+    assert.deepEqual(r.reg.notes().filter((n) => n.includes(B)), [PROFILE_TEXT.operatorFailed(B, PROFILE_TEXT.refused(1))], "no addresses: no sentence");
+  } finally { await r.done(); }
+});

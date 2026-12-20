@@ -47,6 +47,8 @@ export interface ReceiverPort {
   request(op: "set_scopes" | "import", body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>>;
   allowlist(line: AllowlistLine): void;
   endScope(scope: string): void;
+  /** The current connection's hello's features (C4); a port with none takes no optional key of set_scopes. */
+  features?(): ReadonlySet<string>;
 }
 
 /** The port of a service with no native link (stage 1c alone): never up; a request goes nowhere. */

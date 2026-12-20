@@ -12,7 +12,10 @@
 // every host of the public host class (../host-class.ts) minus those names. normalizeEntry refuses "*" and "!", so no
 // list of a line can hold them.
 
+import { canonicalAddress, MAX_ADDRESSES } from "../addresses.ts";
 import { ANY_HOST, EXCLUDE, publicHost } from "../host-class.ts";
+
+export { addressHostCovers } from "../addresses.ts";
 
 /** A scope and a list name: C11's scope pattern. Every agentwatch session name matches it. */
 export const SCOPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -91,6 +94,8 @@ export const covers = (entries: readonly string[], host: string) => {
 export class ScopeSet {
   readonly lists: ReadonlyMap<string, readonly string[]>;
   readonly scopes: ReadonlyMap<string, string | null>;
+  /** C4's `addresses` that apply: a local scope that has a list in the line -> its canonical addresses. */
+  readonly addresses: ReadonlyMap<string, readonly string[]>;
   readonly default: string | null;
   /** C4's count of what the rules refused (the receiver's answer carries it; the relay only logs it). */
   readonly refused: number;
@@ -99,8 +104,13 @@ export class ScopeSet {
   /** With the peer check, a scope that `scopes` does not name has no list, whatever `default` says (C11, the scope's list). */
   readonly namedOnly: boolean;
 
-  constructor(o: { lists: Map<string, string[]>; scopes: Map<string, string | null>; default: string | null; refused: number; applied: boolean; namedOnly?: boolean }) {
+  constructor(o: { lists: Map<string, string[]>; scopes: Map<string, string | null>; default: string | null; refused: number; applied: boolean; namedOnly?: boolean; addresses?: Map<string, string[]> }) {
     this.lists = o.lists; this.scopes = o.scopes; this.default = o.default; this.refused = o.refused; this.applied = o.applied; this.namedOnly = o.namedOnly ?? false;
+    this.addresses = o.addresses ?? new Map();
+  }
+
+  addressesOf(scope: string): readonly string[] {
+    return this.addresses.get(scope) ?? [];
   }
 
   /**
@@ -135,9 +145,11 @@ export class ScopeSet {
  * ab-v16.94.7.7). Without it (agentwatch's relay, which serves no remote scope: C11's 403) a remote scope applies as
  * absent and counts 1 (fail closed). `repo`: the line of a repo profile's link, whose receiver has `repo_scopes`. `travel`
  * (with `repo` and `remote`): the line of a travel's link, whose receiver has `travel_scopes`: the only line that gives a
- * remote scope "*".
+ * remote scope "*". `addresses`: the line may carry C4's `addresses` (the service's models: the service puts the key in
+ * a link's line only while that link's receiver lists the feature `addresses`, as in its set_scopes); without it the key
+ * is ignored, with no count, as a receiver without the feature ignores it.
  */
-export function parseScopes(msg: unknown, opts: { namedOnly?: boolean; remote?: boolean; repo?: boolean; travel?: boolean } = {}): ScopeSet {
+export function parseScopes(msg: unknown, opts: { namedOnly?: boolean; remote?: boolean; repo?: boolean; travel?: boolean; addresses?: boolean } = {}): ScopeSet {
   const isScopeName = opts.remote ? isAnyScope : isName;
   const m = isObject(msg) ? msg : {};
   let refused = 0;
@@ -169,7 +181,29 @@ export function parseScopes(msg: unknown, opts: { namedOnly?: boolean; remote?: 
   // No scope gets the default list while the daemon's scopes are not known.
   if (!isObject(m.scopes)) def = null;
   if (Object.hasOwn(m, "operator") && m.operator !== null && m.operator !== "*" && !isName(m.operator)) refused += 1;
-  return new ScopeSet({ lists, scopes, default: def, refused, applied: isObject(m.lists) && isObject(m.scopes), namedOnly: opts.namedOnly });
+  const addresses = new Map<string, string[]>();
+  if (opts.addresses === true && Object.hasOwn(m, "addresses")) {
+    if (!isObject(m.addresses)) refused += 1;
+    else {
+      // A remote scope never gets addresses, and the blanket stays public-only (C4; the receiver's twin rule).
+      const blanket = isObject(m.scopes) && blanketShaped(m);
+      const hasList = (scope: string) => {
+        if (!isName(scope) || blanket || !scopes.has(scope)) return false;
+        const v = scopes.get(scope)!;
+        return v === PUBLIC || (v !== null && lists.has(v));
+      };
+      for (const [scope, v] of Object.entries(m.addresses)) {
+        if (!hasList(scope) || !Array.isArray(v) || v.length > MAX_ADDRESSES || new Set(v).size !== v.length) {
+          refused += 1 + (Array.isArray(v) ? v.length : 0);
+          continue;
+        }
+        const ok = v.filter(canonicalAddress);
+        refused += v.length - ok.length;
+        addresses.set(scope, ok);
+      }
+    }
+  }
+  return new ScopeSet({ lists, scopes, default: def, refused, applied: isObject(m.lists) && isObject(m.scopes), namedOnly: opts.namedOnly, addresses });
 }
 
 /** A session's root (C11, the scope's session): the pid of its tmux pane's process and that process's start time. */

@@ -39,6 +39,7 @@
 
 import { BlockList, connect as netConnect, createServer, isIP, type AddressInfo, type Server, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
+import { addressOrNull } from "../../addresses.ts";
 import { chromeSwitchName } from "../../agent.ts";
 import { refusedIp, refusedName, systemResolve, type Resolve } from "../fetch/address.ts";
 import { clientLine } from "../mcp/admission.ts";
@@ -209,6 +210,12 @@ export type AddressProxyOptions = {
   uid?: number;
   /** The box's own addresses, read at each connection (an address can change). */
   ownAddresses?: () => readonly string[];
+  /**
+   * A repo profile's (C11, the address proxy's `listed` rule): whether an address (canonical) is one of the profile's
+   * list's addresses, read at each connection. Only a CONNECT to an IP literal asks it, never a name's addresses; a listed
+   * literal passes with no range check and no check of the box's own addresses (the operator's choice: no floor).
+   */
+  listed?: (address: string) => boolean;
   /**
    * Tests only (the blanket live check's local stand-in of a public host; no CLI flag sets it): an address of a host that
    * passes before the address rule.
@@ -522,6 +529,13 @@ export class AddressProxy {
 
   // ------------------------------------------------------------------ the rule
 
+  /** A zone is never listed; a `listed` that throws lists none. */
+  private listedLiteral(literal: string): boolean {
+    if (!this.o.listed || literal.includes("%")) return false;
+    const address = addressOrNull(literal);
+    try { return address !== null && this.o.listed(address); } catch { return false; }
+  }
+
   /** Why `address` is refused (a range of address.ts, or an address of the box's own interfaces), or null. */
   private refusedAddress(address: string): string | null {
     const why = refusedIp(address);
@@ -547,6 +561,7 @@ export class AddressProxy {
     if (family !== 0) {
       const kind: HostKind = family === 4 ? "an IPv4 address" : "an IPv6 address";
       if (this.o.admit?.(host, literal, port)) return { ok: true, addresses: [literal] };
+      if (this.listedLiteral(literal)) return { ok: true, addresses: [literal] };
       const why = this.refusedAddress(literal);
       return why ? { ok: false, kind, why: `it is ${why}` } : { ok: true, addresses: [literal] };
     }

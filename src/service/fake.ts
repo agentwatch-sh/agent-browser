@@ -92,14 +92,14 @@ export const FAKE_STATE = {
     off: { agent_text: "The agent browser is not running; it gets ready when an agent uses it.", operator_text: "The agent browser is not running. It starts at the next use by an agent." },
   },
   chrome: { kind: "google-chrome", version: "157.0.7000.1-1", pid: 4242 },
-  extension_version: "0.3.31",
+  extension_version: "0.3.32",
   update: "current",
   endpoint: { form: "pidfd" },
   mcp: { state: "none", address: null, sessions: {} },
   agent_door: "/run/user/1000/agent-browser/cdp.sock",
   sender: {
-    id: "bpfkgknpndlpkcffmaaelkfcbpackiip", version: "0.2.4",
-    package: { name: "agentwatch-sender-0.2.4.zip", sha256: "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85", base64: "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==" },
+    id: "bpfkgknpndlpkcffmaaelkfcbpackiip", version: "0.2.5",
+    package: { name: "agentwatch-sender-0.2.5.zip", sha256: "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85", base64: "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==" },
   },
   /**
    * The stored sign-ins' fake values: the pane key's public half (the vectors' test pane key), the key.json of a set-up and

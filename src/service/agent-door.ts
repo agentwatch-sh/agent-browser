@@ -57,7 +57,7 @@ export const endpointState = (gate: PeerGate): EndpointState => (gate.form !== n
 export async function openAgentDoor(o: { address: string; gate: PeerGate; log: (line: string) => void; bridge?: RelayTransport; tickets?: RelayTickets; use?: RelayUse; mergeGuardHosts?: readonly string[]; stage?: boolean; carrier?: RelayCarrier; blanket?: RelayOptions["blanket"]; profiles?: RelayOptions["profiles"]; sessions?: RelayOptions["sessions"]; lease?: RelayOptions["lease"]; controlOff?: RelayOptions["controlOff"]; liveScope?: RelayOptions["liveScope"]; remoteScopes?: boolean; watchFile?: RelayOptions["watchFile"]; programs?: RelayOptions["programs"] }): Promise<AgentDoor & { relay: Relay }> {
   const input = new PassThrough();
   const output = new Writable({ write(_chunk, _enc, done) { done(); } });
-  const relay: Relay = await startRelay({ socket: o.address, input, output, log: o.log, peerCheck: o.gate, transport: o.bridge, tickets: o.tickets, use: o.use,
+  const relay: Relay = await startRelay({ socket: o.address, input, output, log: o.log, peerCheck: o.gate, transport: o.bridge, tickets: o.tickets, use: o.use, addresses: true,
     ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}), ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(o.carrier ? { carrier: o.carrier } : {}),
     ...(o.blanket ? { blanket: o.blanket } : {}), ...(o.profiles ? { profiles: o.profiles } : {}), ...(o.sessions ? { sessions: o.sessions } : {}), ...(o.lease ? { lease: o.lease } : {}), ...(o.controlOff ? { controlOff: o.controlOff } : {}),
     ...(o.liveScope ? { liveScope: o.liveScope } : {}), ...(o.remoteScopes ? { remoteScopes: true } : {}), ...(o.watchFile ? { watchFile: o.watchFile } : {}), ...(o.programs ? { programs: o.programs } : {}) });

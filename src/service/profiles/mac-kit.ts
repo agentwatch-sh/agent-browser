@@ -21,7 +21,7 @@ import type { SessionFiles } from "../unit/sessions.ts";
 import { isTravelKey } from "../control.ts";
 import { travelPaths } from "../travel/serving.ts";
 import { REPO_CHROME } from "./chrome.ts";
-import { JOBS, profilePaths, type ProfilePaths } from "./key.ts";
+import { JOBS, listKey, profilePaths, type ProfilePaths } from "./key.ts";
 import { MacProfileChrome, type MacProfileChromeDeps } from "./mac-chrome.ts";
 import { PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, DISK_KEEP_SHUTDOWN_MS_MAC, profileLink, RECEIVER_TRAVEL_SCOPES, type ProfileKit, type ProfileLink, type ProfileModelView } from "./part.ts";
 import type { ProfileSeeds, SeedTarget } from "./seed.ts";
@@ -62,6 +62,8 @@ export type MacKitOptions = {
   update: () => string | null;
   /** The sockets of the tree of `root` (mac.ts, macTreeTcpReader): the profile's address proxy's peer check. */
   tcp: (root: () => { pid: number; start: number | null } | null) => () => readonly TcpLine[] | null;
+  /** The addresses of the list `key` (stage1c.ts, listAddresses), read at each check of a repo profile's address proxy. */
+  addresses?: (key: string) => readonly string[];
   log: (line: string) => void;
   /** The app's version on disk (mac-chrome.ts, appVersion). */
   disk?: (bundle: string) => string | null;
@@ -76,7 +78,9 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
     const guard = travel ? o.travelFolder ?? o.folder : o.folder;
     let chrome: MacProfileChrome | null = null;
     const id = () => chrome?.chromeId() ?? null;
-    const proxy = new AddressProxy({ log: o.log, prefix: `profile ${key}`, tcp: o.tcp(id), system: "mac", ...o.proxy });
+    const addresses = o.addresses;
+    const proxy = new AddressProxy({ log: o.log, prefix: `profile ${key}`, tcp: o.tcp(id), system: "mac",
+      ...(addresses && listKey(key) ? { listed: (address: string) => addresses(key).includes(address) } : {}), ...o.proxy });
     const c = chrome = new MacProfileChrome({
       key, paths, procs: o.procs, launch: o.launch, open: o.open, ...(o.guard ? { guard: o.guard } : {}),
       template: o.template, pkg: o.pkg, proxy,

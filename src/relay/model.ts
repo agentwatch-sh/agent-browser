@@ -32,6 +32,7 @@ import type { HoldResult } from "../human/hold.ts";
 import { filesRefusal, Stage, STAGE_FLUSH_MS, STAGE_GROUP, stageOn, type Body, type DropWhy, type InputLock, type StageClipboard, type StageClock, type StageFiles, type StagePage } from "./stage.ts";
 import { awaitsPromise, blockedArgsFit, cdpError, contextsNamed, DEFAULT_CONTEXT, FOCUS_EMULATION, SECRET_INPUT, hideCookies, hidesCookies, BLANKET_TEXT, isTimeout, REPO_TEXT, loadedHost, offList, outsideClass, route, SIGN_IN_METHODS, startsAction, TEXT, tooLargeAction, withForce } from "./policy.ts";
 import { covers, isAnyScope, parseRoots, parseScopes, PUBLIC, SCOPE, type Root, type Roots, type ScopeSet } from "./scopes.ts";
+import { addressHostCovers } from "../addresses.ts";
 import { ANY_HOST, EXCLUDE } from "../host-class.ts";
 import { MergeGuard } from "./merge-guard.ts";
 import { hideIn, type SecretWatch, type WatchedTab, type WatchFile } from "./secret-hide.ts";
@@ -361,6 +362,8 @@ export class Model {
   readonly profile: boolean;
   /** A travel's model (C11, the travel): its line's repo shape gives each remote scope "*" (parseScopes `travel`); no other model does. */
   private readonly travel: boolean;
+  /** The service's models: a line's `addresses` apply (parseScopes `addresses`); agentwatch's relay ignores the key. */
+  private readonly addresses: boolean;
   /** The `exclude` of the last line (the box's own names), for the "*" scopes of the blanket and profile models. */
   private classExclude: string[] = [];
   /** The blanket model's address rule with DNS (the constructor's `addressCheck`), or null. */
@@ -553,6 +556,8 @@ export class Model {
     unfocusedFirstWindow?: boolean;
     /** The model of a travel's Chrome (a profile model whose key is a travel's). */
     travel?: boolean;
+    /** The model inside the service: its lines may carry C4's `addresses` (scopes.ts, parseScopes). */
+    addresses?: boolean;
     /** The input lock of another model on the same display (board ab-4wh: the blanket Chrome's model takes the main model's). */
     inputLock?: InputLock | null;
     /**
@@ -579,6 +584,7 @@ export class Model {
     this.blanket = opts.blanket ?? false;
     this.profile = opts.profile ?? false;
     this.travel = opts.travel ?? false;
+    this.addresses = opts.addresses ?? false;
     this.addressCheck = opts.addressCheck ?? null;
     this.onRoots = opts.onRoots;
     this.pointerLog = opts.pointerLog ?? process.env.AGENT_BROWSER_POINTER_LOG === "1";
@@ -721,12 +727,14 @@ export class Model {
   }
 
   /**
-   * The MCP path's step 8 (C11, from stage 1d): the number of sites of `scope`'s list, or null when the last line does not
-   * name the scope or gives it no list (the no-list 503 of steps 5 and 7 before the upgrade).
+   * The MCP path's step 8 (C11, from stage 1d): the number of sites of `scope`'s list, its hosts and its addresses (C12,
+   * the start needs a site), or null when the last line does not name the scope or gives it no list (the no-list 503 of
+   * steps 5 and 7 before the upgrade).
    */
   sitesOf(scope: string): number | null {
     if (!this.named(scope) || this.noList(scope)) return null;
-    return this.entriesOf(scope)?.length ?? null;
+    const entries = this.entriesOf(scope);
+    return entries === null ? null : entries.length + this.addressesOf(scope).length;
   }
 
   /** The entries of a scope's list in the last allowlist line, or null for a scope with no list. */
@@ -741,6 +749,16 @@ export class Model {
   /** A scope of the blanket model, or a "*" scope of a profile model: layer 1 judges each URL that it loads by the class. */
   private classScope(scope: string | null): boolean {
     return this.blanket || (this.profile && scope !== null && this.allowlist?.listOf(scope) === PUBLIC);
+  }
+
+  /**
+   * The addresses of a scope in the last allowlist line (C4; none for an ended scope): layer 1 lets a tab of the scope
+   * open each of them, and type_secret takes them. The act, PageFetch, the grants and the content settings read
+   * entriesOf only, so they stay names only.
+   */
+  private addressesOf(scope: string | null): readonly string[] {
+    if (scope === null || this.ended.has(scope)) return [];
+    return this.allowlist?.addressesOf(scope) ?? [];
   }
 
   // ------------------------------------------------------------------ the daemon's lines
@@ -770,7 +788,7 @@ export class Model {
       return;
     }
     this.rootsLine = false;
-    const set = parseScopes(msg, { namedOnly: this.peerCheck, remote: this.remoteScopes, repo: this.profile, travel: this.travel });
+    const set = parseScopes(msg, { namedOnly: this.peerCheck, remote: this.remoteScopes, repo: this.profile, travel: this.travel, addresses: this.addresses });
     // The blanket model (board ab-4wh.3): the line's `exclude`, which the parse checked before it gave a scope "*".
     if (this.blanket || this.profile) this.classExclude = Array.isArray((msg as { exclude?: unknown }).exclude) ? ((msg as { exclude: unknown[] }).exclude.filter((x): x is string => typeof x === "string")) : [];
     if (this.peerCheck) {
@@ -1152,14 +1170,15 @@ export class Model {
     // URL, or the URL of a client's Network.loadNetworkResource or Fetch.continueRequest, off the connection's scope's
     // list never reaches Chrome, so it never reaches a service worker of a site off that list.
     // A blanket scope (board ab-4wh; C11, the blanket profile): also each other call that loads a URL outside the public host class.
-    const off = method === "Fetch.continueRequest" ? null : offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined)
-      ?? (this.classScope(c.scope) ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+    const addresses = this.addressesOf(c.scope);
+    const off = method === "Fetch.continueRequest" ? null : offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined, addresses)
+      ?? (this.classScope(c.scope) ? outsideClass(method, params, this.entriesOf(c.scope), addresses) : null);
     if (off !== null) return fail(await this.navigationRefusal(off, c.scope));
     // The blanket model's address rule with DNS (board ab-4wh.3): a public name whose address is private or loopback is
     // refused before the bridge, with the same text. A name whose address changes after this check is a known limit.
     if (this.classScope(c.scope) && this.addressCheck) {
       const host = loadedHost(method, params);
-      if (host !== null) {
+      if (host !== null && !addressHostCovers(addresses, host)) {
         let why: string | null;
         try { why = await this.addressCheck(host); } catch { why = "its addresses cannot be read"; }
         if (why !== null) {
@@ -1174,7 +1193,7 @@ export class Model {
     // A client's Page.navigate of a tab to a guarded address: the service worker's bypass first (the operator's ab-u92).
     if (to === "chrome" && method === "Page.navigate" && !child) await this.guard.beforeNavigate(tab!.id, params?.url);
     if (to === "chrome" && method === "Fetch.continueRequest" && !this.guard.owns(tab!.id, params)) {
-      const host = offList(method, params, this.entriesOf(c.scope), undefined) ?? (this.classScope(c.scope) ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+      const host = offList(method, params, this.entriesOf(c.scope), undefined, addresses) ?? (this.classScope(c.scope) ? outsideClass(method, params, this.entriesOf(c.scope), addresses) : null);
       if (host !== null) {
         fail(await this.navigationRefusal(host, c.scope));
         this.failPaused(tab!, child, params);
@@ -2379,7 +2398,7 @@ export class Model {
   private placeholderNav(opener: Tab, job: JobWindow, ph: JobPlaceholder, url: string): void {
     if (ph.closed) return;
     // C11's layer 1, as for a client's Page.navigate (jobPageMessage refused the other schemes). The job goes on (C13).
-    if (offList("Page.navigate", { url }, this.ended.has(ph.scope) ? null : this.entriesOf(ph.scope), null) !== null) {
+    if (offList("Page.navigate", { url }, this.ended.has(ph.scope) ? null : this.entriesOf(ph.scope), null, this.addressesOf(ph.scope)) !== null) {
       this.log(JOB_PAGE_TEXT.refused(ph.scope, "off the list"));
       return;
     }
@@ -2598,6 +2617,7 @@ export class Model {
   typePort() {
     return {
       ...this.actPort(),
+      addresses: (scope: string) => this.addressesOf(scope),
       watchPresses: (scope: string) => {
         const seen = new Set<number>();
         this.pressWatches.set(scope, seen);
@@ -2915,7 +2935,7 @@ export class Model {
     if (!url) return;
     if (tab.scope !== null && this.ended.has(tab.scope)) return;
     // A line can change the scope's list during the hold (review-58 note 5): layer 1 judges the URL again by the last line.
-    const off = offList("Page.navigate", { url }, tab.scope === null || this.ended.has(tab.scope) ? null : this.entriesOf(tab.scope), null);
+    const off = offList("Page.navigate", { url }, tab.scope === null || this.ended.has(tab.scope) ? null : this.entriesOf(tab.scope), null, this.addressesOf(tab.scope));
     if (off !== null) { this.log(`relay: new tab ${tab.id} is not navigated: ${await this.navigationRefusal(off, tab.scope)}`); return; }
     try {
       await this.ensureAttached(tab);

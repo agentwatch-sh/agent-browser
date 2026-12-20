@@ -89,7 +89,7 @@ process of the agent browser: agentwatch starts and stops it.
 | --- | --- | --- | --- | --- |
 | Agent mode's endpoint | `cdpUrl` | `--cdp-url` | `cdp_url` | **Required**: the only way to drive the agent browser. `ws+unix://<absolute socket path>:/devtools/browser/<scope>`, from `agentwatch browser endpoint`. The `<scope>` is the endpoint scope (agentwatch passes the calling session's name). |
 | State folder | `stateDir` | `--state-dir` | `state_dir` | **Required**. An absolute path; the CLI and Python also take a relative one (see **Paths** below). Each endpoint scope keeps its tab record in `endpoint-scopes/<coded-scope>/` (`Work-One` uses `+work-+one`): `tabs.json`, `tab-scopes.json`, `tabs.lock` (while the tab record changes), `window.json` and `reads.json` (see **The record of each endpoint scope**). The state folder itself holds `input.lock` (while an input command runs on Linux), `pointer.json` (where each page last saw the pointer), `shots/` and `recordings/` (the frames of a recording in progress, removed after each run): one of each for the agent browser, also for every endpoint scope. Created with mode 0700. One folder for each consumer. |
-| Allowlist | `allowlistFile` (or `allow`) | `--allowlist` | `allowlist` | **Required** for every command that touches tabs. JSON: `{"allow": ["suno.com", "midjourney.com"]}`. A host matches itself and its subdomains. Entries are lowercase host names with a dot (or `localhost`). The list alone decides: no built-in list refuses a host. Behind agent mode's endpoint the relay also enforces the scope's own list for every navigation. |
+| Allowlist | `allowlistFile` (or `allow`) | `--allowlist` | `allowlist` | **Required** for every command that touches tabs. JSON: `{"allow": ["suno.com", "midjourney.com"]}`. A host matches itself and its subdomains. Entries are lowercase host names with a dot (or `localhost`). An optional `"addresses": ["10.0.1.1", "::1"]` holds IP addresses in their canonical form (no port, range, zone or brackets): each one matches exactly that address, on every port; anything else there refuses the file. The list alone decides: no built-in list refuses a host. Behind agent mode's endpoint the relay also enforces the scope's own list for every navigation. |
 | Notify hook | `notify` (callback or `{ command }`) | `--notify-command '["prog","arg","{message}"]'` | `notify_command=["prog", ...]` | Used only by `status --notify`, when agent mode's endpoint does not answer. An argv list, never a shell string. The message goes on stdin, and `{message}` in an argument is replaced with it. |
 | Node | | | `node` (default `node` on PATH) | Node 26 or later. |
 | Package folder | | | `package_dir` | The agent-browser folder with `bin/agent-browser.js`. Default: the checkout that holds the adapter. |
@@ -2196,15 +2196,16 @@ real CLI against it (`test/fake-chrome-main.ts`).
   and daemon (`test/fake-bridge.ts`, which also models windows, their focus, each window's active tab and each
   tab's scope): the policy and the allowlist line against the contracts' vectors (C11's
   `test/vectors/endpoint.json`; C4's `scopes.json` and C10's `bridge.json`, both in one folder,
-  `test/vectors/chrome-extension-7972654/`, a copy of chrome-extension's `test/vectors/` at `7972654`, the
-  receiver 0.3.30 (the same files at `93f386f`, the receiver 0.3.31, and at `a4f8859`, the pin), with the sign-in
-  act's `act.json` (a
-  copy at `eda8df0` in a folder of its own until 0.3.29); the folder's name names the commit of the copy, so a pin
-  whose copied files change renames it, as 0.3.29 did for `hello.json`, `job.json` and `act.json` and 0.3.30 did
-  for the same three (the feature `cookies_keep`), and a pin with none keeps the name, as 0.3.28 did, as
+  `test/vectors/chrome-extension-e47dc5e/`, a copy of chrome-extension's `test/vectors/` at `e47dc5e`, the pinned
+  receiver 0.3.32, with the sign-in act's `act.json` (a
+  copy at `eda8df0` in a folder of its own until 0.3.29) and the address rule's `addresses.json` (the one copy of it
+  here: this repository's tests of the list entries read it there too); the folder's name names the commit of the copy,
+  so a pin whose copied files change renames it, as 0.3.29 did for `hello.json`, `job.json` and `act.json`, 0.3.30 did
+  for the same three (the feature `cookies_keep`) and 0.3.32 did for the same three and `scopes.json` (the feature
+  `addresses`), and a pin with none keeps the name, as 0.3.28 did, as
   `cf1e588`, the sender 0.2.3 with the same receiver 0.3.29, did, as 0.3.31 did (no file of chrome-extension's
   `test/vectors/` changed from `7972654` to `93f386f`), and as `a4f8859`, the sender 0.2.4 with the same receiver
-  0.3.31, did), the
+  0.3.31, did; chrome-extension's `fetch.json` has no copy here), the
   model through real CDP
   clients on the socket, one allowlist per scope, the steps of the
   link up, one window per page on Linux and the Mac's tabs, and agent-browser's own commands over the

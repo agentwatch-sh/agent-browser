@@ -914,3 +914,20 @@ test("tab: a field inside a frame of the tab: the origin rule holds on each fram
     assert.equal(w.tab.keyCalls().length, 0);
   } finally { w.close(); }
 });
+
+test("check 2 takes the scope's addresses (C4; C11, type_secret): a record whose origin or send_to names a listed address of the scope types; with no address, or with another address, it is refused as before", async () => {
+  const w = await world({ record: { ...REC, origin: "https://10.0.1.1", send_to: ["https://10.0.1.1", ORIGIN, "https://[::1]"], agent_typing: true } });
+  const args = { name: "staging", field: "password", target: "pass" };
+  const tab = w.tab as FakeTab & { addresses?: (scope: string) => readonly string[] };
+  try {
+    tab.entries = () => ["login.localhost"];
+    assert.equal(await refusal(w.t.type(CALLER, args, w.tab.click)), notTyped(TYPE_TEXT.no_such_name.replace("<name>", "staging")), "a model with no addresses");
+    tab.addresses = () => ["10.0.1.1"];
+    assert.equal(await refusal(w.t.type(CALLER, args, w.tab.click)), notTyped(TYPE_TEXT.not_allowed.replace("<host>", "[::1]")), "an address of send_to that the scope does not list");
+    tab.addresses = () => ["10.0.1.2", "::1"];
+    assert.equal(await refusal(w.t.type(CALLER, args, w.tab.click)), notTyped(TYPE_TEXT.no_such_name.replace("<name>", "staging")), "another address");
+    assert.equal(w.tab.keyCalls().length, 0, "nothing typed");
+    tab.addresses = () => ["10.0.1.1", "::1"];
+    assert.equal(await w.t.type(CALLER, args, w.tab.click), typedText("password", "staging"));
+  } finally { w.close(); }
+});
