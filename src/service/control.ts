@@ -429,6 +429,7 @@ export function fieldFits(f: string, v: unknown): boolean {
   switch (f) {
     case "scope": case "list": return scope(v);
     // `blanket` (C12, the blanket profile; board ab-4wh.3): absent, or a boolean.
+    // No rule for `addresses` (C12, the mark): every value must pass, and each value but true reads as the mark.
     case "sessions": return Array.isArray(v) && v.every((s) => isObj(s) && scope(s.scope) && strOrNull(s.repo) && Array.isArray(s.roots) && s.roots.every(isRoot) && strOrNull(s.cgroup) && strOrNull(s.lifetime_id) && fingerprintOrNull(s.mcp_token)
       && (s.blanket === undefined || typeof s.blanket === "boolean"));
     case "remote": return Array.isArray(v) && v.every(remoteItem) && perBoxFits(v);
@@ -458,6 +459,12 @@ export function fieldFits(f: string, v: unknown): boolean {
     default: return true;
   }
 }
+
+/**
+ * C12, the mark of an item of `sessions`: its scope gets no IP address. An item with no key `addresses`, or with `true`,
+ * has no mark; `false` and every other value (a string, a number, null, a list, an object) mark it.
+ */
+export const addressesMarked = (item: object): boolean => Object.hasOwn(item, "addresses") && (item as { addresses?: unknown }).addresses !== true;
 
 /**
  * C12's rules of a whole snapshot (the token design): one fingerprint at most once in `sessions` and `remote` together,

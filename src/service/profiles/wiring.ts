@@ -130,7 +130,7 @@ export type RepoProfilesOptions = {
   feature: boolean;
   /** The live local scopes with their profiles (stage1c.ts, localScopes). */
   scopes: () => readonly LocalScope[];
-  /** The addresses of a live local scope (stage1c.ts, addressesOfScope): its list's, read at each push; none for any other scope. */
+  /** The addresses of a live local scope (stage1c.ts, addressesOfScope): its profile's, read at each push; none for any other scope. */
   addresses?: (scope: string) => readonly string[];
   /** The serving box's travels (C12, the travel): each travel's key with its remote scopes, which get "*" on that travel's link only. */
   travelScopes?: () => readonly { key: string; scopes: readonly ProfileScope[] }[];

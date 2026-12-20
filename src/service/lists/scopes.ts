@@ -45,7 +45,11 @@ export type Root = { readonly pid: number; readonly start: number };
  */
 export type SessionRow = { readonly scope: string; readonly repo: string | null; readonly repoKnown: boolean; readonly roots: readonly Root[]; readonly list?: string;
   /** A job's row (C13): its list's own hosts, from no list file. */
-  readonly hosts?: readonly string[] };
+  readonly hosts?: readonly string[];
+  /** The session's item carries the mark (C12, the mark; control.ts, addressesMarked). */
+  readonly noAddresses?: boolean };
+/** C12, the scopes that get addresses: an ordinary local session's row (no remote item, no job), with no mark. */
+export const getsAddresses = (r: SessionRow): boolean => r.list === undefined && r.hosts === undefined && r.noAddresses !== true;
 /** The receiver's feature that takes set_scopes' `addresses` (C4, the IP addresses of a list; the receiver 0.3.32). */
 export const RECEIVER_ADDRESSES = "addresses";
 /**
@@ -244,7 +248,7 @@ export class ScopeBook {
   /**
    * The set_scopes object of now, or null before the first complete read. Each list that it names is read now.
    * `addresses`: the receiver has RECEIVER_ADDRESSES, so the object gives each scope of a live local session (no job, no
-   * remote item, no `unread-repo`) its list's addresses.
+   * remote item, no `unread-repo`, no mark) its list's addresses.
    */
   ticket(o: { addresses?: boolean } = {}): Ticket | null {
     if (!this.readDoneNow) return null;
@@ -266,7 +270,7 @@ export class ScopeBook {
     if (o.addresses) {
       for (const [scope, name] of Object.entries(scopes)) {
         const row = rows.get(scope)!;
-        if (name === null || name === UNREAD_LIST || row.list !== undefined || row.hosts !== undefined) continue;
+        if (name === null || name === UNREAD_LIST || !getsAddresses(row)) continue;
         const a = [...new Set(info(name).addresses)];
         if (a.length) addresses[scope] = a;
       }

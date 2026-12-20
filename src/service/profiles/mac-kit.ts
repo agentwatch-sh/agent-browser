@@ -62,7 +62,7 @@ export type MacKitOptions = {
   update: () => string | null;
   /** The sockets of the tree of `root` (mac.ts, macTreeTcpReader): the profile's address proxy's peer check. */
   tcp: (root: () => { pid: number; start: number | null } | null) => () => readonly TcpLine[] | null;
-  /** The addresses of the list `key` (stage1c.ts, listAddresses), read at each check of a repo profile's address proxy. */
+  /** The addresses of the repo profile `key` (stage1c.ts, profileAddresses), read at each check of its address proxy. */
   addresses?: (key: string) => readonly string[];
   log: (line: string) => void;
   /** The app's version on disk (mac-chrome.ts, appVersion). */

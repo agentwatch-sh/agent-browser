@@ -19,14 +19,14 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
-import { ERR, type Answer, type Req } from "./control.ts";
+import { addressesMarked, ERR, type Answer, type Req } from "./control.ts";
 import type { ServicePart } from "./part.ts";
 import { NO_RECEIVER, ReceiverError, type ReceiverPort } from "./receiver.ts";
 import { errorKind, own } from "./lists/files.ts";
 import { normalizeRepo, UNREAD_LIST } from "./lists/hosts.ts";
 import { ListCopies } from "./lists/copies.ts";
 import { ListDamagedError, ListFiles, type ListInfo } from "./lists/lists.ts";
-import { EndedFile, listOfRow, RECEIVER_ADDRESSES, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
+import { EndedFile, getsAddresses, listOfRow, RECEIVER_ADDRESSES, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
 import { profileKey } from "./profiles/key.ts";
 import { PromptBook, type Blocked, type PromptEvent, type Recipient, type Target } from "./prompts/prompts.ts";
 import { boxCookie, checkBoxHosts, checkPayload, PayloadError, TooLargeError, type SignInState } from "./signin/payload.ts";
@@ -113,7 +113,7 @@ export type Stage1cOptions = {
   listsChanged?: () => void;
 };
 
-type C12Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token?: string | null };
+type C12Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token?: string | null; addresses?: unknown };
 /** A remote item of C12's set_sessions (stage 5): `<box>/<session>`, its box, the list of its grant, its fingerprint. */
 type C12Remote = { scope: string; box: string; list: string; mcp_token: string | null };
 type ListView = { name: string; repo: string | null; allow: string[]; addresses: string[]; sessions: string[]; error: string };
@@ -260,11 +260,13 @@ export class Stage1c implements ServicePart {
    */
   sessionEnded(scope: string): void {
     const held = this.repoMode() ? this.sessions.filter((s) => s.scope === scope).length > 1 : this.book.shared().has(scope);
+    const marked = this.sessions.some((s) => s.scope === scope && addressesMarked(s));
     this.book.sessionEnded(scope);
     if (!held) this.receiver.endScope(scope);
     this.sessions = this.sessions.filter((s) => s.scope !== scope);
     this.wake();
     if (!held && this.book.readDone()) { this.copies.remove(scope); this.written.delete(scope); }
+    if (marked && this.repoMode()) this.syncCopies();
     this.emit(this.prompts.revalidate(this.targets()));
   }
 
@@ -488,7 +490,7 @@ export class Stage1c implements ServicePart {
       if (name === null || name === UNREAD_LIST || !this.files.exists(name)) continue;
       const info = this.files.read(name);
       const row = rows.get(scope);
-      const addresses = row !== undefined && row.list === undefined && row.hosts === undefined ? info.addresses : [];
+      const addresses = row !== undefined && getsAddresses(row) ? info.addresses : [];
       const text = JSON.stringify([info.hosts, addresses]);
       if (this.written.get(scope) === text) continue;
       if (this.copies.write(scope, info.hosts, addresses)) this.written.set(scope, text);
@@ -512,7 +514,15 @@ export class Stage1c implements ServicePart {
   /** None for `unread-repo` and for a scope that two live sessions share: they have no profile key (profileOfScope). */
   addressesOfScope(scope: string): string[] {
     const key = this.profileOfScope(scope);
-    return key === null ? [] : this.listAddresses(key);
+    return key === null ? [] : this.profileAddresses(key);
+  }
+
+  /**
+   * The addresses of the repo profile `key` (its list's), for each of its scopes and its address proxy's `listed`: none
+   * while a live session of that profile carries the mark (C12, the mark: profile-wide).
+   */
+  profileAddresses(key: string): string[] {
+    return this.sessions.some((s) => addressesMarked(s) && this.profileOfScope(s.scope) === key) ? [] : this.listAddresses(key);
   }
 
   /** Read from the file at each call: a repo profile's address proxy takes a list change at its next connection. */
@@ -792,7 +802,7 @@ export class Stage1c implements ServicePart {
 
   private addressSites(scope: string, list: string): number {
     const row = this.book.rows().get(scope);
-    return row === undefined || row.list !== undefined || row.hosts !== undefined || list === UNREAD_LIST ? 0 : this.listAddresses(list).length;
+    return row === undefined || !getsAddresses(row) || list === UNREAD_LIST ? 0 : this.listAddresses(list).length;
   }
 
   // ------------------------------------------------------------------ status
@@ -822,7 +832,7 @@ export class Stage1c implements ServicePart {
 /** A session of C12's set_sessions as a row of the book: a repo string that is not an owner/repo is a repo not read yet. */
 function toRow(s: C12Session): SessionRow {
   const repo = s.repo === null ? null : normalizeRepo(s.repo);
-  return { scope: s.scope, repo, repoKnown: s.repo === null || repo !== null, roots: s.roots };
+  return { scope: s.scope, repo, repoKnown: s.repo === null || repo !== null, roots: s.roots, ...(addressesMarked(s) ? { noAddresses: true } : {}) };
 }
 
 export const JOB_LINK_DOWN = "the agent browser's link is down";
