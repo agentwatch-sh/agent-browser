@@ -137,6 +137,12 @@ export const AGENT_JOB = true;
  * from the current hello only.
  */
 export const AGENT_SESSION_COOKIES = true;
+/**
+ * The pinned receiver's hello has `addresses` (C4, the IP addresses of a list; the receiver 0.3.32): the service sends a
+ * scope's addresses to any receiver whose current hello lists it, whatever this says; only the real-Chromium test of the
+ * addresses reads it.
+ */
+export const AGENT_ADDRESSES = false;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));

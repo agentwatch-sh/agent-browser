@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCrx, crxFiles, crxHeaderId, crxManifest, extensionFile, extensionId, folderExtensionId, MAX_MANIFEST, PackageError, pinnedLastFile, prepareAgentPackage, stageCrx, unpackAgentPackage, writeExtensionFile, zipMember } from "../src/service/package/crx.ts";
-import { AGENT_CRX, AGENT_CRX_SHA256, AGENT_EXPORT_STORAGE, AGENT_JOB, AGENT_REPO_SCOPES, AGENT_SESSION_COOKIES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT, OPERATOR_BLOBS, OPERATOR_DIR, RECEIVER_ID, SENDER_ID } from "../src/service/package/pins.ts";
+import { AGENT_ADDRESSES, AGENT_CRX, AGENT_CRX_SHA256, AGENT_EXPORT_STORAGE, AGENT_JOB, AGENT_REPO_SCOPES, AGENT_SESSION_COOKIES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT, OPERATOR_BLOBS, OPERATOR_DIR, RECEIVER_ID, SENDER_ID } from "../src/service/package/pins.ts";
 import { filesOf, senderData, storedZip } from "../src/service/package/sender.ts";
 import { FAKE_STATE } from "../src/service/fake.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -81,6 +81,7 @@ test("the pinned receiver's hello has export_storage, travel_scopes, job, self_r
   assert.equal(AGENT_TRAVEL_SCOPES, features.includes("travel_scopes"));
   assert.equal(AGENT_JOB, features.includes(JOB_FEATURE), "the job window's feature, as the service reads it");
   assert.equal(AGENT_SESSION_COOKIES, features.includes("session_cookies"), "the session cookies' ops (C12, the session cookies across a stop)");
+  assert.equal(AGENT_ADDRESSES, features.includes("addresses"), "the real-Chromium test of the addresses runs only with a pinned receiver that has the feature (C4, the IP addresses of a list)");
   assert.deepEqual([AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES, AGENT_JOB, AGENT_SESSION_COOKIES], [true, true, true, true]);
   // cookies_keep has no pin flag: the disk keep (C12) reads it from the current hello, under AGENT_SESSION_COOKIES.
   assert.ok(features.includes(COOKIES_KEEP_FEATURE), "the disk keep's feature, as the service reads it");
