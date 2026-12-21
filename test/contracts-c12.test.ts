@@ -4874,15 +4874,22 @@ const STOP_CLOSE: { why: string; old: string; text: string }[] = [
     old: "So on Linux the service's stop takes at most 2 s + 7 s = 9 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 7 s = 15 s of the 20 s that launchd",
     text: "So on Linux the service's stop takes at most 2 s + 0.5 s + 7 s = 9.5 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 2 s + 7 s = 17 s of the 20 s that launchd" },
 ];
-/** A text as STOP_CLOSE changed it. */
-const stopCloseNow = (t: string) => STOP_CLOSE.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+// The manager and agentwatch's lead, 2026-12-21: on a Mac the close makes Chrome write no cookies (a Mac Chrome keeps its
+// profile after its last window), so a stop that is not urgent waits for Chrome's commit timer, at most 30 s after a change.
+const MAC_STOP_WAIT = {
+  old: "may be lost. A fail-closed stop of one profile's Chrome stops only that Chrome.",
+  text: "may be lost. On a Mac, a stop of a profile's or a travel's Chrome by idle, cap, program or travel, and the shared profile's and the blanket Chrome's stop by use, also wait after the close until 31 s after the Chrome's last write that the service knows (its last use, or the end of a travel's import into it), at most 31 s: Chrome writes its cookies at most 30 s after a change, and a Mac Chrome keeps its profile after its last window; the service's own stop, a fail-closed stop, receiver_missing, the switch-off and the operator's stop do not wait, and each of them ends a wait that runs. A fail-closed stop of one profile's Chrome stops only that Chrome.",
+};
+const macStopWaitNow = (t: string) => flat(t).replace(flat(MAC_STOP_WAIT.old), () => flat(MAC_STOP_WAIT.text));
+/** A text as STOP_CLOSE, then MAC_STOP_WAIT changed it. */
+const stopCloseNow = (t: string) => macStopWaitNow(STOP_CLOSE.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 
 test("C12's stops: the close of every window before a stop's signal, its bounds and its fallback, exactly; the old texts are gone; the values are the code's; no board ID", async () => {
   const c = await import("../src/service/unit/close-all.ts");
   const part = await import("../src/service/profiles/part.ts");
   const unit = await import("../src/service/unit/unit.ts");
   for (const e of STOP_CLOSE) {
-    assert.ok(says(C12, e.text), `${e.why}: the new text`);
+    assert.ok(says(C12, macStopWaitNow(e.text)), `${e.why}: the new text`);
     assert.ok(!says(C12, e.old), `${e.why}: the old text is gone`);
   }
   assert.deepEqual([c.CLOSE_ALL_FEATURE, c.CLOSE_ALL_OP], ["close_all", "close_all"], "the receiver's feature and request");
@@ -4891,6 +4898,15 @@ test("C12's stops: the close of every window before a stop's signal, its bounds 
   assert.equal(part.DISK_KEEP_SHUTDOWN_MS + c.CLOSE_SHUTDOWN_MS + unit.TERM_GRACE_MS + unit.KILL_WAIT_MS, 9_500, "Linux: 9.5 s of the 10 s");
   assert.equal(part.DISK_KEEP_SHUTDOWN_MS_MAC + c.CLOSE_SHUTDOWN_MS_MAC + unit.TERM_GRACE_MS + unit.KILL_WAIT_MS, 17_000, "the Mac: 17 s of the 20 s");
   assert.doesNotMatch(JSON.stringify(STOP_CLOSE), BOARD_ID);
+});
+
+test("C12's stops on a Mac: a stop that is not urgent waits after the close until 31 s after the Chrome's last known write, at most 31 s; the urgent stops do not wait and end a wait; the old text is gone; the values are the code's; no board ID", async () => {
+  const c = await import("../src/service/unit/close-all.ts");
+  assert.ok(says(C12, MAC_STOP_WAIT.text), "the new text");
+  assert.ok(!says(C12, MAC_STOP_WAIT.old), "the old text is gone");
+  assert.equal(c.WRITE_WAIT_MS, 31_000, "the 31 s");
+  assert.deepEqual([...c.WRITE_WAIT_STOPS].sort(), ["cap", "idle", "program", "travel"], "idle, cap, program and travel; the shared profile's and the blanket Chrome's stop by use is idle");
+  assert.doesNotMatch(JSON.stringify(MAC_STOP_WAIT), BOARD_ID);
 });
 const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 /** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */
