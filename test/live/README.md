@@ -1396,9 +1396,10 @@ last known write: `node test/live/close-wait-mac/harness.ts run`. It runs the se
 profile's ProfilePart over the real Mac kit, `profiles/mac-kit.ts`, with the pinned receiver) on a new temp state
 folder. With no operator for the agent template's Load unpacked, it makes the template by CDP on its own temp profile
 (Extensions.loadUnpacked, then developer mode and the incognito allow through chrome://extensions; with
-`--disable-default-apps`, as Google Chrome with network installs its default apps into a new profile) and exits 3 with
-`template-refused` when the template's files do not hold the load as the service needs it (for another extension, with
-its ID and location). Its page comes from a SOCKS5
+`--disable-default-apps` and a proxy on a closed port, as the service's set-up runs behind a proxy: the suspect of the
+first run's `other` is an extension that Chrome downloads into a new profile) and exits 3 with `template-refused` when
+the template's files do not hold the load as the service needs it (for another extension, with its ID, location and
+name). Its page comes from a SOCKS5
 stand-in of the profile's address proxy that serves only close-wait.test. Case `idle`: a cookie and a localStorage
 value, an idle stop 1.5 s later that must wait about 30 s, and the next start must read both. Case `stop`: the same
 with the operator's stop, which must not wait (its cookie is expected lost). One line per case; exit 0 when both pass.

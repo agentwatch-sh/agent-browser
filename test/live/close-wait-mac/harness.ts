@@ -144,9 +144,11 @@ async function makeTemplate(template: BlanketTemplate, binary: string, pkg: Shar
   mkdirSync(join(template.profile, "Default"), { recursive: true, mode: 0o700 });
   writeFileSync(join(template.profile, "Default", "Preferences"), JSON.stringify({ extensions: { ui: { developer_mode: true } } }), { mode: 0o600 });
   pkg.beforeStart("the check's template");
-  // With network and no proxy, Google Chrome on a Mac installs its default apps into a new profile, and checkLoad refuses
-  // any extension but the receiver and Chrome's own (the Mac Studio, 2026-12-21: `other`).
-  const args = [...macChromeArgs(template.profile, DEFAULT_CONFIG, 1280, 900, [], { quiet: true }), "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--disable-default-apps"];
+  // The Mac Studio, 2026-12-21: with network and no proxy this template held another extension (`other`, which checkLoad
+  // refuses); the suspect is an extension that Chrome downloads into a new profile (its default apps, a machine-wide or
+  // policy list). The service's own set-up runs behind a proxy; here a closed port stands in for it, so no download comes.
+  const args = [...macChromeArgs(template.profile, DEFAULT_CONFIG, 1280, 900, [], { quiet: true }), "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+    "--disable-default-apps", "--proxy-server=socks5://127.0.0.1:9"];
   const chrome = spawn(binary, args, { cwd: dir, detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env });
   children.push(chrome);
   chrome.on("error", () => {});
@@ -186,7 +188,8 @@ async function makeTemplate(template: BlanketTemplate, binary: string, pkg: Shar
   template.refresh();
   const load = checkLoad(template.profile, template.packageFolder);
   if (load.ok) return null;
-  const others = load.why === "other" ? `: ${otherExtensions(prefsOf(template.profile), RECEIVER_ID, COMPONENT_LOCATIONS).join("; ") || "none listed"}` : "";
+  const files = prefsOf(template.profile);
+  const others = load.why !== "other" ? "" : files.length < 2 ? ": a preference file is unreadable" : `: ${otherExtensions(files, RECEIVER_ID, COMPONENT_LOCATIONS).join("; ") || "none listed"}`;
   return `the template's files do not hold the load as the service needs it (${load.why}${"reasons" in load && load.reasons ? `: ${load.reasons.join(",")}` : ""}${others})`;
 }
 

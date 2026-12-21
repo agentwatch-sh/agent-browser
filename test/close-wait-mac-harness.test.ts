@@ -107,4 +107,5 @@ test("a template refused for another extension names each one: not the receiver,
   assert.deepEqual(otherExtensions([secure, prefs, null, { extensions: {} }], receiver, [5, 10]), [`${docs} (location 6, Docs Offline)`, `${bare} (location none)`]);
   assert.deepEqual(otherExtensions([prefs, secure], receiver, [5, 10]), [`${docs} (location 6, Docs Offline)`, `${bare} (location none)`], "the named entry wins in either order");
   assert.deepEqual(otherExtensions([{ extensions: { settings: { [receiver]: { location: 4 }, [own]: { location: 10 } } } }], receiver, [5, 10]), []);
+  assert.deepEqual(otherExtensions([{ extensions: { settings: [{ location: 6 }] } }], receiver, [5, 10]), [], "an array is no settings object");
 });

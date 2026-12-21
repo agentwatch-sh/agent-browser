@@ -200,7 +200,7 @@ export function otherExtensions(files: readonly unknown[], receiver: string, own
   const out = new Map<string, { line: string; named: boolean }>();
   for (const f of files) {
     const settings = (f as { extensions?: { settings?: unknown } } | null)?.extensions?.settings;
-    if (!settings || typeof settings !== "object") continue;
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) continue;
     for (const [id, e] of Object.entries(settings as Record<string, { location?: unknown; manifest?: { name?: unknown } } | null>)) {
       if (id === receiver) continue;
       const loc = e?.location;
