@@ -73,10 +73,14 @@ export const DISK_KEEP_MARK_S = 0.5;
 export const DISK_KEEP_EVERY_MS = 10 * 60_000;
 /**
  * C12: the writes at the service's own stop, each read and set together, before any Chrome stops. The service's unit
- * stops the service 10 s after its SIGTERM (TimeoutStopSec=10): this, then a Chrome's stop of at most 5 s + 2 s.
+ * stops the service 10 s after its SIGTERM (TimeoutStopSec=10): this, then a Chrome's close of at most 0.5 s
+ * (CLOSE_SHUTDOWN_MS) and its stop of at most 5 s + 2 s.
  */
 export const DISK_KEEP_SHUTDOWN_MS = 2_000;
-/** The Mac: launchd stops the service 20 s after its SIGTERM (its default ExitTimeOut; the job's plist sets none). */
+/**
+ * The Mac: launchd stops the service 20 s after its SIGTERM (its default ExitTimeOut; the job's plist sets none): this,
+ * then a Chrome's close of at most 2 s (CLOSE_SHUTDOWN_MS_MAC) and its stop of at most 5 s + 2 s.
+ */
 export const DISK_KEEP_SHUTDOWN_MS_MAC = 8_000;
 const DAY_S = 86_400;
 /** The end of a write at the wall time `ms`: the start of its UTC day + DISK_KEEP_END_DAYS days + DISK_KEEP_MARK_S. */

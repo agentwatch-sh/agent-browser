@@ -779,6 +779,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // Board ab-4wh.8: after each stop of the blanket Chrome, the unit's Xvfb stops when no Chrome runs on it (Linux), the
     // owner rule first (the review's M1).
     ...(!darwin ? { release: () => part?.releaseXvfb() ?? Promise.resolve(false) } : {}),
+    closeLink: () => blanketLink,
     ...(blanketTemplate && packageFolder ? {
       mac: {
         launch: (profile: string, extra: readonly string[]) => part?.unit.macBlanketLaunch(profile, extra) ?? null,
@@ -866,6 +867,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       displayFs: realDisplayFs(() => procs.netUnix()), which: (n) => which(n),
       // Board ab-4wh.8: the blanket Chrome uses the unit's Xvfb while it runs or starts (Linux).
       xvfbUser: () => blanketPart?.usesXvfb() ?? false,
+      closeLink: () => link,
       ...(L && !darwin ? { hostFiles: () => { writeHostFiles({ state: o.unit!.paths.state, profile: o.unit!.paths.profile, socket: L.socket, ...L.shim }); } } : {}),
       // The Mac: the operator's Google Chrome.app through `open -n -g`, with no staged CRX: the unit writes the agent
       // package's folder in the state folder, and the operator loads it unpacked once (board ab-v16.94.19).
@@ -1196,12 +1198,14 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           return { ...k, ...programKit(key, k.paths.dir) };
         }
         const paths = profilePaths(state0, key, L.socket);
+        let native: NativeLink | null = null;
         const chrome = new ProfileChrome({
           key, paths, procs, log: o.log,
           plan: () => unitPart.unit.profilePlan(), display: (xauth) => unitPart.unit.startOwnedXvfb(xauth), launch: (plan, x) => unitPart.unit.profileLaunch(plan, x),
           proxy: new AddressProxy({ log: o.log, prefix: `profile ${key}`, ...(listKey(key) ? { listed: (address: string) => lists.profileAddresses(key).includes(address) } : {}), ...o.profiles?.proxy }),
           hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
           ...(key === JOBS ? { sessions: jobsFiles } : {}),
+          closeLink: () => native,
           ...o.profiles?.chrome,
         });
         const link = profileLink({ key, paths, chrome: () => chrome.chromeId(), reader, cmdline: (pid) => procs.cmdline(pid), log: o.log,
@@ -1209,6 +1213,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
             display: () => { const d = chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; },
             xdotool: L.xdotool !== undefined ? L.xdotool : which("xdotool"),
           } });
+        native = link.link;
         profileKits.set(key, { chrome, link, paths });
         return {
           chrome, port: link.port, model: () => relayNow()?.profileModel(key) ?? null, exclude: () => names,

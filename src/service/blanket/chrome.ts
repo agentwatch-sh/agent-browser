@@ -35,6 +35,7 @@ import { dirname, join } from "node:path";
 import { errorKind } from "../lists/files.ts";
 import { wrapperPath } from "../link/manifest.ts";
 import { proxyFlags, proxySwitchRefusal } from "./proxy.ts";
+import { closeFirst, type CloseLink } from "../unit/close-all.ts";
 import type { GiveBackMember } from "../unit/mac-chrome.ts";
 import type { Procs } from "../unit/procs.ts";
 import { agentPrefs, CHROME_SETTLE_MS, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type Spawn, type Spawned } from "../unit/unit.ts";
@@ -146,6 +147,7 @@ export type BlanketChromeDeps = {
    * more (unit.ts, releaseXvfb). Its failure is no failure of the stop.
    */
   release?: () => Promise<unknown>;
+  closeLink?: () => CloseLink | null;
   log: (line: string) => void;
   spawn?: Spawn;
   kill?: (pid: number, sig: NodeJS.Signals) => void;
@@ -435,12 +437,20 @@ export class BlanketChrome {
   }
 
   /** Stop the blanket Chrome (and any other Chrome on the blanket profile); the folder stays. True when one ran. */
-  async stop(): Promise<boolean> {
+  async stop(o: { close?: boolean } = {}): Promise<boolean> {
     const c = this.child;
     this.child = null;
     this.unwatch();
     let stopped = false;
-    try { stopped = c ? await this.stopChild(c) : false; } finally { this.d.mac?.watcher?.stop(); }
+    try {
+      if (c && this.alive(c)) {
+        let link: CloseLink | null = null;
+        try { link = this.d.closeLink?.() ?? null; } catch {}
+        const exited = o.close !== false && await closeFirst({ link, alive: () => this.alive(c), helpers: () => this.d.procs.pids().some((pid) => this.d.procs.holds(pid, [this.marker])),
+          who: "blanket", log: this.d.log, clock: this.clock, sleep: this.sleep });
+        stopped = exited || (await this.stopChild(c)) || !this.alive(c);
+      }
+    } finally { this.d.mac?.watcher?.stop(); }
     stopped = (await this.stopOthers()) || stopped;
     this.d.mac?.pkg.ended(BLANKET_LOADER);
     await this.stopProxy();
@@ -451,7 +461,8 @@ export class BlanketChrome {
 
   /** Stop the blanket Chrome, then delete the folder (the scope's end, the daemon's stop, `enabled: false`). */
   async end(): Promise<void> {
-    await this.stop();
+    // The folder goes next: the close would keep nothing, and the service's own stop has no time for it.
+    await this.stop({ close: false });
     this.folderOf = null;
     if (this.removeFolder()) this.d.log("blanket: the blanket folder is deleted");
   }

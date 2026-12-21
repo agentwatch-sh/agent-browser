@@ -77,6 +77,7 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
     const paths = travel ? travelPaths(o.state, key, o.linkSocket) : profilePaths(o.state, key, o.linkSocket);
     const guard = travel ? o.travelFolder ?? o.folder : o.folder;
     let chrome: MacProfileChrome | null = null;
+    let native: ProfileLink["link"] | null = null;
     const id = () => chrome?.chromeId() ?? null;
     const addresses = o.addresses;
     const proxy = new AddressProxy({ log: o.log, prefix: `profile ${key}`, tcp: o.tcp(id), system: "mac",
@@ -86,11 +87,12 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
       template: o.template, pkg: o.pkg, proxy,
       watcher: o.giveBack.member(`profile ${key}`, () => chrome?.macApp()?.bundle ?? null),
       hostFiles: () => { writeHostFiles({ state: o.state, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...o.shim }); },
-      folderGuard: () => guard.ensure(), held: o.held, log: o.log,
+      folderGuard: () => guard.ensure(), held: o.held, log: o.log, closeLink: () => native,
       ...(key === JOBS ? { sessions: o.jobsSessions } : {}),
       ...o.chrome,
     });
     const pl = profileLink({ key, paths, chrome: id, reader: o.reader, cmdline: (pid) => o.procs.cmdline(pid), log: o.log, uid: o.procs.uid, platform: "darwin" });
+    native = pl.link;
     const link: MacKit["link"] = { ...pl, start: () => pl.link.start(), stop: () => pl.link.stop(), dropConnection: () => pl.link.dropConnection() };
     // A travel's state comes in its bundle: the seed (the copy of the shared profile's cookies) never runs on its folder.
     const seed: Pick<ProfileKit, "firstStart" | "beforeStart" | "beforeScopes"> = travel ? {} : {
