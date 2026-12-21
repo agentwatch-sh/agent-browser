@@ -193,6 +193,28 @@ export function waitedOf(lines: readonly string[], key = KEY): number | null {
 }
 
 /**
+ * The template check's `other` (blanket/template.ts, checkLoad): each extension entry of the preference files that is not
+ * the receiver and has none of Chrome's own locations, as `id (location N, name)`, so that a refusal names it.
+ */
+export function otherExtensions(files: readonly unknown[], receiver: string, own: readonly number[]): string[] {
+  const out = new Map<string, { line: string; named: boolean }>();
+  for (const f of files) {
+    const settings = (f as { extensions?: { settings?: unknown } } | null)?.extensions?.settings;
+    if (!settings || typeof settings !== "object") continue;
+    for (const [id, e] of Object.entries(settings as Record<string, { location?: unknown; manifest?: { name?: unknown } } | null>)) {
+      if (id === receiver) continue;
+      const loc = e?.location;
+      const known = typeof loc === "number" && Number.isSafeInteger(loc);
+      if (known && own.includes(loc)) continue;
+      const named = typeof e?.manifest?.name === "string";
+      if (out.get(id)?.named || (out.has(id) && !named)) continue;
+      out.set(id, { line: `${id} (location ${known ? loc : "none"}${named ? `, ${String(e!.manifest!.name).slice(0, 60)}` : ""})`, named });
+    }
+  }
+  return [...out.values()].map((v) => v.line);
+}
+
+/**
  * A case's verdict. The idle stop passes when it waited (a stop of WAIT_MIN_MS or more, and the service's line) and the
  * next start read the cookie and the localStorage value back. The urgent stop passes when it did not wait (under
  * URGENT_MAX_MS, no line); its cookie is expected lost (Google Chrome 159 on macOS 27, measured), which the line says.

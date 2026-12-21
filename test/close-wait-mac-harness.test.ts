@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, type Socket } from "node:net";
 import { closeFirst } from "../src/service/unit/close-all.ts";
-import { CASES, HOST, KEY, URGENT_MAX_MS, WAIT_MIN_MS, pageServer, splitFrames, verdict, waitedOf } from "./live/close-wait-mac/parts.ts";
+import { CASES, HOST, KEY, URGENT_MAX_MS, WAIT_MIN_MS, otherExtensions, pageServer, splitFrames, verdict, waitedOf } from "./live/close-wait-mac/parts.ts";
 
 /** One request through the stand-in, as Chrome sends it with --proxy-server=socks5://: the reply code and the answer. */
 async function viaSocks(port: number, host: string, request: string): Promise<{ code: number; answer: string }> {
@@ -98,4 +98,13 @@ test("each case's verdict: the idle stop must wait and keep both; the urgent sto
   assert.match(verdict({ c: stop, value: v, stopMs: 1_200, waitedS: null, report: { cookie: v, storage: v } }).line, /cookie kept \(Chrome wrote it within the stop; the control shows no loss this time\); localStorage kept: PASS$/);
   assert.equal(verdict({ c: stop, value: v, stopMs: URGENT_MAX_MS, waitedS: null, report: { cookie: null, storage: v } }).pass, false, "an urgent stop that took too long");
   assert.equal(verdict({ c: stop, value: v, stopMs: 1_200, waitedS: 29, report: { cookie: null, storage: v } }).pass, false, "an urgent stop that waited");
+});
+
+test("a template refused for another extension names each one: not the receiver, not Chrome's own, each once", () => {
+  const receiver = "a".repeat(32), docs = "b".repeat(32), own = "c".repeat(32), bare = "d".repeat(32);
+  const secure = { extensions: { settings: { [receiver]: { location: 4 }, [docs]: { location: 6, manifest: { name: "Docs Offline" } }, [own]: { location: 5 } } } };
+  const prefs = { extensions: { settings: { [docs]: { location: 6 }, [bare]: { ack_external: true } } } };
+  assert.deepEqual(otherExtensions([secure, prefs, null, { extensions: {} }], receiver, [5, 10]), [`${docs} (location 6, Docs Offline)`, `${bare} (location none)`]);
+  assert.deepEqual(otherExtensions([prefs, secure], receiver, [5, 10]), [`${docs} (location 6, Docs Offline)`, `${bare} (location none)`], "the named entry wins in either order");
+  assert.deepEqual(otherExtensions([{ extensions: { settings: { [receiver]: { location: 4 }, [own]: { location: 10 } } } }], receiver, [5, 10]), []);
 });
