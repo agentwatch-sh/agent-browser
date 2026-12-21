@@ -4274,7 +4274,7 @@ test("the repo profiles: C12's part holds exactly the items of REPO_C12, in orde
   now.splice(now.findIndex((x) => x.startsWith("The stops.")) + 1, 0, profilesItem("The repo profiles on the Mac"));
   now.splice(now.findIndex((x) => x.startsWith("The remote items.")) + 1, 0, ...travelItem("The travel (the Mac profiles design, part 3).").split(TRAVEL_SUB_ITEM));
   // The job window design: each item as JOB_WINDOW changed it; then as UPDATE_START changed it.
-  const items = now.map((x) => updateStartNow(jobWindowNow(x)));
+  const items = now.map((x) => stopCloseNow(updateStartNow(jobWindowNow(x))));
   for (const s of items) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${REPO_HEADING}`);
@@ -4860,6 +4860,38 @@ const MAC_PROFILES_AFTER: [string, number][] = [
 ];
 
 /** A text of an earlier part as it is now: each old text of MAC_PROFILES, then of part 3's TRAVEL, reads as its new text. */
+// C12, the stops (chrome-extension's C4, the close before a stop; the receiver 0.3.33): before a signal the service closes
+// every window of the Chrome through its receiver, so Chrome writes its last batch of cookie and site-data changes, which
+// a SIGTERM drops; the service's own stop gives the close 0.5 s on Linux and 2 s on a Mac.
+const STOP_CLOSE: { why: string; old: string; text: string }[] = [
+  { why: "the step before a stop's signal, and its fallback",
+    old: "the folders stay. A fail-closed stop of one profile's Chrome stops only that Chrome.",
+    text: "the folders stay. Before the service signals a Chrome that it stops (a profile's, a travel's, the shared profile's or the blanket Chrome, but not at the blanket Chrome's end, whose folder goes), it sends `close_all` (chrome-extension's C4, the close before a stop; the receiver 0.3.33) when that Chrome's receiver is linked and its hello lists `close_all`, waits at most 3 s for the answer and at most 1 s more for the Chrome's exit (at the service's own stop both together at most 0.5 s on Linux and 2 s on a Mac), and signals only a Chrome that still runs; with no link, no feature or a failed request it signals at once, as before, and its log says that what the Chrome's pages wrote in the last seconds may be lost. A fail-closed stop of one profile's Chrome stops only that Chrome." },
+  { why: "the service's own stop: the close's time in each Chrome's stop",
+    old: "The stop of each Chrome has at most 5 s after its SIGTERM and 2 s after a SIGKILL, and the profiles stop together.",
+    text: "The stop of each Chrome has at most 0.5 s for its close on Linux and 2 s on a Mac (the stops, above), then at most 5 s after its SIGTERM and 2 s after a SIGKILL, and the profiles stop together." },
+  { why: "the service's own stop: the close's time in the sums",
+    old: "So on Linux the service's stop takes at most 2 s + 7 s = 9 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 7 s = 15 s of the 20 s that launchd",
+    text: "So on Linux the service's stop takes at most 2 s + 0.5 s + 7 s = 9.5 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 2 s + 7 s = 17 s of the 20 s that launchd" },
+];
+/** A text as STOP_CLOSE changed it. */
+const stopCloseNow = (t: string) => STOP_CLOSE.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("C12's stops: the close of every window before a stop's signal, its bounds and its fallback, exactly; the old texts are gone; the values are the code's; no board ID", async () => {
+  const c = await import("../src/service/unit/close-all.ts");
+  const part = await import("../src/service/profiles/part.ts");
+  const unit = await import("../src/service/unit/unit.ts");
+  for (const e of STOP_CLOSE) {
+    assert.ok(says(C12, e.text), `${e.why}: the new text`);
+    assert.ok(!says(C12, e.old), `${e.why}: the old text is gone`);
+  }
+  assert.deepEqual([c.CLOSE_ALL_FEATURE, c.CLOSE_ALL_OP], ["close_all", "close_all"], "the receiver's feature and request");
+  assert.deepEqual([c.CLOSE_ALL_WAIT_MS, c.CLOSE_SETTLE_MS, c.CLOSE_SHUTDOWN_MS, c.CLOSE_SHUTDOWN_MS_MAC], [3_000, 1_000, 500, 2_000], "the 3 s, the 1 s, and the service's own stop's 0.5 s and 2 s");
+  assert.deepEqual([unit.TERM_GRACE_MS, unit.KILL_WAIT_MS], [5_000, 2_000], "the 5 s after a SIGTERM and the 2 s after a SIGKILL");
+  assert.equal(part.DISK_KEEP_SHUTDOWN_MS + c.CLOSE_SHUTDOWN_MS + unit.TERM_GRACE_MS + unit.KILL_WAIT_MS, 9_500, "Linux: 9.5 s of the 10 s");
+  assert.equal(part.DISK_KEEP_SHUTDOWN_MS_MAC + c.CLOSE_SHUTDOWN_MS_MAC + unit.TERM_GRACE_MS + unit.KILL_WAIT_MS, 17_000, "the Mac: 17 s of the 20 s");
+  assert.doesNotMatch(JSON.stringify(STOP_CLOSE), BOARD_ID);
+});
 const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 /** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */
 const profilesItem = (start: string) => travelNow(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
@@ -5751,7 +5783,7 @@ test("the session cookies on disk: C12's text holds the decided values (the quan
     "The stop waits for the shared profile's lock (below) at most 7 s, 18 s on a Mac, while a send's import or another write holds it; when the lock does not come in that time, the stop goes on with no write and writes a log line, and an import that still runs then fails as before. With the lock, the write has its own bound: at most 7 s more, 18 s on a Mac.",
     "The protection of the stored cookies (repo profiles, the shared profile and programs). On Linux the agent Chrome, also the shared profile's, runs with `--password-store=basic`",
     "On the Mac the agent Chrome is the operator's Google Chrome.app (the shared profile's Chrome is the service's own instance of it), and the service adds no `--use-mock-keychain`",
-  ]) assert.ok(says(p, s), `C12 says: ${s}`);
+  ]) assert.ok(says(p, stopCloseNow(s)), `C12 says: ${s}`);
   const part = await import("../src/service/profiles/part.ts");
   assert.deepEqual([part.DISK_KEEP_END_DAYS, part.DISK_KEEP_MARK_S, part.DISK_KEEP_ENDS_LEAD_S, part.DISK_KEEP_EVERY_MS, part.DISK_KEEP_SHUTDOWN_MS, part.DISK_KEEP_SHUTDOWN_MS_MAC], [31, 0.5, 60, 600_000, 2_000, 8_000], "the code's values of the text");
   assert.deepEqual([part.PROFILE_SESSION_READ_MS, part.PROFILE_SESSION_SET_MS, part.PROFILE_SESSION_READ_MS_MAC, part.PROFILE_SESSION_SET_MS_MAC], [2_000, 5_000, 8_000, 10_000], "the read's 2 s and 8 s, the set's 5 s and 10 s: a send's answer waits at most 7 s more, 18 s on a Mac");
