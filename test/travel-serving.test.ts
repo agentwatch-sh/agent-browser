@@ -98,7 +98,7 @@ function rig(o: { root?: string; idle?: number; requests?: ConstructorParameters
     capFull: () => ch.cap,
   };
   const ka = { calls: [] as string[], owners: new Map<string, number>() };
-  const ctl = { shared: false, held: null as ReturnType<typeof heldAnswer> | null, folderCause: null as string | null, ensured: 0, idle: o.idle ?? 15, named: true, signIns: [] as { travel: string; list: TravelledSignIn[] | null }[] };
+  const ctl = { shared: false, held: null as ReturnType<typeof heldAnswer> | null, folderCause: null as string | null, ensured: 0, idle: o.idle ?? 15, signIns: [] as { travel: string; list: TravelledSignIn[] | null }[] };
   const options = (over: Over = {}): ConstructorParameters<typeof ServingTravels>[0] => ({
     state, linkSocket: join(root, "run", "link.sock"), clock, key,
     carrier: { send: (box, kind, body) => { sends.push({ box, kind, body: structuredClone(body) }); return link.sender("a")(kind, body); }, until: retry() },
@@ -107,7 +107,7 @@ function rig(o: { root?: string; idle?: number; requests?: ConstructorParameters
       hold: (owner: string, pid: number) => { ka.owners.set(owner, pid); ka.calls.push(`hold ${pid}`); },
       release: (owner: string) => { ka.calls.push(`release ${ka.owners.get(owner)}`); ka.owners.delete(owner); },
     },
-    repoMode: () => !ctl.shared, held: () => ctl.held, idleMinutes: () => ctl.idle, named: () => ctl.named,
+    repoMode: () => !ctl.shared, held: () => ctl.held, idleMinutes: () => ctl.idle,
     send: fakeSend(), signIns: (travel, list) => ctl.signIns.push({ travel, list }),
     emit: (r) => rows.push(structuredClone(r)), log: (l) => logs.push(l),
     ...(o.requests ? { requests: o.requests } : {}),
@@ -442,15 +442,9 @@ test("the way back also starts at an end back, at travel_end back, at the idle e
   assert.deepEqual(r.t.end(r.endReq("back", "quiet")), { data: {} });
   await waitFor(() => r.row().state === "returning", "travel_end back");
 
-  // idle: the smaller of the two idle times (the origin's 10, the box's 15); named travels never idle out
+  // idle: the smaller of the two idle times (the origin's 10, the box's 15)
   r = rig();
   await changed(r);
-  r.ch.quietFor = 11 * MIN;
-  r.ctl.named = true;
-  await r.t.tick();
-  await settle();
-  assert.equal(r.row().state, "live", "a remote item names it");
-  r.ctl.named = false;
   r.ch.quietFor = 9 * MIN;
   await r.t.tick();
   await settle();
@@ -462,10 +456,25 @@ test("the way back also starts at an end back, at travel_end back, at the idle e
   // idle: the box's own time is the smaller one
   r = rig({ idle: 5 });
   await changed(r);
-  r.ctl.named = false;
   r.ch.quietFor = 5 * MIN;
   await r.t.tick();
   await waitFor(() => r.row().state === "returning", "the box's idle end");
+});
+
+test("the idle way back runs also while a remote item names the travel, and that item's next call after the way back starts a new travel", async () => {
+  const r = rig();
+  await changed(r);
+  r.t.items([{ scope: SCOPE1, travel: TRAVEL }]);
+  r.ch.quietFor = 10 * MIN;
+  r.og.holdBack = true;
+  await r.t.tick();
+  await waitFor(() => r.row().state === "returning" && r.kinds().includes("ready"), "the idle way back while the item names the travel");
+  r.og.holdBack = false;
+  r.backReceiver.ready(1, 1);
+  await waitFor(() => !existsSync(r.dir()), "imported back deletes the folder");
+  r.t.items([{ scope: SCOPE1, travel: TRAVEL }]);
+  assert.equal(await r.t.ask(SCOPE1, ORIGIN_BOX), null, "the next call starts a new travel");
+  assert.equal(r.sends.filter((x) => x.kind === "start").length, 2);
 });
 
 test("an end back that comes before the import is done waits: the way back starts when the travel is live; and no way back exports an empty profile", async () => {
@@ -1022,7 +1031,6 @@ test("a payment request counts as a use of the travel (C12): no idle end comes w
   const p = payRequests();
   const r = rig({ requests: p.hooks });
   await changed(r);
-  r.ctl.named = false;
   r.ch.quietFor = 16 * MIN;
   p.q.running = true;
   await r.t.tick();
