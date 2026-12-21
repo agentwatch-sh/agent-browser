@@ -2196,13 +2196,13 @@ real CLI against it (`test/fake-chrome-main.ts`).
   and daemon (`test/fake-bridge.ts`, which also models windows, their focus, each window's active tab and each
   tab's scope): the policy and the allowlist line against the contracts' vectors (C11's
   `test/vectors/endpoint.json`; C4's `scopes.json` and C10's `bridge.json`, both in one folder,
-  `test/vectors/chrome-extension-e47dc5e/`, a copy of chrome-extension's `test/vectors/` at `e47dc5e`, the pinned
-  receiver 0.3.32, with the sign-in act's `act.json` (a
+  `test/vectors/chrome-extension-4f0a3db/`, a copy of chrome-extension's `test/vectors/` at `4f0a3db`, the pinned
+  receiver 0.3.33, with the sign-in act's `act.json` (a
   copy at `eda8df0` in a folder of its own until 0.3.29) and the address rule's `addresses.json` (the one copy of it
   here: this repository's tests of the list entries read it there too); the folder's name names the commit of the copy,
   so a pin whose copied files change renames it, as 0.3.29 did for `hello.json`, `job.json` and `act.json`, 0.3.30 did
-  for the same three (the feature `cookies_keep`) and 0.3.32 did for the same three and `scopes.json` (the feature
-  `addresses`), and a pin with none keeps the name, as 0.3.28 did, as
+  for the same three (the feature `cookies_keep`), 0.3.32 did for the same three and `scopes.json` (the feature
+  `addresses`) and 0.3.33 did for the same three (the feature `close_all`), and a pin with none keeps the name, as 0.3.28 did, as
   `cf1e588`, the sender 0.2.3 with the same receiver 0.3.29, did, as 0.3.31 did (no file of chrome-extension's
   `test/vectors/` changed from `7972654` to `93f386f`), and as `a4f8859`, the sender 0.2.4 with the same receiver
   0.3.31, did; chrome-extension's `fetch.json` has no copy here), the

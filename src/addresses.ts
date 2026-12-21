@@ -1,5 +1,5 @@
 // The address rule of a list entry (C5, an address entry; C4, the IP addresses of a list): chrome-extension's
-// test/vectors/addresses.json (copied in test/vectors/chrome-extension-e47dc5e/) is the rule (addressOrder,
+// test/vectors/addresses.json (copied in test/vectors/chrome-extension-4f0a3db/) is the rule (addressOrder,
 // canonicalNote, cap, matchNote), shared with chrome-extension's receiver and agentwatch. The one implementation for
 // the service (lists/hosts.ts re-exports it), the relay (relay/scopes.ts) and the client (allowlist.ts). Every name-only
 // path keeps the host rules, which refuse each IP address.

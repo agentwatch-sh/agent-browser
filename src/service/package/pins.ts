@@ -12,7 +12,12 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #77: receiver 0.3.32 and the sender 0.2.5. Its hello has the feature
+ * The head of chrome-extension's branch receiver-close-every-window-before-a-stop: receiver 0.3.33 (the sender stays
+ * 0.2.5: operator/ and shared/ are the same as at e47dc5e). Its hello has the feature `close_all` (C4, the close before a
+ * stop): the request `close_all` of channel main closes every window of the Chrome, normal and incognito, with no window
+ * rule, and answers within 2 s; once the last window closes, Chrome writes its last batch of cookie and site-data changes,
+ * which a SIGTERM drops (C12, the stops). Only agent-browser's service sends it, and only to a receiver with the
+ * feature. It also holds the merge commit of chrome-extension PR #77: receiver 0.3.32 and the sender 0.2.5. Its hello has the feature
  * `addresses` (C4, the IP addresses of a list): set_scopes takes an optional top-level `addresses`, scope -> the canonical
  * IP addresses of its list (C5, an address entry), and a tab of that scope may open each of them (an exact match, every
  * port, http and https): the address rules of DNR, the closing rule, the guard and the retry of a popup take them, and a
@@ -116,7 +121,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "e47dc5e52e1772a3d25be36cb5082912d61dbb42";
+export const CHROME_EXTENSION_COMMIT = "4f0a3dbfabcbd1e0bdaaabe93211bf3b6ef7b558";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -124,9 +129,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "3fefcd3eec211745db8fa918f2b3e78850b09ee16de8da8ba5d2679f1be97747";
+export const AGENT_CRX_SHA256 = "6e5fcd977e20224334234651589d0d3dca0ec44e7e3c02d880c9a2e2d2eb3f9b";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.32";
+export const AGENT_VERSION = "0.3.33";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -151,6 +156,11 @@ export const AGENT_SESSION_COOKIES = true;
  * addresses reads it.
  */
 export const AGENT_ADDRESSES = true;
+/**
+ * The pinned receiver's hello has `close_all` (C4, the close before a stop; the receiver 0.3.33): a stop sends it to any
+ * receiver whose current hello lists it, whatever this says; only the real-Chromium test of the stop reads it.
+ */
+export const AGENT_CLOSE_ALL = true;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));
