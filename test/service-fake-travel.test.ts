@@ -106,13 +106,14 @@ async function until(what: string, cond: () => Promise<boolean>, a: Side, b: Sid
 const stateOf = async (s: Side, travel = FIRST) => rowsOf(await s.status()).find((r) => r.travel === travel)?.state;
 
 /** A is the origin of owner/repo; B serves its first call. The trip is live when each row says so. */
-async function liveTrip(): Promise<{ a: Side; b: Side }> {
+async function liveTrip(idleMinutes?: number): Promise<{ a: Side; b: Side }> {
   const a = await side("a", "linux1");
   const b = await side("b", "mac1", { sessions: false, remote: ["linux1/fix-login"] });
+  if (idleMinutes !== undefined) for (const s of [a, b]) await config(s, { idle_stop_minutes: idleMinutes });
   const first = (await b.req("fake_call", { scope: "linux1/fix-login" })).data;
   assert.deepEqual(first, { text: SERVING_TEXT.gettingReady, retry_after: SERVING_TEXT.retryAfterSeconds }, "the first call waits for the trip");
   await until("the trip is live", async () => (await stateOf(b)) === "live" && (await stateOf(a)) === "away", a, b);
-  // The daemon names the travel in the remote item from now on (C12, the remote items): the idle way back does not apply.
+  // The daemon names the travel in the remote item from now on (C12, the remote items).
   await b.sessions({ sessions: false, remote: ["linux1/fix-login"], trip: FIRST });
   return { a, b };
 }
@@ -261,7 +262,8 @@ test("a lease that nothing renews ends at 30 minutes of the test clock: the trip
 });
 
 test("the serving box's clock: with no renew answered the way back starts 5 minutes before its end, and 10 minutes after ready back the folder goes", async () => {
-  const { a, b } = await liveTrip();
+  // A grace time of 60 minutes on both boxes: the idle way back cannot come before the end.
+  const { a, b } = await liveTrip(60);
   try {
     // The origin gets nothing more (its daemon is not carried): B's renews wait, and its own end (30 minutes) runs out.
     await b.req("fake_clock", { advance_ms: 24 * MIN });
@@ -273,7 +275,7 @@ test("the serving box's clock: with no renew answered the way back starts 5 minu
   } finally { await stopAll(a, b); }
 });
 
-test("an idle trip: no remote item names it and its Chrome has no use for the smaller idle_stop_minutes (10), so the serving box starts the way back at once", async () => {
+test("an idle trip: its Chrome has no use for the smaller idle_stop_minutes (10), so the serving box starts the way back at once", async () => {
   const { a, b } = await liveTrip();
   try {
     await b.sessions({ sessions: false, remote: [] });

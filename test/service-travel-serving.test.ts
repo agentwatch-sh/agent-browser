@@ -206,7 +206,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { m
   const serving: ServingTravels = new ServingTravels({
     state, linkSocket, clock, key, carrier: { send: async (box, kind, body) => { sends.push({ box, kind, body: structuredClone(body) }); return kind === "start" ? ctl.start : { outcome: "ok", data: {}, peer_key: null }; }, until: (f) => f() },
     chromes: registry.travelChromes(() => null), folder: travelFolder, keepAwake: { hold: () => {}, release: () => {} },
-    repoMode: () => !ctl.shared, held: () => gate, idleMinutes: () => 15, named: (travel) => ctl.items.some((x) => x.travel === travel),
+    repoMode: () => !ctl.shared, held: () => gate, idleMinutes: () => 15,
     send: { check: () => ({ error: "no" }), importTo: async () => ({ error: "no" }) }, signIns: () => {},
     emit: (row) => travelPart.changed(row), scopesChanged: () => part.setSessions(), log, sleep: () => new Promise(() => {}),
     listed: () => ctl.listed,

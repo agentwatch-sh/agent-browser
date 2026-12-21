@@ -148,8 +148,6 @@ export type FakeTravelOptions = {
   boxOf: () => { hosts: string[]; cookie_names: string[] };
   /** A scope is a live remote item. */
   listed: (scope: string) => boolean;
-  /** The remote items name this travel. */
-  named: (travel: string) => boolean;
   /** The 503 of the last config's starts_held at the test clock's time, or null (no hold). */
   held: (wallMs: number) => HeldAnswer | null;
   /** The last config's max_profiles (a cap), or null. */
@@ -221,7 +219,7 @@ export class FakeTravel {
       state, linkSocket: join(this.root, "run", "link.sock"), clock: { now: this.clock.now, uptime: this.clock.now, boot: () => "fake-boot" }, key, carrier,
       chromes, folder: { ensure: async () => { mkdirSync(join(state, "travel.noindex"), { recursive: true, mode: 0o700 }); return null; } },
       keepAwake: { hold: () => {}, release: () => {} },
-      repoMode: o.repoMode, held: () => o.held(this.clock.wall()), idleMinutes: o.idleMinutes, named: o.named, listed: o.listed, send,
+      repoMode: o.repoMode, held: () => o.held(this.clock.wall()), idleMinutes: o.idleMinutes, listed: o.listed, send,
       signIns: () => {}, emit: (row) => this.part.changed(row), log: o.log,
       wall: this.clock.wall, sleep: this.clock.sleep,
     });

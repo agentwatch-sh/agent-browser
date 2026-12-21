@@ -540,7 +540,7 @@ export class FakeService implements Handler {
     this.travel = o.travel ? new FakeTravel({
       profileOf: (scope) => { const s = this.sessions.find((x) => x.scope === scope); return s ? this.keyOf(s.repo) : null; },
       control: () => this.control, repoMode: () => this.maxProfiles !== null, idleMinutes: () => this.idleStop,
-      boxOf: () => this.box, listed: (scope) => this.remote.some((x) => x.scope === scope), named: (travel) => this.remote.some((x) => x.travel === travel),
+      boxOf: () => this.box, listed: (scope) => this.remote.some((x) => x.scope === scope),
       held: (wallMs) => (this.startsHeld === null ? null : heldAnswer(this.startsHeld, wallMs)),
       cap: () => this.maxProfiles, profilesRunning: () => this.rows().filter((r) => r.state === "ready").length, log: o.log ?? (() => {}),
     }) : null;

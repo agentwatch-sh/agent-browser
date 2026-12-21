@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { normalizeEntry } from "../src/relay/scopes.ts";
 import { PLAYWRIGHT_FOCUS } from "../src/relay/policy.ts";
 import { charKey } from "../src/record.ts";
+import { SERVING_TEXT } from "../src/service/travel/texts.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { blockedReport, readBridge, readEndpoint, type CaseProc, type Check, type Checked, type Json, type JsonObject, type McpCheck, type McpSnapshot, type Proc, type TcpLine } from "./contracts-c11-vectors.ts";
 
@@ -6791,8 +6792,20 @@ test("the card payment through the travel: C11 and the allow list say each text 
   assert.doesNotMatch(JSON.stringify([CARD_TRAVEL.map((e) => e.text), CARD_TRAVEL_C11.map((e) => e.text)]), /\/home\/|\/Users\//);
 });
 
-/** A text of the travel item as the card payment through the travel changes it. */
-const cardTravelC11 = (t: string) => CARD_TRAVEL_C11.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+// The idle way back (C12) can now meet a live remote item, so a call while the travel is `returning` needs a retry text.
+const TRAVEL_RETURNING_C11 = {
+  old: "`The agent browser is getting ready: this repo's browser state travels to this box now; try again in a minute.` `starts_held` and the cap refuse",
+  text: "`The agent browser is getting ready: this repo's browser state travels to this box now; try again in a minute.` A call of a scope whose travel is `returning` gets 503 with `Retry-After: 60`: `The agent browser is moving this repo's browser state back to its own box now; try again in a minute.` When that travel's folder goes, the scope's next call starts a new travel. `starts_held` and the cap refuse",
+};
+/** A text of the travel item as the card payment through the travel and the returning travel's text change it. */
+const cardTravelC11 = (t: string) => [...CARD_TRAVEL_C11, TRAVEL_RETURNING_C11].reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("a call while its travel is returning: C11 gives its retry text, the service's text is the same, and the old text is gone", () => {
+  assert.ok(says(C11, TRAVEL_RETURNING_C11.text), "the new text");
+  assert.ok(!says(C11, TRAVEL_RETURNING_C11.old), "the old text is gone");
+  assert.ok(TRAVEL_RETURNING_C11.text.includes(`\`${SERVING_TEXT.goingBack}\``), "the service's text");
+  assert.doesNotMatch(JSON.stringify(TRAVEL_RETURNING_C11), REPO_BOARD_ID);
+});
 function cardTravelItems(items: string[]): string[] {
   const out = items.map(flat);
   for (const e of CARD_TRAVEL.filter((x) => x.file === "C11 part" && x.old !== undefined)) {
