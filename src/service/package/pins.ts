@@ -122,7 +122,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "460990d159f614c54946fe5c81e43fea5645b9ba";
+export const CHROME_EXTENSION_COMMIT = "4736e727443b72254583c0492c797938193143b4";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -130,7 +130,7 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "1ba36caf5727704b6d36268a99791ea40883693f96ca7ec99185229b4e5370a8";
+export const AGENT_CRX_SHA256 = "48f0e89e04b4ce644791591413f9f5d0a0bb3aa93d6d0d5d25dba19dd94a20f8";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
 export const AGENT_VERSION = "0.3.33";
 /**

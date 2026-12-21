@@ -2197,7 +2197,7 @@ real CLI against it (`test/fake-chrome-main.ts`).
   tab's scope): the policy and the allowlist line against the contracts' vectors (C11's
   `test/vectors/endpoint.json`; C4's `scopes.json` and C10's `bridge.json`, both in one folder,
   `test/vectors/chrome-extension-4f0a3db/`, a copy of chrome-extension's `test/vectors/` at `4f0a3db`, the receiver
-  0.3.33 (the same files at `460990d`, the pin), with the sign-in act's `act.json` (a
+  0.3.33 (the same files at `4736e72`, the pin), with the sign-in act's `act.json` (a
   copy at `eda8df0` in a folder of its own until 0.3.29) and the address rule's `addresses.json` (the one copy of it
   here: this repository's tests of the list entries read it there too); the folder's name names the commit of the copy,
   so a pin whose copied files change renames it, as 0.3.29 did for `hello.json`, `job.json` and `act.json`, 0.3.30 did

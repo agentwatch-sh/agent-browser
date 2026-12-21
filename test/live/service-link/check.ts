@@ -5,7 +5,7 @@
 // MainPID of `--test` is the service's parent: this process, with its own expected command file). No stand-in daemon
 // runs: the service itself is the receiver's far side.
 //
-// The agent package is the REAL one: the service's pinned release/agent.crx of chrome-extension 460990d (the receiver
+// The agent package is the REAL one: the service's pinned release/agent.crx of chrome-extension 4736e72 (the receiver
 // 0.3.33, with the hello's feature close_all, and before it the receiver 0.3.32, with the hello's feature addresses, and before it the receiver 0.3.31, with the job window's check on a Mac and the job's background tab, the hello's features job (the job window), export_storage (the storage export) and travel_scopes (a remote scope's "*" in the
 // repo shape), the worker's onStartup listener and the import's restore tab in a window of its own when no normal window
 // has a tab, rule 91 for the orphan set's popups and replaced tabs, the hello's feature repo_scopes and the repo-shaped set_scopes, the opener look-up that gives a popup with no navigation target its opener's scope while the eager
@@ -149,7 +149,7 @@ let code = 0;
 try {
   // The real agent package: the service's pinned CRX, the same bytes as chrome-extension's release/agent.crx at the pin.
   const crx = readFileSync(AGENT_CRX);
-  check(`the service's agent package is the pinned CRX of receiver ${AGENT_VERSION} (SHA-256 ${AGENT_CRX_SHA256.slice(0, 8)}...)`, createHash("sha256").update(crx).digest("hex") === AGENT_CRX_SHA256 && AGENT_CRX_SHA256.startsWith("1ba36caf5727704b6d362") && AGENT_VERSION === "0.3.33");
+  check(`the service's agent package is the pinned CRX of receiver ${AGENT_VERSION} (SHA-256 ${AGENT_CRX_SHA256.slice(0, 8)}...)`, createHash("sha256").update(crx).digest("hex") === AGENT_CRX_SHA256 && AGENT_CRX_SHA256.startsWith("48f0e89e04b4ce6447915") && AGENT_VERSION === "0.3.33");
   if (CE_CHECKOUT) {
     const fromGit = execFileSync("git", ["-C", CE_CHECKOUT, "show", `${CHROME_EXTENSION_COMMIT.slice(0, 7)}:release/agent.crx`], { maxBuffer: 1 << 24 });
     writeFileSync(join(dir, "agent.crx"), fromGit);
