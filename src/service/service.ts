@@ -352,9 +352,6 @@ export class Stage1a implements Handler {
   /** The repo of the scope's session in the last set_sessions, or null (C12's `sign_in` event; the sign-in act's log line). */
   repoOf(scope: string): string | null { return this.sessions.find((s) => s.scope === scope)?.repo ?? null; }
 
-  /** A remote item of the last set_sessions names the travel `travel` (C12, the remote items). */
-  remoteNames(travel: string): boolean { return this.remote.some((x) => x.travel === travel); }
-
   localSession(scope: string): { repo: string | null } | null {
     const s = this.sessions.find((x) => x.scope === scope);
     return s ? { repo: s.repo } : null;
@@ -1369,7 +1366,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         state: state0, linkSocket: L.socket, clock: macTravelClock(macLib, macRepo.macProcs), key: travelKey, carrier: travelCarrier,
         chromes: registry.travelChromes((key) => tabChrome(key)), folder: travelFolder, keepAwake: awake,
         repoMode: repoOn, held: startsHeld, idleMinutes: () => Math.round(unitPart.idleStopMs / 60_000),
-        named: (travel) => state.remoteNames(travel), listed: (scope) => state.liveScope(scope),
+        listed: (scope) => state.liveScope(scope),
         forgotten: (travel) => forgetTravel(travel),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
         signIns: (travel, list) => { if (list === null) travelPay?.travelEnded(travel); signInHook(travel, list); },

@@ -96,7 +96,6 @@ export type ServingOptions = {
   repoMode: () => boolean;
   held: () => HeldAnswer | null;
   idleMinutes: () => number;
-  named: (travel: string) => boolean;
   send: TravelSend;
   /** The sign-ins of a travel's import, or null at its end (the next task keeps them in memory only). */
   signIns: (travel: string, list: TravelledSignIn[] | null) => void;
@@ -308,7 +307,7 @@ export class ServingTravels implements TravelRole {
   private byScope(scope: string): Serving | null { return this.live.get(this.travelOf(scope) ?? "") ?? null; }
 
   private async use(t: Serving): Promise<Asked> {
-    if (t.state === "returning") return refuse(SERVING_TEXT.refused("travel_ended"));
+    if (t.state === "returning") return refuse(SERVING_TEXT.goingBack);
     if (t.state !== "live") return refuse(SERVING_TEXT.gettingReady);
     const why = await this.o.chromes.wake(t.travel, { quiet: false });
     if (why !== null) return refuse(why);
@@ -536,7 +535,7 @@ export class ServingTravels implements TravelRole {
 
   private backDue(t: Serving, now: number): boolean {
     if (now >= t.end - BACK_EARLY_MS) return true;
-    if (this.o.named(t.travel) || (this.o.requests?.running(t.travel) ?? false)) return false;
+    if (this.o.requests?.running(t.travel) ?? false) return false;
     const idle = Math.min(this.o.idleMinutes(), t.originIdle ?? Infinity) * 60_000;
     return this.o.chromes.quietFor(t.travel) >= idle;
   }
