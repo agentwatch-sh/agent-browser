@@ -527,6 +527,27 @@ test("a failed import sends a new back note; no seal is imported twice", async (
   } finally { await r.done(); }
 });
 
+test("C12, the stops on a Mac: an import at the origin that fails in its middle still marks its end as a write, so the quiet Chrome's stop waits for it", async () => {
+  const r = rig();
+  try {
+    const { s } = await wentOut(r);
+    const real = r.options().chrome;
+    const broken = (k: string) => {
+      const c = real(k)!;
+      return { ...c, call: async () => { throw new Error("the fake chrome fails"); }, port: { ...c.port, request: async () => { throw new Error("the fake receiver fails"); } } };
+    };
+    r.make({ chrome: broken as never });
+    r.t.restore();
+    r.t.connected();
+    await waitFor(() => s.backNotes.length === 2, "a note after the restart");
+    await s.backSender.note(s.backNotes[1]);
+    await waitFor(() => s.backNotes.length === 3, "a new note after the failed import");
+    assert.ok(r.logs.includes(`travel origin: the import of the profile ${A} failed (Error)`), r.logs.filter((l) => l.includes("import")).join("\n"));
+    assert.equal(r.kits.get(A)!.chrome.calls.at(-1), "stop travel");
+    assert.equal(r.kits.get(A)!.chrome.writes.at(-1)?.what, "the end of a travel's import into it", "the failed import's end is a write");
+  } finally { await r.done(); }
+});
+
 // ---- the ends by the operator, a too large bundle, a failed export ----
 
 test("travel_end back with quiet sends end back with take_back, as a back with take_back does", async () => {

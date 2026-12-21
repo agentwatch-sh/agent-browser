@@ -288,11 +288,11 @@ test("the blanket Chrome's stop: close_all before the SIGTERM; its end, whose fo
 // only its commit timer does, at most 30 s after a change. A non-urgent stop waits until WRITE_WAIT_MS after the last write.
 const WAITS = (s: number, what = "its last use") => `the stop waits ${s} s before its signal, until 31 s after ${what}: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`;
 
-test("C12, the stops on a Mac: the reasons that wait are idle, cap, program and travel; each other stop of the code is urgent", async () => {
+test("C12, the stops on a Mac: the reasons that wait are idle, cap, program, travel and the unit's and the blanket's move; each other stop of the code is urgent", async () => {
   assert.equal(WRITE_WAIT_MS, 31_000);
-  assert.deepEqual([...WRITE_WAIT_STOPS].sort(), ["cap", "idle", "program", "travel"]);
-  // ProfileStop's urgent reasons, the profile Chrome's own stops, and the unit's and the blanket's StopWhy but `idle`.
-  for (const why of ["stop", "off", "switch", "shutdown", "receiver_missing", "failed_closed", "its start failed", "it starts again with its window", "its re-seat", "watch", "move"]) {
+  assert.deepEqual([...WRITE_WAIT_STOPS].sort(), ["cap", "idle", "move", "program", "travel"]);
+  // ProfileStop's urgent reasons, the profile Chrome's own stops, and the unit's and the blanket's StopWhy but `idle` and `move`.
+  for (const why of ["stop", "off", "switch", "shutdown", "receiver_missing", "failed_closed", "its start failed", "it starts again with its window", "its re-seat", "watch"]) {
     assert.ok(!WRITE_WAIT_STOPS.has(why), why);
   }
 });

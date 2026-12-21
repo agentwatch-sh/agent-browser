@@ -88,10 +88,10 @@ function rig(o: { root?: string; idle?: number; requests?: ConstructorParameters
   const jar = new FakeJar();
   const recv = new FakeReceiver(jar);
   const chrome = fakeTravelChrome(jar, recv);
-  const ch = { stopFails: 0, running: new Set<string>(), calls: [] as string[], pid: 7001, wakeText: null as string | null, quietFor: 0, cap: false, named: true, wrote: [] as string[] };
+  const ch = { stopFails: 0, running: new Set<string>(), calls: [] as string[], pid: 7001, wakeText: null as string | null, quietFor: 0, cap: false, named: true, wrote: [] as string[], stops: [] as string[] };
   const chromes: TravelChromes = {
     async wake(travel, w) { ch.calls.push(`wake ${w.quiet ? "quiet" : "use"}`); if (ch.wakeText !== null) return ch.wakeText; ch.running.add(travel); return null; },
-    async stop(travel) { ch.calls.push("stop"); if (ch.stopFails > 0) { ch.stopFails--; throw new Error("the Chrome did not stop"); } ch.running.delete(travel); },
+    async stop(travel, o) { ch.calls.push("stop"); ch.stops.push(o?.folderGoes === true ? "folder goes" : "folder stays"); if (ch.stopFails > 0) { ch.stopFails--; throw new Error("the Chrome did not stop"); } ch.running.delete(travel); },
     pid: (travel) => (ch.running.has(travel) ? ch.pid : null),
     quietFor: () => ch.quietFor,
     chrome: (travel) => (ch.running.has(travel) ? (chrome as unknown as TravelChrome) : null),
@@ -389,6 +389,7 @@ test("the way back runs at end minus 5 min: the Chrome stops, a quiet export, pa
   await r.t.tick();
   await waitFor(() => r.row().state === "returning" && r.kinds().includes("ready"), "ready back");
   assert.deepEqual(r.ch.calls.filter((x) => x !== "wake use").slice(-3), ["stop", "wake quiet", "stop"], "the Chrome stops, a quiet one exports, then it stops");
+  assert.deepEqual(r.ch.stops.slice(-2), ["folder stays", "folder stays"], "the way back's stops keep the wait on a Mac (C12, the stops)");
   assert.equal(r.ch.running.size, 0);
   assert.deepEqual(readdirSync(join(r.dir(), "parts")).sort(), ["1-0.part", "seal.json"].sort());
   assert.equal(statSync(join(r.dir(), "parts")).mode & 0o777, 0o700);
@@ -399,6 +400,7 @@ test("the way back runs at end minus 5 min: the Chrome stops, a quiet export, pa
   r.og.holdBack = false;
   r.backReceiver.ready(1, 1);
   await waitFor(() => !existsSync(r.dir()), "imported back deletes the folder");
+  assert.equal(r.ch.stops.at(-1), "folder goes", "the stop right before the folder goes does not wait (C12, the stops on a Mac)");
   assert.equal(originSid(r), "VAL-sid-CHANGED", "the origin holds the travel's changes");
   assert.equal(r.row().state, "ended");
   assert.equal(r.og.gone.length, 0, "a normal end sends no gone");

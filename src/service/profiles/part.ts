@@ -1108,9 +1108,13 @@ export class ProfilePart {
 
   // ------------------------------------------------------------------ the stops
 
-  /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
-  stopFor(why: ProfileStop, by: By | null = null): Promise<void> {
-    const waits = WRITE_WAIT_STOPS.has(why);
+  /**
+   * A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. `folderGoes`: the caller removes the folder
+   * right after (a program's removal, a travel's end), so on a Mac the stop does not wait for the last write, and it ends
+   * a wait that runs (C12, the stops).
+   */
+  stopFor(why: ProfileStop, by: By | null = null, o: { folderGoes?: boolean } = {}): Promise<void> {
+    const waits = WRITE_WAIT_STOPS.has(why) && o.folderGoes !== true;
     if (!waits) this.urgentStops++;
     const urgent = this.urgentStops, last = waits ? this.lastWriteAt() : null;
     const writes: StopWrites = { last: () => last && { ago: this.clock() - last.at, what: last.what }, cut: () => this.urgentStops !== urgent };

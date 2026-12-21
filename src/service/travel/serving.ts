@@ -65,7 +65,8 @@ export type ServingLease = {
 /** The travel's Chrome (the next task): a repo profile's Chrome on the travel's folder. `wake` gives a 503 text or null. */
 export interface TravelChromes {
   wake(travel: string, o: { quiet: boolean }): Promise<string | null>;
-  stop(travel: string): Promise<void>;
+  /** `folderGoes`: the travel's folder goes right after, so the stop does not wait for the last write (C12, the stops on a Mac). */
+  stop(travel: string, o?: { folderGoes?: boolean }): Promise<void>;
   /** The end of the way out's import into the travel's Chrome: a write that its stop on a Mac waits for (C12, the stops). */
   wrote(travel: string): void;
   pid(travel: string): number | null;
@@ -719,7 +720,7 @@ export class ServingTravels implements TravelRole {
 
   /** The Chrome stops first; a folder never goes under a Chrome that may run. A step that fails is tried again at each tick. */
   private async finish(t: Serving, state: "ended" | "lost"): Promise<void> {
-    if (!(await this.stopChrome(t)) || !this.removeFile(join(this.o.state, TRAVEL_DIR, t.travel))) {
+    if (!(await this.stopChrome(t, { folderGoes: true })) || !this.removeFile(join(this.o.state, TRAVEL_DIR, t.travel))) {
       this.ending.set(t.travel, { t, state });
       return;
     }
@@ -751,9 +752,9 @@ export class ServingTravels implements TravelRole {
     if (pid !== null) this.o.keepAwake.hold(t.travel, pid);
   }
 
-  private async stopChrome(t: Serving): Promise<boolean> {
+  private async stopChrome(t: Serving, o: { folderGoes?: boolean } = {}): Promise<boolean> {
     this.o.keepAwake.release(t.travel);
-    try { await this.o.chromes.stop(t.travel); return true; } catch (e) {
+    try { await this.o.chromes.stop(t.travel, o); return true; } catch (e) {
       this.o.log(`travel serving: the Chrome of a travel did not stop (${errorName(e)})`);
       return false;
     }

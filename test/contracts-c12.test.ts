@@ -4905,8 +4905,17 @@ test("C12's stops on a Mac: a stop that is not urgent waits after the close unti
   assert.ok(says(C12, MAC_STOP_WAIT.text), "the new text");
   assert.ok(!says(C12, MAC_STOP_WAIT.old), "the old text is gone");
   assert.equal(c.WRITE_WAIT_MS, 31_000, "the 31 s");
-  assert.deepEqual([...c.WRITE_WAIT_STOPS].sort(), ["cap", "idle", "program", "travel"], "idle, cap, program and travel; the shared profile's and the blanket Chrome's stop by use is idle");
+  assert.deepEqual([...c.WRITE_WAIT_STOPS].sort(), ["cap", "idle", "move", "program", "travel"], "idle, cap, program and travel; the shared profile's and the blanket Chrome's stop by use is idle, and their restart is move");
   assert.doesNotMatch(JSON.stringify(MAC_STOP_WAIT), BOARD_ID);
+});
+
+test("C12's stops on a Mac: the service's stop before a program's folder goes and the serving box's stop before a travel's folder goes do not wait; the program's end and the way back keep the wait", () => {
+  const svc = read("src/service/service.ts");
+  assert.ok(svc.includes("await registry.has(key)?.stopFor(\"program\", null, { folderGoes: true });\n        await forgetProgram(key);"), "the program's removal");
+  assert.ok(svc.includes("void registry.has(item.key)?.stopFor(\"program\");"), "the program's end, whose folder stays");
+  const serving = read("src/service/travel/serving.ts");
+  assert.ok(serving.includes("if (!(await this.stopChrome(t, { folderGoes: true })) || !this.removeFile(join(this.o.state, TRAVEL_DIR, t.travel))) {"), "the travel's end");
+  assert.equal(serving.split("folderGoes: true").length - 1, 1, "only the travel's end");
 });
 const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 /** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */

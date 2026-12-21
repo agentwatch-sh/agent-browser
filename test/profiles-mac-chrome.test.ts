@@ -23,7 +23,9 @@ import { PROFILE_TEXT, ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type 
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { BLANKET_PACKAGE_FOLDER, macVersionStop, type MacStart } from "../src/service/unit/mac-chrome.ts";
-import { USE_RETRY_MS, useFailed } from "../src/service/unit/part.ts";
+import { UnitPart, USE_RETRY_MS, useFailed } from "../src/service/unit/part.ts";
+import { Owner } from "../src/service/unit/owner.ts";
+import { BlanketPart, SETUP_FEATURE } from "../src/service/blanket/part.ts";
 import { ChromeUnit } from "../src/service/unit/unit.ts";
 import { CLOSE_ALL_FEATURE, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS_MAC, WRITE_WAIT_MS } from "../src/service/unit/close-all.ts";
 import { BlanketChrome, blanketPaths } from "../src/service/blanket/chrome.ts";
@@ -863,7 +865,7 @@ test("C12, the stops on a Mac: a wake of the profile during the wait waits for t
   } finally { r.done(); }
 });
 
-test("C12, the stops on a Mac: the shared profile's Chrome and the blanket Chrome wait at their stop by use (idle), and not at their other stops; the service's halt ends the unit's wait", async () => {
+test("C12, the stops on a Mac: the shared profile's Chrome and the blanket Chrome wait at their stop by use (idle) and for a restart (move), and not at their other stops; the service's halt ends the unit's wait", async () => {
   const r = rig();
   const order: string[] = [];
   let held = 0;
@@ -880,8 +882,8 @@ test("C12, the stops on a Mac: the shared profile's Chrome and the blanket Chrom
       held = u.chromeId()!.pid;
       const t0 = r.w.now;
       assert.equal(await u.stop({ why, last }), true, why);
-      const want = why === "idle" ? WRITE_WAIT_MS - 5_000 : CLOSE_SETTLE_MS;
-      assert.ok(sigAfter(t0) >= (why === "idle" ? want : 0) && sigAfter(t0) < want + 200, `the unit, ${why}: ${sigAfter(t0)}`);
+      const waits = why === "idle" || why === "move", want = waits ? WRITE_WAIT_MS - 5_000 : CLOSE_SETTLE_MS;
+      assert.ok(sigAfter(t0) >= (waits ? want : 0) && sigAfter(t0) < want + 200, `the unit, ${why}: ${sigAfter(t0)}`);
     }
     assert.ok(r.w.logs.includes("unit: the stop waits 25 s before its signal, until 31 s after its last use: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close"));
     // The service's stop halts the unit: a wait that runs ends.
@@ -905,9 +907,176 @@ test("C12, the stops on a Mac: the shared profile's Chrome and the blanket Chrom
       held = chrome.chromeId()!.pid;
       const t0 = r.w.now;
       assert.equal(await chrome.stop({ why, last, cut: () => false }), true, why);
-      const want = why === "idle" ? WRITE_WAIT_MS - 5_000 : CLOSE_SETTLE_MS;
-      assert.ok(sigAfter(t0) >= (why === "idle" ? want : 0) && sigAfter(t0) < want + 200, `the blanket Chrome, ${why}: ${sigAfter(t0)}`);
+      const waits = why === "idle" || why === "move", want = waits ? WRITE_WAIT_MS - 5_000 : CLOSE_SETTLE_MS;
+      assert.ok(sigAfter(t0) >= (waits ? want : 0) && sigAfter(t0) < want + 200, `the blanket Chrome, ${why}: ${sigAfter(t0)}`);
     }
     assert.ok(r.w.logs.includes("blanket: the stop waits 25 s before its signal, until 31 s after its last use: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close"));
   } finally { r.done(); }
+});
+
+test("C12, the stops on a Mac: a stop just before the folder goes (a program's removal, a travel's end) does not wait, and it ends a wait that runs; the program's end and a travel's stop still wait", async () => {
+  const r = waitRig();
+  try {
+    for (const why of ["program", "travel"] as const) {
+      r.order.length = 0;
+      await r.start();
+      r.part.used();
+      await r.w.sleep(1_000);
+      const t0 = r.w.now;
+      await r.part.stopFor(why, null, { folderGoes: true });
+      assert.ok(r.at("SIGTERM") - t0 < CLOSE_SETTLE_MS + 200, `${why} with its folder going: no wait (${r.at("SIGTERM") - t0})`);
+      assert.ok(!r.w.logs.some((l) => l.includes("the stop waits")), why);
+    }
+    r.order.length = 0;
+    await r.start();
+    r.part.used();
+    let t0 = r.w.now;
+    await r.part.stopFor("program");
+    assert.ok(r.at("SIGTERM") - t0 >= WRITE_WAIT_MS - 200, `the program's end waits: ${r.at("SIGTERM") - t0}`);
+    // A travel's end that comes during the wait of a stop by program: the signal goes at once.
+    r.order.length = 0;
+    await r.start();
+    r.part.used();
+    t0 = r.w.now;
+    let end: Promise<void> | null = null;
+    r.hook(t0 + 3_000, () => { end = r.part.stopFor("travel", null, { folderGoes: true }); });
+    await r.part.stopFor("program");
+    assert.ok(r.at("SIGTERM") - t0 >= 3_000 && r.at("SIGTERM") - t0 < 3_000 + 200, `the stop before the folder goes ended the wait: ${r.at("SIGTERM") - t0}`);
+    assert.ok(r.w.logs.includes(`profile ${A}: an urgent stop ended the wait; the stop signals its Chrome now`));
+    await end;
+    await r.part.shutdown();
+  } finally { r.done(); }
+});
+
+/**
+ * The shared profile's unit part (no loops) on the Mac fake, or on Linux, with a close_all link: `order` gets its Chrome's
+ * close_all and signals with the clock's time; `hook(at, f)` runs f in the unit's first sleep at or after `at`; `use` is
+ * the part's use signal.
+ */
+function unitWaitRig(mac = true) {
+  const r = rig();
+  const order: string[] = [], hooks: { at: number; f: () => void }[] = [];
+  let held = 0;
+  const link = { connected: () => true, features: () => new Set(["scopes", CLOSE_ALL_FEATURE]), request: async (op: string) => { order.push(`${op} at ${r.w.now}`); return { windows: 1, closed: 1 }; } };
+  const use = { quietFor: Infinity };
+  const part = new UnitPart({
+    paths: r.w.paths, procs: r.w.procs, tools: new FakeTools(), owner: new Owner(async () => ({ active: "active", sub: "running", mainPid: process.pid }), () => {}), log: (l) => r.w.logs.push(l),
+    endpoint: () => ({ form: mac ? "mac" : "pidfd" }), sessionsComplete: () => true, clock: () => r.w.now, wall: () => r.w.now, usePollMs: 2,
+    use: { now: () => [], quietFor: () => use.quietFor },
+    unit: r.w.deps(new FakeTools(), {
+      closeLink: () => link, kill: (p, sig) => { if (Math.abs(p) === held) order.push(`${sig} at ${r.w.now}`); r.w.kill(p, sig); },
+      sleep: async (ms) => { await r.w.sleep(ms); for (const h of [...hooks]) if (r.w.now >= h.at) { hooks.splice(hooks.indexOf(h), 1); h.f(); } },
+      ...(mac ? { mac: r.f.mac } : { displays: { first: 173, last: 176 } }),
+    }),
+    ...(mac ? { mac: { watcher: { tick: () => {}, stop: () => {} }, versions: () => ({ agent: null, operator: null }), disk: () => null } } : {}),
+  });
+  part.onConfig({ enabled: true, chrome_bin: mac ? "" : "/usr/bin/chromium", chrome_args: [] });
+  /** A running Chrome whose part saw no use for a minute: the use signal then gives the last use. */
+  const start = async () => { order.length = 0; assert.equal(await part.unit.start(), true); held = part.unit.chromeId()!.pid; await r.w.sleep(60_000); };
+  const stopUnit = (why: string) => (part as any).stopUnit(why) as Promise<boolean>;
+  const sig = () => Number(order.find((x) => x.startsWith("SIGTERM"))?.split(" at ")[1] ?? NaN);
+  const hook = (when: number, f: () => void) => { hooks.push({ at: when, f }); };
+  return { ...r, part, use, order, start, stopUnit, sig, hook };
+}
+
+test("C12, the stops on a Mac, the shared profile's unit part: a stop by use and a restart (move) wait from the last use; stop, off and watch during the wait end it, and so does the service's stop; Linux does not wait", async () => {
+  const u = unitWaitRig();
+  try {
+    for (const why of ["idle", "move"]) {
+      await u.start();
+      u.use.quietFor = 5_000;
+      const t0 = u.w.now;
+      assert.equal(await u.stopUnit(why), true, why);
+      assert.ok(u.sig() - t0 >= WRITE_WAIT_MS - 5_000 && u.sig() - t0 < WRITE_WAIT_MS - 5_000 + 200, `${why}: about 26 s from the stop to its signal (${u.sig() - t0})`);
+    }
+    assert.ok(u.w.logs.includes("unit: the stop waits 25 s before its signal, until 31 s after its last use: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close"));
+    for (const urgent of ["stop", "off", "watch"]) {
+      await u.start();
+      u.use.quietFor = 0;
+      const t0 = u.w.now;
+      let cut: Promise<boolean> | null = null;
+      u.hook(t0 + 3_000, () => { cut = u.stopUnit(urgent); });
+      assert.equal(await u.stopUnit("idle"), true, urgent);
+      assert.ok(u.sig() - t0 >= 3_000 && u.sig() - t0 < 3_000 + 200, `${urgent} ended the wait: ${u.sig() - t0}`);
+      await cut;
+    }
+    // The service's stop (the part's own stop, which halts the unit) during the wait of a restart.
+    await u.start();
+    u.use.quietFor = 0;
+    const t0 = u.w.now;
+    let halting: Promise<void> | null = null;
+    u.hook(t0 + 3_000, () => { halting = u.part.stop(); });
+    assert.equal(await u.stopUnit("move"), true);
+    assert.ok(u.sig() - t0 >= 3_000 && u.sig() - t0 < 3_000 + 200, `the service's stop ended the wait: ${u.sig() - t0}`);
+    await halting;
+  } finally { u.done(); }
+  const l = unitWaitRig(false);
+  try {
+    await l.start();
+    l.use.quietFor = 5_000;
+    const t0 = l.w.now;
+    assert.equal(await l.stopUnit("idle"), true);
+    assert.ok(l.sig() - t0 < CLOSE_SETTLE_MS + 200, `Linux: no wait (${l.sig() - t0})`);
+    assert.ok(!l.w.logs.some((x) => x.includes("the stop waits")));
+    await l.part.stop();
+  } finally { l.done(); }
+});
+
+/** The blanket part over the real Mac blanket Chrome, with a close_all link; `use` is its idle rule's use signal. */
+function blanketWaitRig() {
+  const r = rig();
+  const order: string[] = [], hooks: { at: number; f: () => void }[] = [];
+  let held = 0;
+  const link = { connected: () => true, features: () => new Set(["scopes", CLOSE_ALL_FEATURE]), request: async (op: string) => { order.push(`${op} at ${r.w.now}`); return { windows: 1, closed: 1 }; } };
+  const u = new ChromeUnit(r.w.deps(new FakeTools(), { mac: r.f.mac }));
+  u.config = { ...CONFIG };
+  const chrome = new BlanketChrome({
+    paths: blanketPaths(r.w.paths.state, LINK), procs: r.w.procs, log: (l) => r.w.logs.push(l), launch: () => null, proxy: new FakeProxy(), hostFiles: () => {},
+    kill: (p, sig) => { if (Math.abs(p) === held) order.push(`${sig} at ${r.w.now}`); r.w.kill(p, sig); }, clock: () => r.w.now,
+    sleep: async (ms) => { await r.w.sleep(ms); for (const h of [...hooks]) if (r.w.now >= h.at) { hooks.splice(hooks.indexOf(h), 1); h.f(); } },
+    closeLink: () => link,
+    mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => r.f.mac.open(b, a), guard: (b) => r.f.mac.guard(b), template: r.t, pkg: r.pkg, watcher: { tick: () => {}, stop: () => {} } },
+  });
+  const use = { inUse: false, quietFor: Infinity };
+  const part = new BlanketPart({
+    chrome, port: new FakePort(), model: () => ({ notReady: () => null, named: () => true }), removeCopy: () => {}, log: (l) => r.w.logs.push(l),
+    clock: () => r.w.now, sleep: (ms) => r.w.sleep(ms), template: r.t, idle: { ms: () => 600_000, use: () => ({ ...use }), everyMs: 1 << 30 },
+  });
+  const start = async () => { order.length = 0; await chrome.start("bl"); held = chrome.chromeId()!.pid; };
+  /** Every act of the part's queue has ended. */
+  const settled = async () => { for (let c = (part as any).chain; ; c = (part as any).chain) { await c; if (c === (part as any).chain) return; } };
+  const sig = () => Number(order.find((x) => x.startsWith("SIGTERM"))?.split(" at ")[1] ?? NaN);
+  const hook = (when: number, f: () => void) => { hooks.push({ at: when, f }); };
+  return { ...r, part, chrome, use, order, start, settled, sig, hook };
+}
+
+test("C12, the stops on a Mac, the blanket part: its stop by use and its version stop (move) wait from its last use; the set-up, the blanket scope's end and an urgent stop each end a wait that runs", async () => {
+  const b = blanketWaitRig();
+  try {
+    for (const why of ["idle", "move"] as const) {
+      await b.start();
+      b.use.quietFor = 5_000;
+      const t0 = b.w.now;
+      b.part.stopFor(why);
+      await b.settled();
+      assert.ok(b.sig() - t0 >= WRITE_WAIT_MS - 5_000 && b.sig() - t0 < WRITE_WAIT_MS - 5_000 + 200, `${why}: about 26 s from the stop to its signal (${b.sig() - t0})`);
+    }
+    assert.ok(b.w.logs.includes("blanket: the stop waits 25 s before its signal, until 31 s after its last use: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close"));
+    const cuts: [string, () => void][] = [
+      ["an urgent stop (the watch)", () => b.part.stopFor("watch")],
+      ["the blanket scope's end", () => b.part.sessionEnded("bl")],
+      ["the set-up", () => { b.part.ops[SETUP_FEATURE]({} as never); }],
+    ];
+    for (const [name, cut] of cuts) {
+      if (name === "the blanket scope's end") b.part.setSessions({ sessions: [{ scope: "bl", repo: "a/b", roots: [{ pid: 101, start: 5000 }], cgroup: null, lifetime_id: "lt-bl", mcp_token: null, blanket: true }] } as never);
+      await b.start();
+      b.use.quietFor = 0;
+      const t0 = b.w.now;
+      b.hook(t0 + 3_000, cut);
+      b.part.stopFor("idle");
+      await b.settled();
+      assert.ok(b.sig() - t0 >= 3_000 && b.sig() - t0 < 3_000 + 200, `${name} ended the wait: ${b.sig() - t0}`);
+    }
+    await b.t.running();
+  } finally { b.done(); }
 });

@@ -371,7 +371,7 @@ export class Profiles {
         if (r === null && !w.quiet && this.parts.get(travel)?.ready() !== true) return SERVING_TEXT.gettingReady;
         return r === null || typeof r === "string" ? r : r.text;
       },
-      stop: (travel) => this.parts.get(travel)?.stopFor("travel") ?? Promise.resolve(),
+      stop: (travel, o) => this.parts.get(travel)?.stopFor("travel", null, o ?? {}) ?? Promise.resolve(),
       wrote: (travel) => this.wrote(travel),
       pid: (travel) => this.parts.get(travel)?.chromePid() ?? null,
       quietFor: (travel) => this.parts.get(travel)?.quietFor() ?? Infinity,

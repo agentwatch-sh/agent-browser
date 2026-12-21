@@ -19,10 +19,10 @@ export const CLOSE_HELPERS_MS = 2_000;
 export const WRITE_WAIT_MS = 31_000;
 /**
  * C12, the stops on a Mac: the reasons of a stop that waits for the Chrome's last write (a profile's or a travel's stop by
- * idle, cap, program or travel; the shared profile's and the blanket Chrome's stop by use, `idle`). Every other stop is
- * urgent: it does not wait, and it ends a wait that runs.
+ * idle, cap, program or travel; the shared profile's and the blanket Chrome's stop by use, `idle`, or for a restart,
+ * `move`). Every other stop is urgent: it does not wait, and it ends a wait that runs.
  */
-export const WRITE_WAIT_STOPS: ReadonlySet<string> = new Set(["idle", "cap", "program", "travel"]);
+export const WRITE_WAIT_STOPS: ReadonlySet<string> = new Set(["idle", "cap", "program", "travel", "move"]);
 const POLL_MS = 50;
 
 /** The Chrome's last write that the service knows: `ago` ms before the read, and what it was in a log line's words. */
