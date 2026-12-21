@@ -35,7 +35,7 @@ import { dirname, join } from "node:path";
 import { errorKind } from "../lists/files.ts";
 import { wrapperPath } from "../link/manifest.ts";
 import { proxyFlags, proxySwitchRefusal } from "./proxy.ts";
-import { closeFirst, type CloseLink } from "../unit/close-all.ts";
+import { closeFirst, type CloseLink, type StopWrites } from "../unit/close-all.ts";
 import type { GiveBackMember } from "../unit/mac-chrome.ts";
 import type { Procs } from "../unit/procs.ts";
 import { agentPrefs, CHROME_SETTLE_MS, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type Spawn, type Spawned } from "../unit/unit.ts";
@@ -437,7 +437,7 @@ export class BlanketChrome {
   }
 
   /** Stop the blanket Chrome (and any other Chrome on the blanket profile); the folder stays. True when one ran. */
-  async stop(o: { close?: boolean } = {}): Promise<boolean> {
+  async stop(o: { close?: boolean; why?: string } & StopWrites = {}): Promise<boolean> {
     const c = this.child;
     this.child = null;
     this.unwatch();
@@ -447,7 +447,8 @@ export class BlanketChrome {
         let link: CloseLink | null = null;
         try { link = this.d.closeLink?.() ?? null; } catch {}
         const exited = o.close !== false && await closeFirst({ link, alive: () => this.alive(c), helpers: () => this.d.procs.pids().some((pid) => this.d.procs.holds(pid, [this.marker])),
-          who: "blanket", log: this.d.log, clock: this.clock, sleep: this.sleep });
+          who: "blanket", log: this.d.log, clock: this.clock, sleep: this.sleep,
+          ...(this.d.mac && o.why ? { mac: { why: o.why, last: o.last ?? (() => null), cut: o.cut ?? (() => false) } } : {}) });
         stopped = exited || (await this.stopChild(c)) || !this.alive(c);
       }
     } finally { this.d.mac?.watcher?.stop(); }

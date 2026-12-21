@@ -512,10 +512,12 @@ export class OriginTravels implements TravelRole {
       const chrome = await this.quietChrome(l.key);
       // A loss that came while the Chrome started: nothing of that bundle comes in.
       if (this.live.get(l.key) !== l) throw new Error("the lease ended");
-      await importBundle({
-        plain, repo: l.key, chrome, back: true, send: this.o.send, log: this.o.log,
-        ...(this.o.imported ? { imported: (domain: string, set: number) => this.o.imported!(l.key, domain, set) } : {}),
-      });
+      try {
+        await importBundle({
+          plain, repo: l.key, chrome, back: true, send: this.o.send, log: this.o.log,
+          ...(this.o.imported ? { imported: (domain: string, set: number) => this.o.imported!(l.key, domain, set) } : {}),
+        });
+      } finally { this.o.profiles.wrote(l.key); }
     } catch (e) {
       this.o.log(`travel origin: the import of the profile ${l.key} failed (${errorName(e)})`);
       // C12: a failed import asks for a new note, within `returning`; the receiver gives its failure first.

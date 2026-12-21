@@ -199,6 +199,7 @@ export class FakeTravel {
       keys: () => [] as string[],
       wake: async () => null,
       release: async () => {},
+      wrote: () => {},
     } as unknown as Profiles;
     this.origin = new OriginTravels({
       profiles, profileOf: o.profileOf, dir: (k) => join(state, "profiles", k), key, carrier,
@@ -210,6 +211,7 @@ export class FakeTravel {
     const chromes: TravelChromes = {
       wake: async (travel, w) => { this.running.add(travel); if (!w.quiet) this.lastUse.set(travel, this.clock.now()); return null; },
       stop: async (travel) => { this.running.delete(travel); },
+      wrote: () => {},
       pid: (travel) => (this.running.has(travel) ? 5200 + (parseInt(travel.slice(-4), 16) % 100) : null),
       quietFor: (travel) => { const u = this.lastUse.get(travel); return u === undefined ? Infinity : this.clock.now() - u; },
       chrome: (travel) => (this.running.has(travel) ? chromeOf(this.travelJar(travel)) : null),

@@ -13,6 +13,7 @@ import { LinkReceiverPort, NativeLink, NOT_CONNECTED_TEXT, type LinkPeerCheck } 
 import { linkPeerCheck } from "../link/peer.ts";
 import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
 import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, isoOf, USE_RETRY_MS, useFailed } from "../unit/part.ts";
+import { WRITE_WAIT_STOPS, type StopWrites } from "../unit/close-all.ts";
 import { PUSH_RETRY_MS, SCOPES_ADDRESSES_TEXT } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
@@ -172,7 +173,8 @@ export type ProfileMacCalls = {
   /** After the re-seat's start with no hello: the start's reason when the copy is off again (the template goes), else null. */
   afterReseat(): string | null;
 };
-export type ProfileChromeView = Pick<ProfileChrome, "start" | "stop" | "running" | "chromeId" | "display"> & Partial<ProfileMacCalls>;
+/** `stop`'s StopWrites: the Mac's wait for the last write (mac-chrome.ts); the Linux Chrome takes none. */
+export type ProfileChromeView = Pick<ProfileChrome, "start" | "running" | "chromeId" | "display"> & { stop(why: string, w?: StopWrites): Promise<boolean> } & Partial<ProfileMacCalls>;
 
 /** What the service makes for a key (task 4's wiring): its Chrome, its link's port and listener, and its model. */
 export type ProfileKit = {
@@ -369,6 +371,10 @@ export class ProfilePart {
   private closed = false;
   private lastUse = 0;
   private lastUseWall: number | null = null;
+  /** C12, the stops on a Mac: the part clock's time at the end of the last travel's import into this Chrome. */
+  private importAt: number | null = null;
+  /** C12, the stops on a Mac: the count of the urgent stops; one that comes ends the wait of each stop before it. */
+  private urgentStops = 0;
   private lastStop: { reason: string; at: string; by: By | null } | null = null;
   private linkDownAt: number | null = null;
   private seed: ProfileSeed = { state: "none", hosts: [] };
@@ -421,6 +427,19 @@ export class ProfilePart {
   counts(): boolean { return !this.quietStart && !this.quietRun && (this.starting !== null || this.o.chrome.running()); }
 
   used(): void { this.useCount++; this.lastUse = this.clock(); this.lastUseWall = this.wall(); }
+
+  /** The end of a travel's import into the profile's Chrome (C12, the stops on a Mac: a write that a stop waits for). */
+  wrote(): void { this.importAt = this.clock(); }
+
+  /** C12, the stops on a Mac: the part clock's time of the Chrome's last write that the service knows, or null. */
+  private lastWriteAt(): { at: number; what: string } | null {
+    let u: ProfileUse;
+    try { u = this.o.use(); } catch { u = { inUse: false, quietFor: Infinity }; }
+    const now = this.clock();
+    const use = u.inUse ? now : Math.max(this.lastUseWall === null ? -Infinity : this.lastUse, now - u.quietFor);
+    const imported = this.importAt ?? -Infinity, at = Math.max(use, imported);
+    return Number.isFinite(at) ? { at, what: imported > use ? "the end of a travel's import into it" : "its last use" } : null;
+  }
 
   // ------------------------------------------------------------------ the scopes
 
@@ -1091,6 +1110,10 @@ export class ProfilePart {
 
   /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
   stopFor(why: ProfileStop, by: By | null = null): Promise<void> {
+    const waits = WRITE_WAIT_STOPS.has(why);
+    if (!waits) this.urgentStops++;
+    const urgent = this.urgentStops, last = waits ? this.lastWriteAt() : null;
+    const writes: StopWrites = { last: () => last && { ago: this.clock() - last.at, what: last.what }, cut: () => this.urgentStops !== urgent };
     const quiet = this.quietRun;
     this.quietRun = false;
     this.stopsAsked++;
@@ -1108,7 +1131,7 @@ export class ProfilePart {
     const chrome = this.o.chrome;
     return this.serial(async () => {
       await this.readKept(why, quiet);
-      const ran = await chrome.stop(why);
+      const ran = await chrome.stop(why, writes);
       try { this.o.link?.dropConnection(); } catch {}
       if (ran && !quiet && EVENT_STOPS.has(why)) this.stoppedEvent(why, why === "stop" ? by : null);
     }).catch((e) => this.o.log(`profile ${this.key}: the stop failed (${(e as Error).message})`));

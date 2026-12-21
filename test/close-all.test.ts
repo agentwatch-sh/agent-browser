@@ -6,9 +6,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BlanketChrome, blanketPaths, type BlanketProxy } from "../src/service/blanket/chrome.ts";
 import { ProfileChrome, type ProfileChromeDeps } from "../src/service/profiles/chrome.ts";
+import type { ProfileChromeView } from "../src/service/profiles/part.ts";
 import { profilePaths } from "../src/service/profiles/key.ts";
 import { ReceiverError } from "../src/service/receiver.ts";
-import { CLOSE_ALL_FEATURE, CLOSE_ALL_OP, CLOSE_ALL_WAIT_MS, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS, closeFirst, type CloseLink } from "../src/service/unit/close-all.ts";
+import { CLOSE_ALL_FEATURE, CLOSE_ALL_OP, CLOSE_ALL_WAIT_MS, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS, closeFirst, WRITE_WAIT_MS, WRITE_WAIT_STOPS, type CloseLink, type LastWrite } from "../src/service/unit/close-all.ts";
 import { ChromeUnit, DEFAULT_CONFIG } from "../src/service/unit/unit.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 
@@ -280,5 +281,118 @@ test("the blanket Chrome's stop: close_all before the SIGTERM; its end, whose fo
     await chrome.end();
     assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["SIGTERM"]);
     assert.deepEqual(lostLines(w), []);
+  } finally { w.close(); }
+});
+
+// C12, the stops on a Mac: a Mac Chrome keeps its profile after its last window, so the close makes it write no cookies;
+// only its commit timer does, at most 30 s after a change. A non-urgent stop waits until WRITE_WAIT_MS after the last write.
+const WAITS = (s: number, what = "its last use") => `the stop waits ${s} s before its signal, until 31 s after ${what}: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`;
+
+test("C12, the stops on a Mac: the reasons that wait are idle, cap, program and travel; each other stop of the code is urgent", async () => {
+  assert.equal(WRITE_WAIT_MS, 31_000);
+  assert.deepEqual([...WRITE_WAIT_STOPS].sort(), ["cap", "idle", "program", "travel"]);
+  // ProfileStop's urgent reasons, the profile Chrome's own stops, and the unit's and the blanket's StopWhy but `idle`.
+  for (const why of ["stop", "off", "switch", "shutdown", "receiver_missing", "failed_closed", "its start failed", "it starts again with its window", "its re-seat", "watch", "move"]) {
+    assert.ok(!WRITE_WAIT_STOPS.has(why), why);
+  }
+});
+
+test("closeFirst on a Mac: a stop by idle with a write 5 s ago waits after the close until 31 s after it, then signals; a write 40 s ago or none waits not; an urgent reason waits not", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    const base = { alive: () => true, who: "profile a.b", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    const mac = (why: string, last: LastWrite | null) => ({ why, last: () => last, cut: () => false });
+    let t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: mac("idle", { ago: 5_000, what: "its last use" }) }), false);
+    assert.ok(w.now - t0 >= WRITE_WAIT_MS - 5_000 && w.now - t0 < WRITE_WAIT_MS - 5_000 + 200, `about 26 s from the stop's begin to its signal: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`, `profile a.b: ${WAITS(25)}`], "the close's line, then one line of the wait: how long, and why");
+    for (const [why, last] of [["idle", { ago: 40_000, what: "its last use" }], ["cap", null], ["shutdown", { ago: 1_000, what: "its last use" }], ["failed_closed", { ago: 0, what: "its last use" }], ["receiver_missing", { ago: 0, what: "its last use" }], ["stop", { ago: 0, what: "its last use" }]] as const) {
+      w.logs.length = 0;
+      t0 = w.now;
+      assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: mac(why, last) }), false, why);
+      assert.ok(w.now - t0 < CLOSE_SETTLE_MS + 200, `${why}: the settle time only`);
+      assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`], why);
+    }
+    // With no close (no link) the wait still runs: Chrome's commit timer writes with no window closed.
+    w.logs.length = 0;
+    t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: null, mac: mac("travel", { ago: 10_000, what: "the end of a travel's import into it" }) }), false);
+    assert.ok(w.now - t0 >= WRITE_WAIT_MS - 10_000 && w.now - t0 < WRITE_WAIT_MS - 10_000 + 200, `${w.now - t0}`);
+    assert.equal(w.logs[1], `profile a.b: ${WAITS(21, "the end of a travel's import into it")}`);
+    // A write that reads as later than the stop's begin waits WRITE_WAIT_MS at most; a reader that throws waits not.
+    t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: mac("idle", { ago: -5_000, what: "its last use" }) }), false);
+    assert.ok(w.now - t0 >= WRITE_WAIT_MS && w.now - t0 < WRITE_WAIT_MS + 200);
+    t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: { why: "idle", last: () => { throw new Error("x"); }, cut: () => false } }), false);
+    assert.ok(w.now - t0 < CLOSE_SETTLE_MS + 200);
+  } finally { w.close(); }
+});
+
+test("closeFirst on a Mac: a Chrome that exits during the wait gets no signal; an urgent stop's cut ends the wait at once", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    let alive = true, cut = false;
+    const base = { alive: () => alive, who: "profile a.b", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: async (ms: number) => { await w.sleep(ms); if (w.now >= exitAt) alive = false; if (w.now >= cutAt) cut = true; } };
+    let exitAt = w.now + 10_000, cutAt = Infinity;
+    const mac = { why: "idle", last: () => ({ ago: 0, what: "its last use" }), cut: () => cut };
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac }), true, "it exited: the caller sends no signal");
+    assert.ok(w.now - (exitAt - 10_000) < 10_000 + 200, "the exit ended the wait");
+    assert.equal(w.logs.at(-1), "profile a.b: its Chrome exited by itself during the wait");
+    alive = true; exitAt = Infinity; cutAt = w.now + 3_000;
+    w.logs.length = 0;
+    const t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac }), false);
+    assert.ok(w.now - t0 >= 3_000 && w.now - t0 < 3_000 + 200, `the cut ended the wait: ${w.now - t0}`);
+    assert.equal(w.logs.at(-1), "profile a.b: an urgent stop ended the wait; the stop signals its Chrome now");
+    w.logs.length = 0;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac }), false, "a cut that came before the close: no wait");
+    assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`]);
+  } finally { w.close(); }
+});
+
+test("Linux: a profile's, the unit's and the blanket Chrome's stop by idle with a write 5 s ago signal after the close's settle time, as before", async () => {
+  const last = () => ({ ago: 5_000, what: "its last use" });
+  const r = profileRig("acme.web", { closeLink: () => link });
+  const { link } = fakeLink(r.w, r.order);
+  try {
+    await r.start();
+    const t0 = r.w.now;
+    // The part's view: the Linux Chrome takes the wait's input and does nothing with it.
+    const view: ProfileChromeView = r.chrome;
+    assert.equal(await view.stop("idle", { last, cut: () => false }), true);
+    assert.deepEqual(r.order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    assert.ok(Number(r.order[1].split(" at ")[1]) - t0 < CLOSE_SETTLE_MS + 200, "no wait on Linux");
+  } finally { r.w.close(); }
+  const w = new World();
+  const order: string[] = [];
+  let pid = 0;
+  const unitLink = fakeLink(w, order).link;
+  try {
+    const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 176 }, closeLink: () => unitLink, kill: (p, s) => { if (Math.abs(p) === pid) order.push(`${s} at ${w.now}`); w.kill(p, s); } }));
+    u.config = { ...DEFAULT_CONFIG, chromeBin: "/usr/bin/chromium" };
+    assert.equal(await u.start(), true);
+    pid = u.chromeId()!.pid;
+    let t0 = w.now;
+    assert.equal(await u.stop({ why: "idle", last }), true);
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    assert.ok(Number(order[1].split(" at ")[1]) - t0 < CLOSE_SETTLE_MS + 200, "the unit: no wait on Linux");
+    order.length = 0;
+    const paths = blanketPaths(w.paths.state, LINK);
+    const chrome = new BlanketChrome({
+      paths, procs: w.procs, log: (l) => w.logs.push(l), launch: (extra) => u.blanketLaunch(paths.profile, paths.home, extra), proxy: new FakeProxy(), watchMs: 5,
+      hostFiles: () => {}, spawn: (a, e) => w.spawn(a, e), kill: (p, s) => { if (Math.abs(p) === pid) order.push(`${s} at ${w.now}`); w.kill(p, s); },
+      clock: () => w.now, sleep: (ms) => w.sleep(ms), closeLink: () => unitLink,
+    });
+    await u.startForBlanket();
+    await chrome.start("bl");
+    pid = chrome.chromeId()!.pid;
+    t0 = w.now;
+    assert.equal(await chrome.stop({ why: "idle", last }), true);
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    assert.ok(Number(order[1].split(" at ")[1]) - t0 < CLOSE_SETTLE_MS + 200, "the blanket Chrome: no wait on Linux");
+    assert.ok(!w.logs.some((l) => l.includes("the stop waits")), "no line of a wait");
   } finally { w.close(); }
 });

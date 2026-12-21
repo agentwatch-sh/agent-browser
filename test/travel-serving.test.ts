@@ -88,7 +88,7 @@ function rig(o: { root?: string; idle?: number; requests?: ConstructorParameters
   const jar = new FakeJar();
   const recv = new FakeReceiver(jar);
   const chrome = fakeTravelChrome(jar, recv);
-  const ch = { stopFails: 0, running: new Set<string>(), calls: [] as string[], pid: 7001, wakeText: null as string | null, quietFor: 0, cap: false, named: true };
+  const ch = { stopFails: 0, running: new Set<string>(), calls: [] as string[], pid: 7001, wakeText: null as string | null, quietFor: 0, cap: false, named: true, wrote: [] as string[] };
   const chromes: TravelChromes = {
     async wake(travel, w) { ch.calls.push(`wake ${w.quiet ? "quiet" : "use"}`); if (ch.wakeText !== null) return ch.wakeText; ch.running.add(travel); return null; },
     async stop(travel) { ch.calls.push("stop"); if (ch.stopFails > 0) { ch.stopFails--; throw new Error("the Chrome did not stop"); } ch.running.delete(travel); },
@@ -96,6 +96,7 @@ function rig(o: { root?: string; idle?: number; requests?: ConstructorParameters
     quietFor: () => ch.quietFor,
     chrome: (travel) => (ch.running.has(travel) ? (chrome as unknown as TravelChrome) : null),
     capFull: () => ch.cap,
+    wrote: (travel) => { ch.wrote.push(`${travel} ${ch.running.has(travel) ? "while its Chrome runs" : "with no Chrome"}`); },
   };
   const ka = { calls: [] as string[], owners: new Map<string, number>() };
   const ctl = { shared: false, held: null as ReturnType<typeof heldAnswer> | null, folderCause: null as string | null, ensured: 0, idle: o.idle ?? 15, signIns: [] as { travel: string; list: TravelledSignIn[] | null }[] };
@@ -232,6 +233,7 @@ test("the way out: the origin seals, the serving box pulls, imports in a quiet C
   assert.equal(await p, null, r.logs.join("\n"));
   assert.deepEqual(r.jar.cookies.map((x) => [x.name, x.value]).sort(), COOKIES.map((x) => [x.name, x.value]).sort(), "the cookies are in the travel's jar");
   assert.deepEqual(r.ch.calls[0], "wake quiet");
+  assert.deepEqual(r.ch.wrote, [`${TRAVEL} while its Chrome runs`], "the import's end is a write that the Chrome's stop on a Mac waits for (C12, the stops)");
   assert.deepEqual(r.ka.calls, ["hold 7001"], "caffeinate holds the Chrome's pid");
   assert.deepEqual(r.ctl.signIns, [{ travel: TRAVEL, list: [SIGN_IN] }]);
   assert.deepEqual([r.lease().state, r.lease().origin_idle_minutes], ["live", 10]);

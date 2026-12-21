@@ -66,6 +66,8 @@ export type ServingLease = {
 export interface TravelChromes {
   wake(travel: string, o: { quiet: boolean }): Promise<string | null>;
   stop(travel: string): Promise<void>;
+  /** The end of the way out's import into the travel's Chrome: a write that its stop on a Mac waits for (C12, the stops). */
+  wrote(travel: string): void;
   pid(travel: string): number | null;
   quietFor(travel: string): number;
   chrome(travel: string): TravelChrome | null;
@@ -613,9 +615,12 @@ export class ServingTravels implements TravelRole {
       if (chrome === null) throw new Error("the Chrome of the travel has no tab session");
       if (this.live.get(t.travel) !== t || t.removing) throw new Error("the travel ended");
       let idle: number | null = null;
-      const list = await importBundle({ plain, repo: t.repo, chrome, back: false, send: this.o.send, idle: (m) => { idle = m; },
-        stored: (origins) => { if (this.live.get(t.travel) === t && !t.removing) this.originsOf(t.travel).seed(origins); }, log: this.o.log,
-      });
+      let list: Awaited<ReturnType<typeof importBundle>>;
+      try {
+        list = await importBundle({ plain, repo: t.repo, chrome, back: false, send: this.o.send, idle: (m) => { idle = m; },
+          stored: (origins) => { if (this.live.get(t.travel) === t && !t.removing) this.originsOf(t.travel).seed(origins); }, log: this.o.log,
+        });
+      } finally { this.o.chromes.wrote(t.travel); }
       if (this.live.get(t.travel) !== t || t.removing) throw new Error("the travel ended");
       t.originIdle = idle;
       t.state = "live";
