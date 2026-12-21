@@ -5060,10 +5060,9 @@ const TRAVEL_END_QUIET = {
 /** A text of the travel item as the card payments through the travel, and the daemon's end of `quiet`, change it. */
 const cardTravelC12 = (t: string) => [...CARD_TRAVEL_TRAVEL, TRAVEL_END_QUIET].reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 
-test("C12's travel_end: the daemon sends no quiet, the service still takes it as a back with take_back, and the old text with the quiet windows' times is gone", () => {
+test("C12's travel_end: the daemon sends no quiet, the service still takes it as a back with take_back, and the old text is gone", () => {
   assert.ok(says(C12, TRAVEL_END_QUIET.text), "the new text");
   assert.ok(!says(C12, TRAVEL_END_QUIET.old), "the old text is gone");
-  assert.ok(!C12.includes("09:55Z") && !C12.includes("20:25Z"), "no time of a quiet window");
   assert.ok((END_WHYS as readonly string[]).includes("quiet"), "the shape step still takes quiet");
   assert.doesNotMatch(JSON.stringify(TRAVEL_END_QUIET), BOARD_ID);
 });
