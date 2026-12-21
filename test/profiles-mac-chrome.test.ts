@@ -25,6 +25,7 @@ import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { BLANKET_PACKAGE_FOLDER, macVersionStop, type MacStart } from "../src/service/unit/mac-chrome.ts";
 import { USE_RETRY_MS, useFailed } from "../src/service/unit/part.ts";
 import { ChromeUnit } from "../src/service/unit/unit.ts";
+import { CLOSE_ALL_FEATURE, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS_MAC } from "../src/service/unit/close-all.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -672,5 +673,39 @@ test("C11, the switches on the Mac: the Chrome of the profile jobs starts with n
     assert.ok(!windowSwitched(r.f.calls[1].args), r.f.calls[1].args.join(" "));
     assert.equal(a.chrome.macWindowSwitched(), true);
     assert.equal(j.chrome.macWindowSwitched(), false);
+  } finally { r.done(); }
+});
+
+test("C12, the stops: a Mac profile's stop asks its receiver's close_all first, and its Chrome, which runs on with no window, gets SIGTERM after the settle time; with no close_all in the hello SIGTERM goes at once, with one log line", async () => {
+  const r = rig();
+  try {
+    const order: string[] = [];
+    let held = 0;
+    const features = new Set(["scopes", CLOSE_ALL_FEATURE]);
+    const link = { connected: () => true, features: () => features, request: async (op: string) => { order.push(`${op} at ${r.w.now}`); return { windows: 1, closed: 1 }; } };
+    const a = r.mk(A, { closeLink: () => link, kill: (p, s) => { if (Math.abs(p) === held) order.push(`${s} at ${r.w.now}`); r.w.kill(p, s); } });
+    await a.chrome.start();
+    held = a.chrome.chromeId()!.pid;
+    assert.equal(await a.chrome.stop("idle"), true);
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    const at = order.map((x) => Number(x.split(" at ")[1]));
+    assert.ok(at[1] - at[0] >= CLOSE_SETTLE_MS, "the settle time before the signal");
+    assert.equal(a.ticks.at(-1), "stop", "its pid leaves the watcher's set only after its exit");
+    order.length = 0;
+    features.delete(CLOSE_ALL_FEATURE);
+    await a.chrome.start();
+    held = a.chrome.chromeId()!.pid;
+    assert.equal(await a.chrome.stop("idle"), true);
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["SIGTERM"]);
+    assert.ok(r.w.logs.includes(`profile ${A}: its windows did not close before the stop (its extension has no close_all); what its pages wrote in the last seconds (cookies, site data) may be lost`));
+    // The service's own stop: the close's request and settle have CLOSE_SHUTDOWN_MS_MAC together.
+    order.length = 0;
+    features.add(CLOSE_ALL_FEATURE);
+    await a.chrome.start();
+    held = a.chrome.chromeId()!.pid;
+    assert.equal(await a.chrome.stop("shutdown"), true);
+    const end = order.map((x) => Number(x.split(" at ")[1]));
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    assert.ok(end[1] - end[0] >= CLOSE_SETTLE_MS && end[1] - end[0] <= CLOSE_SHUTDOWN_MS_MAC, "within the Mac's bound of the service's own stop");
   } finally { r.done(); }
 });

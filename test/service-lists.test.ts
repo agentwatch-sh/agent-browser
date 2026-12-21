@@ -82,7 +82,7 @@ test("an entry covers itself and every subdomain", () => {
 
 // ------------------------------------------------------------------ the address entries (the shared vectors' addresses.json)
 
-const ADDRESSES_V = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-e47dc5e/addresses.json", import.meta.url), "utf8"));
+const ADDRESSES_V = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-f53be5b/addresses.json", import.meta.url), "utf8"));
 const outcome = (f: () => unknown): any => { try { return f(); } catch (e) { assert.ok(e instanceof EntryError); return { reason: (e as EntryError).reason }; } };
 const quads = (n: number, third = 0) => Array.from({ length: n }, (_, i) => `10.0.${third}.${i + 1}`);
 

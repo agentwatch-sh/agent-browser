@@ -13,6 +13,7 @@ import { writeJsonDurable } from "../unit/record.ts";
 import { chromeOnProfile, SessionFiles, sessionsMark } from "../unit/sessions.ts";
 import { agentPrefs, CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type OwnedXvfb, type ProfilePlan, type Spawn, type Spawned } from "../unit/unit.ts";
 import { isTravelKey } from "../control.ts";
+import { CLOSE_SHUTDOWN_MS, closeFirst, type CloseLink } from "../unit/close-all.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 
 export const REPO_CHROME = "the repo's Chrome";
@@ -142,6 +143,7 @@ export type ProfileChromeDeps = {
   watchMs?: number;
   /** The profile jobs must get the service's one, which the sweep holds too: one mark, one retry. */
   sessions?: SessionFiles;
+  closeLink?: () => CloseLink | null;
 };
 
 export function sessionFiles(o: { key: string; paths: ProfilePaths; procs: ProcsDeps; log: (line: string) => void; everyMs?: number }): SessionFiles {
@@ -257,13 +259,22 @@ export class ProfileChrome {
     const c = this.child;
     this.child = null;
     this.unwatch();
-    let stopped = c ? await stopProc(this.s, c, [this.marker]) : false;
+    let stopped = false;
+    if (c && this.alive(c)) {
+      const exited = await closeFirst({ link: this.closeLink(), alive: () => this.alive(c), helpers: () => chromeOnProfile(this.d.procs, this.paths.profile),
+        who: `profile ${this.key}`, log: this.d.log, clock: this.s.clock, sleep: this.s.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS } : {}) });
+      stopped = exited || (await stopProc(this.s, c, [this.marker])) || !this.alive(c);
+    }
     stopped = (await this.stopOthers()) || stopped;
     await this.stopProxy();
     await this.stopDisplay();
     if (stopped) this.d.log(`profile ${this.key}: the Chrome stopped (${why})`);
     this.sessions.afterEnd();
     return stopped;
+  }
+
+  private closeLink(): CloseLink | null {
+    try { return this.d.closeLink?.() ?? null; } catch { return null; }
   }
 
   private makeFolders(): void { makeProfileFolders(this.paths, this.d.procs.uid); }

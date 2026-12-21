@@ -1,0 +1,284 @@
+// C12, the stops: before a signal, each stop of a Chrome that the service holds asks its receiver to close every window
+// (C4's close_all), and waits for the Chrome's exit; without the receiver's feature, with no link or with a failed close
+// the stop runs as before, with one log line. The fake world of test/fake-unit-world.ts: no real Xvfb or Chrome runs.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { BlanketChrome, blanketPaths, type BlanketProxy } from "../src/service/blanket/chrome.ts";
+import { ProfileChrome, type ProfileChromeDeps } from "../src/service/profiles/chrome.ts";
+import { profilePaths } from "../src/service/profiles/key.ts";
+import { ReceiverError } from "../src/service/receiver.ts";
+import { CLOSE_ALL_FEATURE, CLOSE_ALL_OP, CLOSE_ALL_WAIT_MS, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS, closeFirst, type CloseLink } from "../src/service/unit/close-all.ts";
+import { ChromeUnit, DEFAULT_CONFIG } from "../src/service/unit/unit.ts";
+import { FakeTools, World } from "./fake-unit-world.ts";
+
+const LINK = "/run/ab/link.sock";
+const LOST = "what its pages wrote in the last seconds (cookies, site data) may be lost";
+
+class FakeProxy implements BlanketProxy {
+  on = false;
+  async start() { this.on = true; return 41_001; }
+  async stop() { this.on = false; }
+  listening() { return this.on; }
+}
+
+/** A receiver's link: each close_all goes to `order` with the fake clock's time, then `answer` runs (by default: ok). */
+function fakeLink(w: World, order: string[], o: { features?: string[]; up?: boolean; answer?: () => Promise<unknown> } = {}) {
+  const waits: number[] = [];
+  const link: CloseLink = {
+    connected: () => o.up ?? true,
+    features: () => new Set(o.features ?? ["scopes", CLOSE_ALL_FEATURE]),
+    request: (op, body, ms, opt) => {
+      assert.deepEqual([op, body, opt], [CLOSE_ALL_OP, {}, { sameConnection: true }], "the close never goes on a connection that replaced the one of its ask");
+      order.push(`close_all at ${w.now}`);
+      waits.push(ms);
+      return o.answer ? o.answer() : Promise.resolve({ windows: 1, closed: 1 });
+    },
+  };
+  return { link, waits };
+}
+
+/** A profile's Chrome on the fake world's unit, with its kill seam writing each signal of its Chrome to `order`. */
+function profileRig(key = "acme.web", over: Partial<ProfileChromeDeps> = {}) {
+  const w = new World();
+  const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 176 } }));
+  u.config = { ...DEFAULT_CONFIG, chromeBin: "/usr/bin/chromium", chromeArgs: [] };
+  const paths = profilePaths(w.paths.state, key, LINK);
+  const order: string[] = [];
+  const chromePid = () => [...w.live.values()].find((p) => p.argv.includes(`--user-data-dir=${paths.profile}`) && !p.argv[0].endsWith("Xvfb"))?.pid ?? null;
+  let held: number | null = null;
+  const chrome = new ProfileChrome({
+    key, paths, procs: w.procs, plan: () => u.profilePlan(), display: (xauth) => u.startOwnedXvfb(xauth), launch: (plan, x) => u.profileLaunch(plan, x),
+    proxy: new FakeProxy(), hostFiles: () => {}, log: (l) => w.logs.push(l), watchMs: 5, spawn: (argv, env) => w.spawn(argv, env),
+    kill: (pid, sig) => { if (Math.abs(pid) === held) order.push(`${sig} at ${w.now}`); w.kill(pid, sig); },
+    clock: () => w.now, sleep: (ms) => w.sleep(ms), ...over,
+  });
+  const start = async () => { await chrome.start(); held = chromePid(); assert.ok(held !== null); return held; };
+  return { w, u, chrome, paths, order, start };
+}
+
+const lostLines = (w: World) => w.logs.filter((l) => l.includes(LOST));
+const EXITED = "its windows closed, and its Chrome exited by itself", SIGNALS = "its windows closed; its Chrome still runs after the settle time, so the stop signals it";
+
+test("closeFirst: no link, a link that is down, or a receiver with no close_all: no request, one log line each, and the caller's signals follow", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    const base = { alive: () => true, who: "profile acme.web", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    assert.equal(await closeFirst({ ...base, link: null }), false);
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { up: false }).link }), false);
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { features: ["scopes", "cookies_keep"] }).link }), false);
+    assert.deepEqual(order, [], "no close_all goes");
+    assert.deepEqual(w.logs, [
+      `profile acme.web: its windows did not close before the stop (its extension is not linked); ${LOST}`,
+      `profile acme.web: its windows did not close before the stop (its extension is not linked); ${LOST}`,
+      `profile acme.web: its windows did not close before the stop (its extension has no close_all); ${LOST}`,
+    ]);
+    assert.equal(w.now, 1_000_000, "no wait");
+  } finally { w.close(); }
+});
+
+test("closeFirst: an exit before the answer ends the wait at once; an exit after the answer within the settle time needs no signal; a Chrome that still runs after it gets the signals; a request's wait is CLOSE_ALL_WAIT_MS, or what is left of totalMs", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    let alive = true;
+    const base = { alive: () => alive, who: "unit", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    const early = fakeLink(w, order, { answer: () => { alive = false; return new Promise(() => {}); } });
+    const t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: early.link }), true);
+    assert.ok(w.now - t0 < 200, "the exit ended the wait");
+    assert.deepEqual(early.waits, [CLOSE_ALL_WAIT_MS]);
+    alive = true;
+    let ticks = 0;
+    const late = fakeLink(w, order);
+    const exits = { ...base, alive: () => { if (alive && ++ticks > 5) alive = false; return alive; } };
+    assert.equal(await closeFirst({ ...exits, link: late.link }), true);
+    alive = true;
+    const t1 = w.now;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link }), false);
+    assert.ok(w.now - t1 >= CLOSE_SETTLE_MS && w.now - t1 < CLOSE_SETTLE_MS + 200, "the settle time, then the caller's signals");
+    const short = fakeLink(w, order);
+    const t2 = w.now;
+    assert.equal(await closeFirst({ ...base, link: short.link, totalMs: CLOSE_SHUTDOWN_MS }), false);
+    assert.deepEqual(short.waits, [CLOSE_SHUTDOWN_MS]);
+    assert.ok(w.now - t2 >= CLOSE_SHUTDOWN_MS && w.now - t2 < CLOSE_SHUTDOWN_MS + 200, "the request and the settle within totalMs");
+    assert.deepEqual(lostLines(w), [], "a close that ran writes no line of a loss");
+    assert.deepEqual(w.logs, [`unit: ${EXITED}`, `unit: ${EXITED}`, `unit: ${SIGNALS}`, `unit: ${SIGNALS}`]);
+  } finally { w.close(); }
+});
+
+test("closeFirst: a request that fails (the link drops) or gets no answer in time falls back with one line; a rejection after the return is handled", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    const base = { alive: () => true, who: "blanket", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: () => Promise.reject(new ReceiverError("dropped", "the connection dropped")) }).link }), false);
+    let reject: (e: Error) => void = () => {};
+    const t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: () => new Promise((_, r) => { reject = r; }) }).link }), false);
+    assert.ok(w.now - t0 >= CLOSE_ALL_WAIT_MS && w.now - t0 < CLOSE_ALL_WAIT_MS + 200);
+    reject(new ReceiverError("timeout"));
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(w.logs, [
+      `blanket: its windows did not close before the stop (close_all failed: dropped); ${LOST}`,
+      `blanket: its windows did not close before the stop (no answer to close_all in ${CLOSE_ALL_WAIT_MS / 1000} s); ${LOST}`,
+    ]);
+  } finally { w.close(); }
+});
+
+test("a profile's stop with the receiver's close_all: the close goes before any signal, a Chrome that exits within the wait gets no signal, and the stop still reports it", async () => {
+  let pid = 0;
+  const r = profileRig("acme.web", { closeLink: () => link });
+  const order = r.order;
+  const { link } = fakeLink(r.w, order, { answer: async () => { r.w.end(pid); return { windows: 2, closed: 2 }; } });
+  try {
+    pid = await r.start();
+    assert.equal(await r.chrome.stop("idle"), true);
+    assert.equal(order.length, 1);
+    assert.match(order[0], /^close_all at /);
+    assert.ok(!r.w.signals.some(([p]) => Math.abs(p) === pid), "no signal to the Chrome");
+    assert.ok(r.w.logs.includes("profile acme.web: the Chrome stopped (idle)"));
+    assert.ok(r.w.logs.includes(`profile acme.web: ${EXITED}`));
+    assert.deepEqual([r.chrome.running(), lostLines(r.w)], [false, []]);
+  } finally { r.w.close(); }
+});
+
+test("a Chrome with no window of the default context: the receiver's answer says it opened one first, and the log says so", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    const base = { alive: () => true, who: "profile acme.web", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: async () => ({ windows: 1, closed: 1, opened: 1 }) }).link }), false);
+    assert.deepEqual(w.logs, ["profile acme.web: its windows closed (it had none, so its extension opened one first); its Chrome still runs after the settle time, so the stop signals it"]);
+  } finally { w.close(); }
+});
+
+test("an answer that says the receiver could not list the windows, or closed fewer than it had: the settle time and the signal as after any close, and the line of what may be lost", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    const base = { alive: () => true, who: "profile acme.web", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    for (const [answer, reason] of [
+      [{ listed: false, windows: 0, closed: 0, opened: 0 }, "its extension could not list its windows"],
+      [{ listed: true, windows: 2, closed: 1, opened: 0 }, "its extension closed 1 of its 2 windows"],
+      [{ listed: true, windows: 1, closed: 0, opened: 0 }, "its extension closed 0 of its 1 windows"],
+    ] as const) {
+      w.logs.length = 0;
+      const t0 = w.now;
+      assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: async () => answer }).link }), false, reason);
+      assert.ok(w.now - t0 >= CLOSE_SETTLE_MS && w.now - t0 < CLOSE_SETTLE_MS + 200, `${reason}: the settle time, then the signal`);
+      assert.deepEqual(w.logs, [`profile acme.web: its windows did not close before the stop (${reason}); ${LOST}`]);
+    }
+    w.logs.length = 0;
+    let ticks = 0;
+    const exits = { ...base, alive: () => ++ticks < 6 };
+    assert.equal(await closeFirst({ ...exits, link: fakeLink(w, order, { answer: async () => ({ listed: true, windows: 2, closed: 1, opened: 0 }) }).link }), true, "a Chrome that exits needs no signal");
+    assert.deepEqual(w.logs, [`profile acme.web: its windows did not close before the stop (its extension closed 1 of its 2 windows); ${LOST}`]);
+    w.logs.length = 0;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: async () => ({ listed: true, windows: 2, closed: 2, opened: 0 }) }).link }), false);
+    assert.deepEqual(w.logs, [`profile acme.web: ${SIGNALS}`], "a full close writes no line of a loss");
+  } finally { w.close(); }
+});
+
+test("a profile's stop with close_all and a Chrome that stays alive (a Mac's, a headless one): SIGTERM after the settle time", async () => {
+  const r = profileRig("acme.web", { closeLink: () => link });
+  const order = r.order;
+  const { link } = fakeLink(r.w, order);
+  try {
+    const pid = await r.start();
+    assert.equal(await r.chrome.stop("idle"), true);
+    const at = order.map((x) => Number(x.split(" at ")[1]));
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    assert.ok(at[1] - at[0] >= CLOSE_SETTLE_MS, "the signal comes after the settle time");
+    assert.ok(!r.w.alive(pid));
+    assert.deepEqual(lostLines(r.w), []);
+  } finally { r.w.close(); }
+});
+
+test("a profile's stop with no close_all in the hello, with no link, or with a close that fails: SIGTERM at once as before, and one log line", async () => {
+  for (const [name, make] of [
+    ["no feature", (w: World, order: string[]) => fakeLink(w, order, { features: ["scopes"] }).link],
+    ["no link", () => null],
+    ["a close that fails", (w: World, order: string[]) => fakeLink(w, order, { answer: () => Promise.reject(new ReceiverError("dropped")) }).link],
+  ] as const) {
+    let link: CloseLink | null = null;
+    const r = profileRig("acme.web", { closeLink: () => link });
+    const order = r.order;
+    try {
+      link = make(r.w, order);
+      const pid = await r.start();
+      const t0 = r.w.now;
+      assert.equal(await r.chrome.stop("idle"), true, name);
+      const signals = order.filter((x) => x.startsWith("SIG"));
+      assert.equal(signals[0]?.split(" at ")[0], "SIGTERM", name);
+      assert.ok(Number(signals[0].split(" at ")[1]) - t0 < 200, `${name}: no settle time`);
+      assert.ok(!r.w.alive(pid), name);
+      assert.equal(lostLines(r.w).length, 1, name);
+      assert.ok(lostLines(r.w)[0].startsWith("profile acme.web: its windows did not close before the stop ("), name);
+    } finally { r.w.close(); }
+  }
+});
+
+test("the service's own stop of a Linux profile: the close's request and settle have CLOSE_SHUTDOWN_MS together", async () => {
+  const r = profileRig("acme.web", { closeLink: () => link });
+  const order = r.order;
+  const { link, waits } = fakeLink(r.w, order);
+  try {
+    await r.start();
+    assert.equal(await r.chrome.stop("shutdown"), true);
+    const at = order.map((x) => Number(x.split(" at ")[1]));
+    assert.deepEqual(waits, [CLOSE_SHUTDOWN_MS]);
+    assert.ok(at[1] - at[0] >= CLOSE_SHUTDOWN_MS && at[1] - at[0] < CLOSE_SHUTDOWN_MS + 200);
+  } finally { r.w.close(); }
+});
+
+test("the unit Chrome's stop: close_all before the SIGTERM, and no signal for a Chrome that exits by itself", async () => {
+  const w = new World();
+  const order: string[] = [];
+  let pid = 0, exits = false;
+  const { link } = fakeLink(w, order, { answer: async () => { if (exits) w.end(pid); return { windows: 1, closed: 1 }; } });
+  try {
+    const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 176 }, closeLink: () => link, kill: (p, s) => { if (Math.abs(p) === pid) order.push(`${s} at ${w.now}`); w.kill(p, s); } }));
+    u.config = { ...DEFAULT_CONFIG, chromeBin: "/usr/bin/chromium" };
+    assert.equal(await u.start(), true);
+    pid = u.chromeId()!.pid;
+    assert.equal(await u.stop(), true);
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    order.length = 0;
+    exits = true;
+    assert.equal(await u.start(), true);
+    pid = u.chromeId()!.pid;
+    assert.equal(await u.stop(), true);
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all"]);
+    assert.ok(w.logs.includes("unit: stopped"));
+  } finally { w.close(); }
+});
+
+test("the blanket Chrome's stop: close_all before the SIGTERM; its end, whose folder goes, sends no close", async () => {
+  const w = new World();
+  const order: string[] = [];
+  let pid = 0;
+  const { link } = fakeLink(w, order);
+  try {
+    const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 } }));
+    u.config = { ...DEFAULT_CONFIG, chromeBin: "/usr/bin/chromium" };
+    const paths = blanketPaths(w.paths.state, LINK);
+    const chrome = new BlanketChrome({
+      paths, procs: w.procs, log: (l) => w.logs.push(l), launch: (extra) => u.blanketLaunch(paths.profile, paths.home, extra), proxy: new FakeProxy(), watchMs: 5,
+      hostFiles: () => {}, spawn: (a, e) => w.spawn(a, e), kill: (p, s) => { if (Math.abs(p) === pid) order.push(`${s} at ${w.now}`); w.kill(p, s); },
+      clock: () => w.now, sleep: (ms) => w.sleep(ms), closeLink: () => link,
+    });
+    await u.startForBlanket();
+    await chrome.start("bl");
+    pid = chrome.chromeId()!.pid;
+    assert.equal(await chrome.stop(), true);
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    order.length = 0;
+    await chrome.start("bl");
+    pid = chrome.chromeId()!.pid;
+    await chrome.end();
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["SIGTERM"]);
+    assert.deepEqual(lostLines(w), []);
+  } finally { w.close(); }
+});

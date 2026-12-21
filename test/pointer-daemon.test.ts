@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PointerOps, type PlayEnd, type XWorld } from "./live/agent-mode/pointer-ops.ts";
 
-const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-e47dc5e/bridge.json", import.meta.url), "utf8"));
+const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-f53be5b/bridge.json", import.meta.url), "utf8"));
 
 /** The X world of a vector: pointerWorld with the vector's keys, and a record of the reads and the script. */
 function worldOf(v: any) {

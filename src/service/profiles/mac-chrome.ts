@@ -20,6 +20,7 @@ import { chromeOnProfile, type SessionFiles } from "../unit/sessions.ts";
 import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs, windowSwitched } from "../unit/unit.ts";
 import { FolderError, makeProfileFolders, REPO_CHROME, sessionFiles } from "./chrome.ts";
 import { isTravelKey } from "../control.ts";
+import { CLOSE_SHUTDOWN_MS_MAC, closeFirst, type CloseLink } from "../unit/close-all.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 import { ProfileBoxCause } from "./part.ts";
 
@@ -61,6 +62,7 @@ export type MacProfileChromeDeps = {
   findMs?: number;
   /** The profile jobs must get the service's one, which the sweep holds too. */
   sessions?: SessionFiles;
+  closeLink?: () => CloseLink | null;
 };
 
 const plain = (e: unknown) => String((e as Error)?.message ?? e).replace(/[.\s]+$/, "");
@@ -221,7 +223,15 @@ export class MacProfileChrome {
     this.unwatch();
     let stopped = false;
     // The pid leaves the watcher's set only after the Chrome's exit.
-    try { stopped = c ? await this.stopChild(c) : false; } finally { this.d.watcher.stop(); }
+    try {
+      if (c && this.alive(c)) {
+        let link: CloseLink | null = null;
+        try { link = this.d.closeLink?.() ?? null; } catch {}
+        const exited = await closeFirst({ link, alive: () => this.alive(c), helpers: () => chromeOnProfile(this.d.procs, this.paths.profile),
+          who: `profile ${this.key}`, log: this.d.log, clock: this.clock, sleep: this.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS_MAC } : {}) });
+        stopped = exited || (await this.stopChild(c)) || !this.alive(c);
+      }
+    } finally { this.d.watcher.stop(); }
     stopped = (await this.stopOthers()) || stopped;
     this.d.pkg.ended(this.who);
     await this.stopProxy();

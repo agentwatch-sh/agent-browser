@@ -21,7 +21,7 @@ import { ActWorld, ORIGIN } from "./act-fakes.ts";
 import { PassThrough } from "node:stream";
 
 const control = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8"));
-const actV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-e47dc5e/act.json", import.meta.url), "utf8"));
+const actV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-f53be5b/act.json", import.meta.url), "utf8"));
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const rec = (id: string, name: string, o: Record<string, unknown> = {}) => ({ v: 1, id, gen: 1, name, origin: "https://staging.example.com", path: "/login", send_to: ["https://staging.example.com"], repos: null, by: "operator", approved: true,
   state: "usable", added: null, changed: null, sealed: { epk: "AA", iv: "AA", ct: "AA", tag: "AA" }, ...o });

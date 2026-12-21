@@ -45,7 +45,8 @@ import { Mutex } from "./mutex.ts";
 import { realOf, type UnitPaths } from "./paths.ts";
 import type { Procs } from "./procs.ts";
 import { intOf, readRecord, writeJsonDurable, type RecordRead } from "./record.ts";
-import { cleanSessions, markSessions, sessionsLine, sessionsMark } from "./sessions.ts";
+import { chromeOnProfile, cleanSessions, markSessions, sessionsLine, sessionsMark } from "./sessions.ts";
+import { closeFirst, type CloseLink } from "./close-all.ts";
 import { VERSION_RE } from "./versions.ts";
 import { writeXauthority, COOKIE_LEN } from "./xauth.ts";
 
@@ -325,6 +326,7 @@ export type UnitDeps = {
    * runs, or its start runs). Then a stop by use of the main Chrome keeps Xvfb, and releaseXvfb stops nothing.
    */
   xvfbUser?: () => boolean;
+  closeLink?: () => CloseLink | null;
 };
 
 export class ChromeUnit {
@@ -1316,7 +1318,14 @@ export class ChromeUnit {
       const chrome = this.chrome, info = this.chromeInfo, bin = this.chromeBin;
       // No blanket launch while the stop runs (the review's I1): the plan comes back only when the stop keeps Xvfb.
       this.chrome = null; this.chromeInfo = null; this.blanketPlan = null;
-      let stopped = await this.stopChild(chrome, this.chromeMarkers());
+      let stopped = false;
+      if (chrome && this.aliveChild(chrome)) {
+        let link: CloseLink | null = null;
+        try { link = this.d.closeLink?.() ?? null; } catch {}
+        const exited = await closeFirst({ link, alive: () => this.aliveChild(chrome), helpers: () => chromeOnProfile(this.d.procs, this.d.paths.profile),
+          who: "unit", log: this.d.log, clock: this.clock, sleep: this.sleep });
+        stopped = exited || (await this.stopChild(chrome, this.chromeMarkers())) || !this.aliveChild(chrome);
+      }
       if (keep && this.aliveChild(this.xvfb)) {
         if (info && bin) this.blanketPlan = { binary: bin, kind: info.kind, version: info.version };
         this.xvfbBlanketAlone = true;
