@@ -20,7 +20,7 @@ const POLL_MS = 50;
 export type CloseLink = {
   connected(): boolean;
   features(): ReadonlySet<string>;
-  request(op: string, body: Record<string, unknown>, waitMs: number): Promise<unknown>;
+  request(op: string, body: Record<string, unknown>, waitMs: number, o?: { sameConnection?: boolean }): Promise<unknown>;
 };
 
 export type CloseFirst = {
@@ -43,6 +43,15 @@ const why = (e: unknown): string => {
   return typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
 };
 
+/** C4: `listed` false, or `closed` below `windows`, says that the close may have written nothing. */
+function shortOf(a: unknown): string | null {
+  const x = (a ?? {}) as { listed?: unknown; windows?: unknown; closed?: unknown };
+  if (x.listed === false) return "its extension could not list its windows";
+  const n = (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : null);
+  const windows = n(x.windows), closed = n(x.closed);
+  return windows !== null && closed !== null && closed < windows ? `its extension closed ${closed} of its ${windows} windows` : null;
+}
+
 /** True: the Chrome exited by itself, and no signal may follow. It never throws, and leaves no unhandled promise. */
 export async function closeFirst(o: CloseFirst): Promise<boolean> {
   const exited = async () => {
@@ -50,18 +59,19 @@ export async function closeFirst(o: CloseFirst): Promise<boolean> {
     return true;
   };
   if (!o.alive()) return exited();
-  const box: { done: boolean; failed: string | null; opened: boolean } = { done: false, failed: null, opened: false };
+  const box: { done: boolean; failed: string | null; opened: boolean; short: string | null } = { done: false, failed: null, opened: false, short: null };
+  const lostLine = (reason: string) => o.log(`${o.who}: its windows did not close before the stop (${reason}); what its pages wrote in the last seconds (cookies, site data) may be lost`);
   const closed = async () => {
-    // C4: `opened` 1 when the Chrome had no window of the default context, so the receiver opened one to close.
-    const what = box.opened ? "its windows closed (it had none, so its extension opened one first)" : "its windows closed";
-    if (o.alive()) { o.log(`${o.who}: ${what}; its Chrome still runs after the settle time, so the stop signals it`); return false; }
-    o.log(`${o.who}: ${what}, and its Chrome exited by itself`);
-    return exited();
+    const runs = o.alive();
+    if (box.short !== null) lostLine(box.short);
+    else {
+      // C4: `opened` 1 when the Chrome had no window of the default context, so the receiver opened one to close.
+      const what = box.opened ? "its windows closed (it had none, so its extension opened one first)" : "its windows closed";
+      o.log(runs ? `${o.who}: ${what}; its Chrome still runs after the settle time, so the stop signals it` : `${o.who}: ${what}, and its Chrome exited by itself`);
+    }
+    return runs ? false : exited();
   };
-  const lost = (reason: string) => {
-    o.log(`${o.who}: its windows did not close before the stop (${reason}); what its pages wrote in the last seconds (cookies, site data) may be lost`);
-    return false;
-  };
+  const lost = (reason: string) => { lostLine(reason); return false; };
   let up = false, feature = false;
   try { up = o.link?.connected() === true; feature = up && o.link!.features().has(CLOSE_ALL_FEATURE); } catch {}
   if (!up) return lost("its extension is not linked");
@@ -69,8 +79,8 @@ export async function closeFirst(o: CloseFirst): Promise<boolean> {
   const last = o.clock() + (o.totalMs ?? CLOSE_ALL_WAIT_MS + CLOSE_SETTLE_MS);
   const waitMs = Math.max(1, Math.ceil(Math.min(CLOSE_ALL_WAIT_MS, last - o.clock())));
   let sent: Promise<unknown>;
-  try { sent = Promise.resolve(o.link!.request(CLOSE_ALL_OP, {}, waitMs)); } catch (e) { sent = Promise.reject(e); }
-  const req = sent.then((a) => { box.opened = (a as { opened?: unknown } | null)?.opened === 1; }, (e) => { box.failed = why(e); }).finally(() => { box.done = true; });
+  try { sent = Promise.resolve(o.link!.request(CLOSE_ALL_OP, {}, waitMs, { sameConnection: true })); } catch (e) { sent = Promise.reject(e); }
+  const req = sent.then((a) => { box.opened = (a as { opened?: unknown } | null)?.opened === 1; box.short = shortOf(a); }, (e) => { box.failed = why(e); }).finally(() => { box.done = true; });
   // On Linux a headed Chrome exits with its last window, often before the answer comes: its exit ends the wait.
   for (const end = o.clock() + waitMs; !box.done && o.alive() && o.clock() < end;) await Promise.race([req, o.sleep(POLL_MS)]);
   if (!o.alive()) return closed();

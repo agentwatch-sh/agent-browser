@@ -173,11 +173,14 @@ export class NativeLink {
    * wait counted from the send. It resolves with the res's data (an object); it rejects with a ReceiverError: `refused`
    * (ok:false, with the receiver's text), `timeout` (no answer in the wait; a timeout before the last part is written
    * drops the connection), `dropped` (the connection dropped while it ran) or `down` (no connection: nothing went).
+   * `sameConnection`: a request that waits behind another one never goes on a connection that replaced the one of its
+   * ask (C12, the stops: a late close_all would close the windows of a Chrome in use); it gets `down` then.
    */
-  request(op: string, body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>> {
+  request(op: string, body: Record<string, unknown>, waitMs: number, o: { sameConnection?: boolean } = {}): Promise<Record<string, unknown>> {
     for (const k of Object.keys(body)) if (RESERVED.has(k)) return Promise.reject(new Error("a request's body may not use the keys t, id or op"));
-    if (!this.conn) return Promise.reject(new ReceiverError("down", NOT_CONNECTED_TEXT));
-    const run = () => this.requestNow(op, body, waitMs);
+    const asked = this.conn;
+    if (!asked) return Promise.reject(new ReceiverError("down", NOT_CONNECTED_TEXT));
+    const run = () => (o.sameConnection === true && this.conn !== asked ? Promise.reject(new ReceiverError("down", NOT_CONNECTED_TEXT)) : this.requestNow(op, body, waitMs));
     const p = this.mainChain.then(run, run);
     this.mainChain = p.catch(() => {});
     if (op === "import") {

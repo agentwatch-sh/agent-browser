@@ -253,6 +253,30 @@ test("a new connection replaces the old one; the old one's lines are ignored and
   await until(() => r.blocked.length === 1);
 });
 
+test("C12, the stops: a request with sameConnection that waits behind another one never goes on the connection that replaced the one of its ask; without the option it does", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s1 = await r.shim();
+  // The first request holds channel main; the next ones wait behind it.
+  const first = r.link.request("set_scopes", {}, 10_000);
+  await until(() => s1.requests().length === 1);
+  const bound = r.link.request("close_all", {}, 10_000, { sameConnection: true });
+  const plain = r.link.request("ping", {}, 10_000);
+  const s2 = await r.shim({ ...HELLO, version: "0.3.7" });
+  await assert.rejects(first, (e: ReceiverError) => e.kind === "dropped");
+  await assert.rejects(bound, (e: ReceiverError) => e.kind === "down");
+  await until(() => s2.requests().length === 1);
+  assert.deepEqual(s2.requests().map((q) => q.op), ["ping"], "the bound close_all never reached the new connection; the plain request did");
+  assert.deepEqual(s1.requests().map((q) => q.op), ["set_scopes"]);
+  s2.send({ t: "res", id: s2.requests()[0].id, ok: true, data: {} });
+  assert.deepEqual(await plain, {});
+  // On the connection of its ask the option changes nothing.
+  const same = r.link.request("close_all", {}, 10_000, { sameConnection: true });
+  await until(() => s2.requests().length === 2);
+  s2.send({ t: "res", id: s2.requests()[1].id, ok: true, data: { listed: true, windows: 1, closed: 1, opened: 0 } });
+  assert.deepEqual(await same, { listed: true, windows: 1, closed: 1, opened: 0 });
+});
+
 test("a refused peer is closed unread, and the refusals are logged at most once a minute with their count", async (t) => {
   const r = rig(t, { peer: async () => ({ ok: false, reason: WHY.parent }) });
   await r.start();

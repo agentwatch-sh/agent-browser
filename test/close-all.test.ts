@@ -28,8 +28,8 @@ function fakeLink(w: World, order: string[], o: { features?: string[]; up?: bool
   const link: CloseLink = {
     connected: () => o.up ?? true,
     features: () => new Set(o.features ?? ["scopes", CLOSE_ALL_FEATURE]),
-    request: (op, body, ms) => {
-      assert.deepEqual([op, body], [CLOSE_ALL_OP, {}]);
+    request: (op, body, ms, opt) => {
+      assert.deepEqual([op, body, opt], [CLOSE_ALL_OP, {}, { sameConnection: true }], "the close never goes on a connection that replaced the one of its ask");
       order.push(`close_all at ${w.now}`);
       waits.push(ms);
       return o.answer ? o.answer() : Promise.resolve({ windows: 1, closed: 1 });
@@ -151,6 +151,33 @@ test("a Chrome with no window of the default context: the receiver's answer says
     const base = { alive: () => true, who: "profile acme.web", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
     assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: async () => ({ windows: 1, closed: 1, opened: 1 }) }).link }), false);
     assert.deepEqual(w.logs, ["profile acme.web: its windows closed (it had none, so its extension opened one first); its Chrome still runs after the settle time, so the stop signals it"]);
+  } finally { w.close(); }
+});
+
+test("an answer that says the receiver could not list the windows, or closed fewer than it had: the settle time and the signal as after any close, and the line of what may be lost", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    const base = { alive: () => true, who: "profile acme.web", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    for (const [answer, reason] of [
+      [{ listed: false, windows: 0, closed: 0, opened: 0 }, "its extension could not list its windows"],
+      [{ listed: true, windows: 2, closed: 1, opened: 0 }, "its extension closed 1 of its 2 windows"],
+      [{ listed: true, windows: 1, closed: 0, opened: 0 }, "its extension closed 0 of its 1 windows"],
+    ] as const) {
+      w.logs.length = 0;
+      const t0 = w.now;
+      assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: async () => answer }).link }), false, reason);
+      assert.ok(w.now - t0 >= CLOSE_SETTLE_MS && w.now - t0 < CLOSE_SETTLE_MS + 200, `${reason}: the settle time, then the signal`);
+      assert.deepEqual(w.logs, [`profile acme.web: its windows did not close before the stop (${reason}); ${LOST}`]);
+    }
+    w.logs.length = 0;
+    let ticks = 0;
+    const exits = { ...base, alive: () => ++ticks < 6 };
+    assert.equal(await closeFirst({ ...exits, link: fakeLink(w, order, { answer: async () => ({ listed: true, windows: 2, closed: 1, opened: 0 }) }).link }), true, "a Chrome that exits needs no signal");
+    assert.deepEqual(w.logs, [`profile acme.web: its windows did not close before the stop (its extension closed 1 of its 2 windows); ${LOST}`]);
+    w.logs.length = 0;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: async () => ({ listed: true, windows: 2, closed: 2, opened: 0 }) }).link }), false);
+    assert.deepEqual(w.logs, [`profile acme.web: ${SIGNALS}`], "a full close writes no line of a loss");
   } finally { w.close(); }
 });
 
