@@ -12,7 +12,7 @@ import { hostOrNull } from "../src/service/lists/hosts.ts";
 import { ADDRESS_CAP_REASON, ADDRESS_SKIPPED_MANY_TEXT, ADDRESS_SKIPPED_ONE_TEXT, ADDRESSES_DAMAGED_TEXT, MAX_ADDRESSES } from "../src/service/lists/lists.ts";
 import { RECEIVER_ADDRESSES } from "../src/service/lists/scopes.ts";
 import { SCOPES_ADDRESSES_TEXT } from "../src/service/stage1c.ts";
-import { addressesMarked } from "../src/service/control.ts";
+import { addressesMarked, END_WHYS } from "../src/service/control.ts";
 import { checkBoxHosts } from "../src/service/signin/payload.ts";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -5052,8 +5052,20 @@ const CARD_TRAVEL_ALLOW: { old: string; text: string }[] = [
   { old: "The service's own tools are in a `tools/list` only for a request with a local admission while the service has the part that serves each of them (C11),", text: "The service's own tools are in a `tools/list` only for a request with a local admission (and, on a serving Mac, for each remote scope: below) while the service has the part that serves each of them (C11)," },
 ];
 const cardTravelAllow = (t: string) => CARD_TRAVEL_ALLOW.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
-/** A text of the travel item as the card payments through the travel change it. */
-const cardTravelC12 = (t: string) => CARD_TRAVEL_TRAVEL.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+// agentwatch's lead, 2026-12-21: agentwatch sends no `quiet` travel_end; only C12's text still said that it did.
+const TRAVEL_END_QUIET = {
+  old: "The daemon sends `quiet` with `back` for each travel that its service serves (5 minutes before each quiet window: today 09:55Z and 20:25Z, Monday to Friday, on a Mac where the windows apply), and for each travel that its service starts to serve from then until the window opens again: the service has no calendar of them.",
+  text: "The daemon sends no `quiet`: no quiet window of a Mac ends a travel, and the service has no calendar of such windows. The service still takes `quiet`: a `back` with it ends the travel as a `back` with `take_back` does.",
+};
+/** A text of the travel item as the card payments through the travel, and the daemon's end of `quiet`, change it. */
+const cardTravelC12 = (t: string) => [...CARD_TRAVEL_TRAVEL, TRAVEL_END_QUIET].reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("C12's travel_end: the daemon sends no quiet, the service still takes it as a back with take_back, and the old text is gone", () => {
+  assert.ok(says(C12, TRAVEL_END_QUIET.text), "the new text");
+  assert.ok(!says(C12, TRAVEL_END_QUIET.old), "the old text is gone");
+  assert.ok((END_WHYS as readonly string[]).includes("quiet"), "the shape step still takes quiet");
+  assert.doesNotMatch(JSON.stringify(TRAVEL_END_QUIET), BOARD_ID);
+});
 
 test("the card payments through the travel: C12 says each text of CARD_TRAVEL_C12 and CARD_TRAVEL_TRAVEL exactly, each old text is gone, the pins of the design's wire, and no board ID", () => {
   const p = part(C12, CARD_PAY_HEADING);

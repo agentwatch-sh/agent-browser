@@ -523,6 +523,17 @@ test("a failed import sends a new back note; no seal is imported twice", async (
 
 // ---- the ends by the operator, a too large bundle, a failed export ----
 
+test("travel_end back with quiet sends end back with take_back, as a back with take_back does", async () => {
+  const r = rig();
+  try {
+    const travel = idOf(r.start());
+    serving(r, travel);
+    assert.deepEqual(r.t.end({ ...r.req("x", {}), travel, mode: "back", why: "quiet" } as Req), { data: {} });
+    await waitFor(() => r.ended.length === 1, "end back goes");
+    assert.deepEqual(r.ended[0], { travel, mode: "back", reason: "take_back" });
+  } finally { await r.done(); }
+});
+
 test("travel_end back: end back with take_back, and renew answers end true until ready back; a drop by the operator ends the lease at once with end drop and discard", async () => {
   const r = rig();
   try {
