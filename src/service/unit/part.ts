@@ -86,6 +86,7 @@ import type { Owner } from "./owner.ts";
 import type { UnitPaths } from "./paths.ts";
 import type { Procs } from "./procs.ts";
 import { ChromeUnit, configFrom, KIND_GOOGLE, NotOwnerError, StartError, SUPERVISE_MS, type UnitDeps, type UnitEvent } from "./unit.ts";
+import { WRITE_WAIT_STOPS } from "./close-all.ts";
 import { ChromeMover, ChromeUpdater, CHECK_EVERY_MS, FIRST_CHECK_MS, toolsCalm, type Activity } from "./updates.ts";
 import { MAC_VERSION_EVERY_MS, MAC_VERSION_RE, macNewer, type MacApp } from "./mac-chrome.ts";
 import { PACKAGE_FOLDER } from "../package/crx.ts";
@@ -326,6 +327,8 @@ export class UnitPart implements ServicePart {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private wakers = new Set<() => void>();
   private closed = false;
+  /** C12, the stops on a Mac: the count of the urgent stops; one that comes ends the wait of the stop by use before it. */
+  private urgentStops = 0;
   private loops: Promise<void>[] = [];
   // The start and the stop by use (board ab-v16.94.11).
   /** The grace time in minutes (`config`'s `idle_stop_minutes`). */
@@ -798,10 +801,15 @@ export class UnitPart implements ServicePart {
    * Chrome's link: the unit's stop holds its lock, and only microtasks run between its end and the drop.
    */
   private async stopUnit(why: StopWhy, begins?: (xvfbStays: boolean) => void): Promise<boolean> {
+    const waits = WRITE_WAIT_STOPS.has(why);
+    if (!waits) this.urgentStops++;
+    // The last use as the stop begins: a request that waits for the stop's end writes nothing to this Chrome.
+    const urgent = this.urgentStops, since = waits ? this.clock() - this.unusedFor() : null;
+    const last = () => (since === null ? null : { ago: this.clock() - since, what: "its last use" });
     this.beforeStop(why);
     const keep = this.o.keep;
     const before = keep ? async () => { try { await keep.beforeStop(why); } catch {} } : null;
-    try { return await this.unit.stop({ keepXvfb: why === "idle", ...(begins ? { begins } : {}), ...(before ? { before } : {}) }); }
+    try { return await this.unit.stop({ keepXvfb: why === "idle", why, last, cut: () => this.closed || this.urgentStops !== urgent, ...(begins ? { begins } : {}), ...(before ? { before } : {}) }); }
     finally {
       this.linkDown();
       // The watch loop, which ticks the member, waits while a copy runs.

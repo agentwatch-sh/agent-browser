@@ -20,7 +20,7 @@ import { chromeOnProfile, type SessionFiles } from "../unit/sessions.ts";
 import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs, windowSwitched } from "../unit/unit.ts";
 import { FolderError, makeProfileFolders, REPO_CHROME, sessionFiles } from "./chrome.ts";
 import { isTravelKey } from "../control.ts";
-import { CLOSE_SHUTDOWN_MS_MAC, closeFirst, type CloseLink } from "../unit/close-all.ts";
+import { CLOSE_SHUTDOWN_MS_MAC, closeFirst, type CloseLink, type StopWrites } from "../unit/close-all.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 import { ProfileBoxCause } from "./part.ts";
 
@@ -217,7 +217,7 @@ export class MacProfileChrome {
   }
 
   /** The folder stays. True when a Chrome ran. */
-  async stop(why: string): Promise<boolean> {
+  async stop(why: string, w: StopWrites = {}): Promise<boolean> {
     const c = this.child;
     this.child = null;
     this.unwatch();
@@ -228,7 +228,8 @@ export class MacProfileChrome {
         let link: CloseLink | null = null;
         try { link = this.d.closeLink?.() ?? null; } catch {}
         const exited = await closeFirst({ link, alive: () => this.alive(c), helpers: () => chromeOnProfile(this.d.procs, this.paths.profile),
-          who: `profile ${this.key}`, log: this.d.log, clock: this.clock, sleep: this.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS_MAC } : {}) });
+          who: `profile ${this.key}`, log: this.d.log, clock: this.clock, sleep: this.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS_MAC } : {}),
+          mac: { why, last: w.last ?? (() => null), cut: w.cut ?? (() => false) } });
         stopped = exited || (await this.stopChild(c)) || !this.alive(c);
       }
     } finally { this.d.watcher.stop(); }

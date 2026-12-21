@@ -32,6 +32,7 @@ import type { ReceiverPort } from "../receiver.ts";
 import type { AllowlistLine, Root } from "../lists/scopes.ts";
 import type { StopWhy } from "../unit/part.ts";
 import { FAIL_HOLD_TEXT, useFailed } from "../unit/part.ts";
+import { WRITE_WAIT_STOPS } from "../unit/close-all.ts";
 import { BLANKET_NOT_READY, CONTROL_OFF } from "../../relay/endpoint.ts";
 import type { BlanketChrome } from "./chrome.ts";
 import type { BlanketTemplate } from "./template.ts";
@@ -159,6 +160,8 @@ export class BlanketPart implements ServicePart {
   /** The refused count of the blanket link's last answer to set_scopes (0: none). */
   private refusedBy = 0;
   private lastUse = 0;
+  /** C12, the stops on a Mac: the count of the urgent stops; one that comes ends the wait of the stop by use before it. */
+  private urgentStops = 0;
   /** Since when the blanket link is down while the blanket Chrome runs (the watch), or null. */
   private linkDownAt: number | null = null;
   private idleTimer: ReturnType<typeof setInterval> | null = null;
@@ -224,6 +227,7 @@ export class BlanketPart implements ServicePart {
     const t = this.o.template, chrome = this.o.chrome;
     if (!t) return;
     t.setup(async () => {
+      this.urgentStops++;
       this.confirmedFor = null;
       if (this.stateNow === "ready" || this.stateNow === "starting") this.stateNow = "stopped";
       await this.serial(() => chrome.stop().then(() => {})).catch((e) => this.o.log(`blanket: the stop before the set-up failed (${(e as Error).message})`));
@@ -303,11 +307,23 @@ export class BlanketPart implements ServicePart {
    */
   stopFor(why: StopWhy): void {
     const del = why === "stop" || why === "off";
+    const waits = WRITE_WAIT_STOPS.has(why);
+    if (!waits) this.urgentStops++;
+    const urgent = this.urgentStops, since = waits ? this.lastUseAt() : null;
+    const last = () => (since === null ? null : { ago: this.clock() - since, what: "its last use" });
     this.stopsAsked++;
     this.confirmedFor = null;
     if (this.stateNow === "ready" || this.stateNow === "starting") this.stateNow = "stopped";
     const chrome = this.o.chrome;
-    void this.serial(() => (del ? chrome.end() : chrome.stop().then(() => {}))).catch((e) => this.o.log(`blanket: the stop failed (${(e as Error).message})`));
+    void this.serial(() => (del ? chrome.end() : chrome.stop({ why, last, cut: () => this.stopped || this.urgentStops !== urgent }).then(() => {})))
+      .catch((e) => this.o.log(`blanket: the stop failed (${(e as Error).message})`));
+  }
+
+  /** The time of the blanket Chrome's last use on the part's clock (C12, the stops on a Mac). */
+  private lastUseAt(): number {
+    let quiet = Infinity;
+    try { const u = this.o.idle?.use(); if (u) quiet = u.inUse ? 0 : u.quietFor; } catch {}
+    return Math.max(this.lastUse, this.clock() - quiet);
   }
 
   stop(): void { this.stopped = true; if (this.idleTimer) clearInterval(this.idleTimer); this.idleTimer = null; }
@@ -332,6 +348,7 @@ export class BlanketPart implements ServicePart {
     // The scope's MCP sessions of the blanket Chrome end too (C12).
     try { this.o.endMcp?.(scope); } catch {}
     const chrome = this.o.chrome;
+    this.urgentStops++;
     void this.serial(() => chrome.end()).catch((e) => this.o.log(`blanket: the end failed (${(e as Error).message})`));
     try { this.o.removeCopy(scope); } catch {}
   }

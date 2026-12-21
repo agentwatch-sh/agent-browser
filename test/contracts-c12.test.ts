@@ -3673,7 +3673,7 @@ test("board ab-4wh.8: C12 says that a use of the blanket scope starts the unit's
   const blanketPart = read("src/service/blanket/part.ts");
   assert.ok(blanketPart.indexOf("const why = await unit()") < blanketPart.indexOf("await chrome.start(scope)"), "the unit first, then the blanket Chrome");
   const unitPart = read("src/service/unit/part.ts");
-  assert.ok(unitPart.includes("try { return await this.unit.stop({ keepXvfb: why === \"idle\", ...(begins ? { begins } : {}), ...(before ? { before } : {}) }); }"), "only the stop by use keeps Xvfb");
+  assert.ok(unitPart.includes("try { return await this.unit.stop({ keepXvfb: why === \"idle\", why, last, cut: () => this.closed || this.urgentStops !== urgent, ...(begins ? { begins } : {}), ...(before ? { before } : {}) }); }"), "only the stop by use keeps Xvfb");
 });
 
 test("board ab-4wh.24: C12 says that each Chrome's stop by use counts only the use of its own scopes; the service's main use signal reads the main model's traffic and the main Chrome's MCP tool calls, and the blanket Chrome's reads the blanket model's agents' traffic and the blanket scope's MCP tool calls (board ab-4wh.28)", () => {
@@ -3696,7 +3696,7 @@ test("board ab-4wh.25: C12 says each of its three texts of the unit's Xvfb while
     assert.ok(!says(C12, e.old), `C12, ${e.why}: the old text is gone`);
   }
   const unit = read("src/service/unit/unit.ts");
-  const stop = unit.slice(unit.indexOf("async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void; before?: () => Promise<void> } = {}): Promise<boolean> {"));
+  const stop = unit.slice(unit.indexOf("async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void; before?: () => Promise<void>; why?: string } & StopWrites = {}): Promise<boolean> {"));
   assert.ok(stop.indexOf("const keep = o.keepXvfb === true && this.aliveChild(this.xvfb) && this.xvfbUsed();") < stop.indexOf("try { o.begins?.(keep); } catch {}") && stop.indexOf("try { o.begins?.(keep); } catch {}") < stop.indexOf("await this.stopChild(chrome"), "the choice first, under the lock");
   assert.ok(stop.includes("if (keep && this.aliveChild(this.xvfb)) {") && !unit.includes("stays: the blanket Chrome runs on it"), "the stop acts on that choice, with no second line");
   assert.ok(read("src/service/blanket/part.ts").includes("usesXvfb(): boolean { return this.starting !== null || this.o.chrome.running(); }"), "its start runs: a use of Xvfb");
@@ -4874,15 +4874,23 @@ const STOP_CLOSE: { why: string; old: string; text: string }[] = [
     old: "So on Linux the service's stop takes at most 2 s + 7 s = 9 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 7 s = 15 s of the 20 s that launchd",
     text: "So on Linux the service's stop takes at most 2 s + 0.5 s + 7 s = 9.5 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 2 s + 7 s = 17 s of the 20 s that launchd" },
 ];
-/** A text as STOP_CLOSE changed it. */
-const stopCloseNow = (t: string) => STOP_CLOSE.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+// The manager and agentwatch's lead, 2026-12-21 (aw-lead's explicit OK of this text, 2026-12-21): on a Mac the close makes
+// Chrome write no cookies (a Mac Chrome keeps its profile after its last window), so a stop that is not urgent waits for
+// Chrome's commit timer, at most 30 s after a change.
+const MAC_STOP_WAIT = {
+  old: "may be lost. A fail-closed stop of one profile's Chrome stops only that Chrome.",
+  text: "may be lost. On a Mac, a stop that is not urgent also waits after the close until 31 s after the Chrome's last write that the service knows (its last use, or the end of a travel's import into it), at most 31 s: Chrome writes its cookies at most 30 s after a change, and a Mac Chrome keeps its profile after its last window. The stops that wait are a profile's or a travel's stop by idle, cap, program or travel, and the shared profile's and the blanket Chrome's stop by use or for a restart (a new Chrome version or extension, a Chrome with no window); a stop just before the Chrome's folder goes (a program's removal, a travel's end) does not wait. The service's own stop, a fail-closed stop, receiver_missing, the switch-off and the operator's stop do not wait, and each of them ends a wait that runs. A fail-closed stop of one profile's Chrome stops only that Chrome.",
+};
+const macStopWaitNow = (t: string) => flat(t).replace(flat(MAC_STOP_WAIT.old), () => flat(MAC_STOP_WAIT.text));
+/** A text as STOP_CLOSE, then MAC_STOP_WAIT changed it. */
+const stopCloseNow = (t: string) => macStopWaitNow(STOP_CLOSE.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 
 test("C12's stops: the close of every window before a stop's signal, its bounds and its fallback, exactly; the old texts are gone; the values are the code's; no board ID", async () => {
   const c = await import("../src/service/unit/close-all.ts");
   const part = await import("../src/service/profiles/part.ts");
   const unit = await import("../src/service/unit/unit.ts");
   for (const e of STOP_CLOSE) {
-    assert.ok(says(C12, e.text), `${e.why}: the new text`);
+    assert.ok(says(C12, macStopWaitNow(e.text)), `${e.why}: the new text`);
     assert.ok(!says(C12, e.old), `${e.why}: the old text is gone`);
   }
   assert.deepEqual([c.CLOSE_ALL_FEATURE, c.CLOSE_ALL_OP], ["close_all", "close_all"], "the receiver's feature and request");
@@ -4891,6 +4899,24 @@ test("C12's stops: the close of every window before a stop's signal, its bounds 
   assert.equal(part.DISK_KEEP_SHUTDOWN_MS + c.CLOSE_SHUTDOWN_MS + unit.TERM_GRACE_MS + unit.KILL_WAIT_MS, 9_500, "Linux: 9.5 s of the 10 s");
   assert.equal(part.DISK_KEEP_SHUTDOWN_MS_MAC + c.CLOSE_SHUTDOWN_MS_MAC + unit.TERM_GRACE_MS + unit.KILL_WAIT_MS, 17_000, "the Mac: 17 s of the 20 s");
   assert.doesNotMatch(JSON.stringify(STOP_CLOSE), BOARD_ID);
+});
+
+test("C12's stops on a Mac: a stop that is not urgent waits after the close until 31 s after the Chrome's last known write, at most 31 s; the urgent stops do not wait and end a wait; the old text is gone; the values are the code's; no board ID", async () => {
+  const c = await import("../src/service/unit/close-all.ts");
+  assert.ok(says(C12, MAC_STOP_WAIT.text), "the new text");
+  assert.ok(!says(C12, MAC_STOP_WAIT.old), "the old text is gone");
+  assert.equal(c.WRITE_WAIT_MS, 31_000, "the 31 s");
+  assert.deepEqual([...c.WRITE_WAIT_STOPS].sort(), ["cap", "idle", "move", "program", "travel"], "idle, cap, program and travel; the shared profile's and the blanket Chrome's stop by use is idle, and their restart is move");
+  assert.doesNotMatch(JSON.stringify(MAC_STOP_WAIT), BOARD_ID);
+});
+
+test("C12's stops on a Mac: the service's stop before a program's folder goes and the serving box's stop before a travel's folder goes do not wait; the program's end and the way back keep the wait", () => {
+  const svc = read("src/service/service.ts");
+  assert.ok(svc.includes("await registry.has(key)?.stopFor(\"program\", null, { folderGoes: true });\n        await forgetProgram(key);"), "the program's removal");
+  assert.ok(svc.includes("void registry.has(item.key)?.stopFor(\"program\");"), "the program's end, whose folder stays");
+  const serving = read("src/service/travel/serving.ts");
+  assert.ok(serving.includes("if (!(await this.stopChrome(t, { folderGoes: true })) || !this.removeFile(join(this.o.state, TRAVEL_DIR, t.travel))) {"), "the travel's end");
+  assert.equal(serving.split("folderGoes: true").length - 1, 1, "only the travel's end");
 });
 const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 /** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */

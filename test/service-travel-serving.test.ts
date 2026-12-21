@@ -578,6 +578,31 @@ test("the Chrome that a travel's import started quietly (no use, no share of the
   assert.equal(r.registry.has(TRAVEL)!.chromeRunning(), false);
 });
 
+test("C12, the stops on a Mac: the registry's stop of a travel's Chrome waits for its last use; one just before the folder goes (a travel's end) does not wait, and it ends a wait that runs", async (t) => {
+  const r = await rig(t);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  await r.sessions([{ scope: S1, travel: TRAVEL }]);
+  await r.keep(TRAVEL, [S1]);
+  const chromes = r.registry.travelChromes(() => null);
+  assert.equal(await chromes.wake(TRAVEL, { quiet: true }), null, r.logs.join("\n"));
+  const waits = (from: number) => r.logs.slice(from).filter((l) => l.startsWith(`profile ${TRAVEL}: the stop waits `)).length;
+  // A use, then the way back's stop: it waits.
+  assert.equal(await r.serving.ask(S1, BOX), null, r.logs.join("\n"));
+  let from = r.logs.length;
+  await chromes.stop(TRAVEL);
+  assert.deepEqual([waits(from), r.registry.has(TRAVEL)!.chromeRunning()], [1, false], "the stop waited, then the Chrome stopped");
+  // A use, then the stop before the folder goes: no wait.
+  assert.equal(await r.serving.ask(S1, BOX), null, r.logs.join("\n"));
+  from = r.logs.length;
+  await chromes.stop(TRAVEL, { folderGoes: true });
+  assert.deepEqual([waits(from), r.registry.has(TRAVEL)!.chromeRunning()], [0, false], "no wait");
+  // A use, then a stop that waits and, right after it, the stop before the folder goes: the first one waits no more.
+  assert.equal(await r.serving.ask(S1, BOX), null, r.logs.join("\n"));
+  from = r.logs.length;
+  await Promise.all([chromes.stop(TRAVEL), chromes.stop(TRAVEL, { folderGoes: true })]);
+  assert.deepEqual([waits(from), r.registry.has(TRAVEL)!.chromeRunning()], [0, false], "the stop before the folder goes ended the wait");
+});
+
 // ------------------------------------------------------------------ the review's round
 
 test("travelScope: with the serving role each remote scope but a job's is a travel's, whatever its liveness; byRoute never runs the main branch for it", () => {

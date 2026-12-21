@@ -12,6 +12,7 @@ import { travelEventFits, type Answer, type Req } from "../src/service/control.t
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { RECEIVER_REPO_SCOPES, type ProfilePort } from "../src/service/profiles/part.ts";
+import type { LastWrite, StopWrites } from "../src/service/unit/close-all.ts";
 import { Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
 import type { CdpCookie } from "../src/service/profiles/seed.ts";
 import { publicRaw, type RecordFields } from "../src/service/signins/seal.ts";
@@ -85,7 +86,9 @@ class FakeChrome {
     this.runs = true;
     setImmediate(() => { if (this.runs) this.port.hello(); });
   }
-  async stop(why: string) { this.calls.push(`stop ${why}`); const ran = this.runs; this.runs = false; if (this.port.up) this.port.drop(); return ran; }
+  /** The last write that each stop's part gave it (C12, the stops on a Mac), read as the stop began. */
+  readonly writes: (LastWrite | null)[] = [];
+  async stop(why: string, w?: StopWrites) { this.calls.push(`stop ${why}`); this.writes.push(w?.last?.() ?? null); const ran = this.runs; this.runs = false; if (this.port.up) this.port.drop(); return ran; }
 }
 const modelOf = (port: FakePort) => ({ notReady: () => (port.up && port.lines.length ? null : "not ready"), named: () => true });
 
@@ -420,6 +423,9 @@ test("ready back: a quiet import, then travel.json goes, imported back and ended
     assert.equal(r.t.away(A), null);
     assert.equal(r.chromeSeen.at(-1)!.runs, true, "the import ran in a quiet Chrome");
     assert.equal(r.kits.get(A)!.chrome.calls.at(-1), "stop travel");
+    const write = r.kits.get(A)!.chrome.writes.at(-1);
+    assert.equal(write?.what, "the end of a travel's import into it", "the import's end is the write that the stop on a Mac waits for");
+    assert.ok(write!.ago >= 0 && write!.ago < 1_000, `the import ended right before the release: ${write!.ago}`);
     assert.equal(r.events.filter((e) => e.profile === A && e.kind === "ready").length, 0, "no ready of the quiet Chrome");
     const row = r.reg.rows().find((x) => x.key === A)!;
     assert.deepEqual([row.state, (row as any).travel], ["stopped", null]);
@@ -518,6 +524,27 @@ test("a failed import sends a new back note; no seal is imported twice", async (
     assert.equal(s.backNotes.length, 3, "no note after the import");
     // The first seal's parts, asked for after the import, get travel_ended.
     assert.equal(refusal(await r.t.take(r.req("ready", { travel: travel, dir: "back", seal: 1, count: 1 }))).code, "travel_ended");
+  } finally { await r.done(); }
+});
+
+test("C12, the stops on a Mac: an import at the origin that fails in its middle still marks its end as a write, so the quiet Chrome's stop waits for it", async () => {
+  const r = rig();
+  try {
+    const { s } = await wentOut(r);
+    const real = r.options().chrome;
+    const broken = (k: string) => {
+      const c = real(k)!;
+      return { ...c, call: async () => { throw new Error("the fake chrome fails"); }, port: { ...c.port, request: async () => { throw new Error("the fake receiver fails"); } } };
+    };
+    r.make({ chrome: broken as never });
+    r.t.restore();
+    r.t.connected();
+    await waitFor(() => s.backNotes.length === 2, "a note after the restart");
+    await s.backSender.note(s.backNotes[1]);
+    await waitFor(() => s.backNotes.length === 3, "a new note after the failed import");
+    assert.ok(r.logs.includes(`travel origin: the import of the profile ${A} failed (Error)`), r.logs.filter((l) => l.includes("import")).join("\n"));
+    assert.equal(r.kits.get(A)!.chrome.calls.at(-1), "stop travel");
+    assert.equal(r.kits.get(A)!.chrome.writes.at(-1)?.what, "the end of a travel's import into it", "the failed import's end is a write");
   } finally { await r.done(); }
 });
 

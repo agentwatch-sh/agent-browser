@@ -1277,7 +1277,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       stop: async (key, scope) => {
         const k = registry.has(key) ? profileKits.get(key) : undefined;
         if (k && scope !== null) try { k.link.port.endScope(scope); } catch (e) { o.log(`programs: end_scope of the profile ${key} failed (${errorKind(e)})`); }
-        await registry.has(key)?.stopFor("program");
+        await registry.has(key)?.stopFor("program", null, { folderGoes: true });
         await forgetProgram(key);
       },
       changed: () => repoPart?.programsChanged(),

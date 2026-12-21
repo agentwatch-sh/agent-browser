@@ -46,7 +46,7 @@ import { realOf, type UnitPaths } from "./paths.ts";
 import type { Procs } from "./procs.ts";
 import { intOf, readRecord, writeJsonDurable, type RecordRead } from "./record.ts";
 import { chromeOnProfile, cleanSessions, markSessions, sessionsLine, sessionsMark } from "./sessions.ts";
-import { closeFirst, type CloseLink } from "./close-all.ts";
+import { closeFirst, type CloseLink, type StopWrites } from "./close-all.ts";
 import { VERSION_RE } from "./versions.ts";
 import { writeXauthority, COOKIE_LEN } from "./xauth.ts";
 
@@ -1306,7 +1306,7 @@ export class ChromeUnit {
    * lock, and the blanket Chrome's next start runs the stopped Chrome's binary on it. `begins` gets that choice there,
    * before anything stops (board ab-4wh.25). A blanket start that comes later waits for the lock in startForBlanket.
    */
-  async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void; before?: () => Promise<void> } = {}): Promise<boolean> {
+  async stop(o: { keepXvfb?: boolean; begins?: (xvfbStays: boolean) => void; before?: () => Promise<void>; why?: string } & StopWrites = {}): Promise<boolean> {
     this.stops++;
     return this.lock.run(async () => {
       // C12, the shared profile's write: under the lock, so no start comes between it and this stop.
@@ -1323,7 +1323,8 @@ export class ChromeUnit {
         let link: CloseLink | null = null;
         try { link = this.d.closeLink?.() ?? null; } catch {}
         const exited = await closeFirst({ link, alive: () => this.aliveChild(chrome), helpers: () => chromeOnProfile(this.d.procs, this.d.paths.profile),
-          who: "unit", log: this.d.log, clock: this.clock, sleep: this.sleep });
+          who: "unit", log: this.d.log, clock: this.clock, sleep: this.sleep,
+          ...(this.d.mac && o.why ? { mac: { why: o.why, last: o.last ?? (() => null), cut: () => this.halted || (o.cut?.() ?? false) } } : {}) });
         stopped = exited || (await this.stopChild(chrome, this.chromeMarkers())) || !this.aliveChild(chrome);
       }
       if (keep && this.aliveChild(this.xvfb)) {

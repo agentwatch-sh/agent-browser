@@ -147,7 +147,9 @@ the act. (Board ab-v16.9.3 removed the
 harnesses of the CDP proxy and of the agent Chrome that agent-browser started itself: `takeover/`, `background-tabs/`,
 `anti-detect/mac.ts` and its parts, `sheets.ts`, `blank-origin.ts`, `click-download.ts` and `shot-full-size-default.ts`.)
 The Mac helper tab probe (`mac-helper-tab-probe/probe.ts`) starts its own Google Chrome on the Mac's screen, with no
-Xvfb; on Linux its dry run starts no browser.
+Xvfb; on Linux its dry run starts no browser. The Mac close-wait check (`close-wait-mac/harness.ts`) starts its own
+instances of Google Chrome (its template's and its repo profile's) with no Xvfb, and has no Linux twin: its test runs
+its pure parts only.
 Before it connects, ends scopes or restarts a relay, the external mode compares CONTROL status's socket with RELAY_SOCK using realpathSync.
 The run exits 2 for different paths, missing files or socket fields, invalid JSON, a failed status or a status timeout.
 
@@ -1385,6 +1387,21 @@ the end (the blanket folder and the proxy go, the template stays) and the servic
 that it started, by pid and start time, and removes its temp folder; the `--state` folder stays until the manager
 deletes it. It takes a `--state` folder only when it is new or empty, or holds the check's own mark file from an
 earlier run, and never the folders of agentwatch's agent browser. On another system it exits at once with `the Mac only`.
+
+## The Mac close-wait check
+
+`close-wait-mac/harness.ts` (`parts.ts` holds the pure parts; C12, the stops on a Mac) is one short unattended run on
+the Mac with Google Chrome, after the change that makes a stop that is not urgent wait until 31 s after the Chrome's
+last known write: `node test/live/close-wait-mac/harness.ts run`. It runs the service's real stop path (a repo
+profile's ProfilePart over the real Mac kit, `profiles/mac-kit.ts`, with the pinned receiver) on a new temp state
+folder. With no operator for the agent template's Load unpacked, it makes the template by CDP on its own temp profile
+(Extensions.loadUnpacked, then developer mode and the incognito allow through chrome://extensions) and exits 3 with
+`template-refused` when the template's files do not hold the load as the service needs it. Its page comes from a SOCKS5
+stand-in of the profile's address proxy that serves only close-wait.test. Case `idle`: a cookie and a localStorage
+value, an idle stop 1.5 s later that must wait about 30 s, and the next start must read both. Case `stop`: the same
+with the operator's stop, which must not wait (its cookie is expected lost). One line per case; exit 0 when both pass.
+It stops each process whose arguments hold its temp folder's path and removes the folder. On another system it exits 2.
+`test/close-wait-mac-harness.test.ts` (in `npm test`) tests the pure parts.
 
 ## The Mac helper tab probe
 

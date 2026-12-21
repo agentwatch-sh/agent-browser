@@ -268,6 +268,9 @@ export class Profiles {
   /** The end of the work of `key`'s start with no use (ProfilePart.release). */
   release(key: string): Promise<void> { return this.parts.get(key)?.release() ?? Promise.resolve(); }
 
+  /** The end of a travel's import into `key`'s Chrome (ProfilePart.wrote). */
+  wrote(key: string): void { this.parts.get(key)?.wrote(); }
+
   /**
    * A new cap (C12: a whole number from 1 to 64; another value changes nothing): a lower one stops the running profiles
    * with no use, the oldest last use first, until their count is at it.
@@ -368,7 +371,8 @@ export class Profiles {
         if (r === null && !w.quiet && this.parts.get(travel)?.ready() !== true) return SERVING_TEXT.gettingReady;
         return r === null || typeof r === "string" ? r : r.text;
       },
-      stop: (travel) => this.parts.get(travel)?.stopFor("travel") ?? Promise.resolve(),
+      stop: (travel, o) => this.parts.get(travel)?.stopFor("travel", null, o ?? {}) ?? Promise.resolve(),
+      wrote: (travel) => this.wrote(travel),
       pid: (travel) => this.parts.get(travel)?.chromePid() ?? null,
       quietFor: (travel) => this.parts.get(travel)?.quietFor() ?? Infinity,
       chrome: (travel) => (this.parts.get(travel)?.chromeRunning() ? chrome(travel) : null),
