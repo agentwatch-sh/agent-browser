@@ -53,13 +53,13 @@ function copyIn(tools: string, version = "158.0.7100.1-1") {
 // ------------------------------------------------------------------ the pins and the shipped files
 
 test("the pins name the CRX of the pinned commit: its SHA-256, its size, its file list, its header ID and its manifest key's ID, version 0.3.33", () => {
-  assert.equal(CHROME_EXTENSION_COMMIT, "4f0a3dbfabcbd1e0bdaaabe93211bf3b6ef7b558");
-  assert.equal(AGENT_CRX_SHA256, "6e5fcd977e20224334234651589d0d3dca0ec44e7e3c02d880c9a2e2d2eb3f9b");
+  assert.equal(CHROME_EXTENSION_COMMIT, "460990d159f614c54946fe5c81e43fea5645b9ba");
+  assert.equal(AGENT_CRX_SHA256, "1ba36caf5727704b6d36268a99791ea40883693f96ca7ec99185229b4e5370a8");
   assert.equal(AGENT_VERSION, "0.3.33");
   assert.equal(sha(REAL), AGENT_CRX_SHA256);
-  assert.equal(REAL.length, 127872);
+  assert.equal(REAL.length, 128402);
   assert.equal(crxManifest(REAL).version, "0.3.33");
-  // The ZIP of chrome-extension 4f0a3db:release/agent.crx has 34 entries: these 32 files (the names of b31ed4b and
+  // The ZIP of chrome-extension 460990d:release/agent.crx has 34 entries: these 32 files (the names of b31ed4b and
   // close-all.js) and the folder entries lib/ and rules/.
   assert.deepEqual([...crxFiles(REAL).keys()].sort(), [
     "act.js", "allowlist.js", "attach.js", "bridge.js", "close-all.js", "dnr.js", "exporter.js", "fetch-window.js", "guard.js", "hold.js", "importer.js", "job-window.js",
@@ -321,7 +321,7 @@ test("the sender package: the sender's ID, the operator manifest's version, and 
   assert.equal(s.id, SENDER_ID);
   assert.equal(s.version, "0.2.5");
   assert.equal(s.package.name, "agentwatch-sender-0.2.5.zip");
-  // The sender 0.2.5 of e47dc5e (the same files at 4f0a3db): the sync of shared/domains.js changed lib/domains.js, and manifest.json has the version;
+  // The sender 0.2.5 of e47dc5e (the same files at 460990d): the sync of shared/domains.js changed lib/domains.js, and manifest.json has the version;
   // the popup of the sender 0.2.4 of a4f8859 stays (popup.html, popup.css, popup.js), send.js stays as in the sender
   // 0.2.3 of cf1e588, the page reader stays in lib/ (since the sender 0.2.2 of cc3705c), and no file came or went.
   assert.deepEqual(["popup.html", "popup.css", "popup.js", "send.js", "manifest.json", "lib/read-page.js", "read-page.js", "lib/domains.js"].map((f) => OPERATOR_BLOBS[f]),

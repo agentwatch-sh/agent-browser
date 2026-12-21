@@ -15,7 +15,8 @@ import { fileURLToPath } from "node:url";
  * The head of chrome-extension's branch receiver-close-every-window-before-a-stop: receiver 0.3.33 (the sender stays
  * 0.2.5: operator/ and shared/ are the same as at e47dc5e). Its hello has the feature `close_all` (C4, the close before a
  * stop): the request `close_all` of channel main closes every window of the Chrome, normal and incognito, with no window
- * rule, and answers within 2 s; once the last window closes, Chrome writes its last batch of cookie and site-data changes,
+ * rule, and answers within 2 s; a Chrome with no window of the default context (a start with `--no-startup-window`) gets
+ * one first (minimized on a Mac, best effort). Once the last window closes, Chrome writes its last batch of cookie and site-data changes,
  * which a SIGTERM drops (C12, the stops). Only agent-browser's service sends it, and only to a receiver with the
  * feature. It also holds the merge commit of chrome-extension PR #77: receiver 0.3.32 and the sender 0.2.5. Its hello has the feature
  * `addresses` (C4, the IP addresses of a list): set_scopes takes an optional top-level `addresses`, scope -> the canonical
@@ -121,7 +122,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "4f0a3dbfabcbd1e0bdaaabe93211bf3b6ef7b558";
+export const CHROME_EXTENSION_COMMIT = "460990d159f614c54946fe5c81e43fea5645b9ba";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -129,7 +130,7 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "6e5fcd977e20224334234651589d0d3dca0ec44e7e3c02d880c9a2e2d2eb3f9b";
+export const AGENT_CRX_SHA256 = "1ba36caf5727704b6d36268a99791ea40883693f96ca7ec99185229b4e5370a8";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
 export const AGENT_VERSION = "0.3.33";
 /**
