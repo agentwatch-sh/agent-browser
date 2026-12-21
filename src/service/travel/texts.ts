@@ -38,6 +38,7 @@ const otherCode = (code: string) => `its own box refused the move (${code})`;
 export const SERVING_TEXT = {
   retryAfterSeconds: 60,
   gettingReady: "The agent browser is getting ready: this repo's browser state travels to this box now; try again in a minute.",
+  goingBack: "The agent browser is moving this repo's browser state back to its own box now; try again in a minute.",
   sharedMode: "The agent browser of this box takes no travel: its repos have no own browsers.",
   inUse, away, stopped, unreachable, tooOld, moved, otherCode,
   why: WHY,

@@ -469,6 +469,7 @@ test("the idle way back runs also while a remote item names the travel, and that
   r.og.holdBack = true;
   await r.t.tick();
   await waitFor(() => r.row().state === "returning" && r.kinds().includes("ready"), "the idle way back while the item names the travel");
+  assert.deepEqual(await r.t.ask(SCOPE1, ORIGIN_BOX), { text: SERVING_TEXT.goingBack, retryAfter: 60 }, "a call while it returns: try again");
   r.og.holdBack = false;
   r.backReceiver.ready(1, 1);
   await waitFor(() => !existsSync(r.dir()), "imported back deletes the folder");

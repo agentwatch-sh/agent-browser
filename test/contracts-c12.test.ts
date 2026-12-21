@@ -5060,7 +5060,7 @@ const TRAVEL_END_QUIET = {
 // agentwatch's lead, 2026-12-21: an open but idle session of another box held a travel away for hours.
 const TRAVEL_IDLE_NAMED = {
   old: "and when no `remote` item names it and its Chrome had no use for the smaller `idle_stop_minutes` of the two boxes.",
-  text: "and when its Chrome had no use for the smaller `idle_stop_minutes` of the two boxes, also while a `remote` item names it: that item's next call after the way back starts a new travel.",
+  text: "and when its Chrome had no use for the smaller `idle_stop_minutes` of the two boxes, also while a `remote` item names it: when its folder goes, that item's next call starts a new travel (C11, the travel).",
 };
 /** A text of the travel item as the card payments through the travel, the daemon's end of `quiet` and the idle way back change it. */
 const cardTravelC12 = (t: string) => [...CARD_TRAVEL_TRAVEL, TRAVEL_END_QUIET, TRAVEL_IDLE_NAMED].reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));

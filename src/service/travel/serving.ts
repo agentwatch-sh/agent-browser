@@ -307,7 +307,7 @@ export class ServingTravels implements TravelRole {
   private byScope(scope: string): Serving | null { return this.live.get(this.travelOf(scope) ?? "") ?? null; }
 
   private async use(t: Serving): Promise<Asked> {
-    if (t.state === "returning") return refuse(SERVING_TEXT.refused("travel_ended"));
+    if (t.state === "returning") return refuse(SERVING_TEXT.goingBack);
     if (t.state !== "live") return refuse(SERVING_TEXT.gettingReady);
     const why = await this.o.chromes.wake(t.travel, { quiet: false });
     if (why !== null) return refuse(why);
