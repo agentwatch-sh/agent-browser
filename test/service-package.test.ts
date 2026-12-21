@@ -53,13 +53,13 @@ function copyIn(tools: string, version = "158.0.7100.1-1") {
 // ------------------------------------------------------------------ the pins and the shipped files
 
 test("the pins name the CRX of the pinned commit: its SHA-256, its size, its file list, its header ID and its manifest key's ID, version 0.3.33", () => {
-  assert.equal(CHROME_EXTENSION_COMMIT, "4736e727443b72254583c0492c797938193143b4");
+  assert.equal(CHROME_EXTENSION_COMMIT, "f53be5b9bc8da393ea626971d61726e8dc54d321");
   assert.equal(AGENT_CRX_SHA256, "48f0e89e04b4ce644791591413f9f5d0a0bb3aa93d6d0d5d25dba19dd94a20f8");
   assert.equal(AGENT_VERSION, "0.3.33");
   assert.equal(sha(REAL), AGENT_CRX_SHA256);
   assert.equal(REAL.length, 128634);
   assert.equal(crxManifest(REAL).version, "0.3.33");
-  // The ZIP of chrome-extension 4736e72:release/agent.crx has 34 entries: these 32 files (the names of b31ed4b and
+  // The ZIP of chrome-extension f53be5b:release/agent.crx has 34 entries: these 32 files (the names of b31ed4b and
   // close-all.js) and the folder entries lib/ and rules/.
   assert.deepEqual([...crxFiles(REAL).keys()].sort(), [
     "act.js", "allowlist.js", "attach.js", "bridge.js", "close-all.js", "dnr.js", "exporter.js", "fetch-window.js", "guard.js", "hold.js", "importer.js", "job-window.js",
@@ -93,7 +93,7 @@ test("the pinned receiver's hello has export_storage, travel_scopes, job, self_r
   assert.ok(files.has("exporter.js"), "the storage export's file");
   assert.ok(files.has("job-window.js"), "the job window's file");
   assert.ok(files.has("session-cookies.js"), "the session cookies' file");
-  const copied = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-4f0a3db/hello.json", import.meta.url), "utf8"));
+  const copied = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-f53be5b/hello.json", import.meta.url), "utf8"));
   assert.deepEqual(copied.hello.features, features, "the copied hello");
 });
 
@@ -321,7 +321,7 @@ test("the sender package: the sender's ID, the operator manifest's version, and 
   assert.equal(s.id, SENDER_ID);
   assert.equal(s.version, "0.2.5");
   assert.equal(s.package.name, "agentwatch-sender-0.2.5.zip");
-  // The sender 0.2.5 of e47dc5e (the same files at 4736e72): the sync of shared/domains.js changed lib/domains.js, and manifest.json has the version;
+  // The sender 0.2.5 of e47dc5e (the same files at f53be5b): the sync of shared/domains.js changed lib/domains.js, and manifest.json has the version;
   // the popup of the sender 0.2.4 of a4f8859 stays (popup.html, popup.css, popup.js), send.js stays as in the sender
   // 0.2.3 of cf1e588, the page reader stays in lib/ (since the sender 0.2.2 of cc3705c), and no file came or went.
   assert.deepEqual(["popup.html", "popup.css", "popup.js", "send.js", "manifest.json", "lib/read-page.js", "read-page.js", "lib/domains.js"].map((f) => OPERATOR_BLOBS[f]),

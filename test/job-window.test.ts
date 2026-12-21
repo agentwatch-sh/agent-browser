@@ -885,7 +885,7 @@ test("C11, the switches on the Mac: an agent's window of the relay carries the b
 });
 
 /** The receiver's vector of the job window at receiver 0.3.32 (chrome-extension's test/vectors/job.json, copied at e47dc5e). */
-const RECEIVER_JOB = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-4f0a3db/job.json", import.meta.url), "utf8"));
+const RECEIVER_JOB = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-f53be5b/job.json", import.meta.url), "utf8"));
 
 test("C10's answer of a job window on a Mac that did not end minimized: one constant, the receiver's exact text in its vector", () => {
   assert.equal(RECEIVER_JOB.macNotMinimized.res.error, JOB_NOT_MINIMIZED);

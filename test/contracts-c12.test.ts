@@ -1246,7 +1246,7 @@ test("C12 states the address entries of a list: the file's key, list_set's routi
     "The copy of a scope that gets addresses (the address entries, below) has `\"addresses\":[<address>...]` beside `allow` while its list holds one, also with no receiver of the feature `addresses`.",
     "A service of a version before the address entries reads such a list file as its hosts, and its next write of the list file drops `addresses`: the list gets narrower, never wider.",
   ]);
-  const addressesV = JSON.parse(read("test/vectors/chrome-extension-4f0a3db/addresses.json"));
+  const addressesV = JSON.parse(read("test/vectors/chrome-extension-f53be5b/addresses.json"));
   assert.deepEqual([addressesV.cap, addressesV.capReason], [MAX_ADDRESSES, ADDRESS_CAP_REASON], "the cap of the shared vectors");
   assert.equal(RECEIVER_ADDRESSES, "addresses", "the receiver's feature that C12 names");
   sayAll(P, [

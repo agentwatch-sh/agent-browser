@@ -12,7 +12,7 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The head of chrome-extension's branch receiver-close-every-window-before-a-stop: receiver 0.3.33 (the sender stays
+ * The merge commit of chrome-extension PR #78: receiver 0.3.33 (the sender stays
  * 0.2.5: operator/ and shared/ are the same as at e47dc5e). Its hello has the feature `close_all` (C4, the close before a
  * stop): the request `close_all` of channel main closes every window of the Chrome, normal and incognito, with no window
  * rule, and answers within 2 s; a Chrome with no window of the default context (a start with `--no-startup-window`) gets
@@ -122,7 +122,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "4736e727443b72254583c0492c797938193143b4";
+export const CHROME_EXTENSION_COMMIT = "f53be5b9bc8da393ea626971d61726e8dc54d321";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */

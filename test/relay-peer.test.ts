@@ -27,8 +27,8 @@ import { FakeReceiver, harness, leaseAnswer, leaseOption, plain, raw, transportO
 import { tempDir } from "./temp-dirs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const scopesV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-4f0a3db/scopes.json", import.meta.url), "utf8"));
-const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-4f0a3db/bridge.json", import.meta.url), "utf8"));
+const scopesV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-f53be5b/scopes.json", import.meta.url), "utf8"));
+const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-f53be5b/bridge.json", import.meta.url), "utf8"));
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const answer = (id: string) => [...endpointV.upgradeAnswers, ...endpointV.blanketAnswers].find((a: any) => a.id === id);
