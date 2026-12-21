@@ -35,13 +35,13 @@
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { parsePs } from "../../../src/agent.ts";
 import { selfTest } from "../../../src/relay/peer.ts";
 import { SharedPackageFolder } from "../../../src/service/blanket/package-folder.ts";
-import { BlanketTemplate, checkLoad } from "../../../src/service/blanket/template.ts";
+import { BlanketTemplate, checkLoad, COMPONENT_LOCATIONS } from "../../../src/service/blanket/template.ts";
 import { BIN } from "../../../src/service/link/manifest.ts";
 import { loadMacLib, MacProcs } from "../../../src/service/mac.ts";
 import { agentPackageDiffers } from "../../../src/service/package/crx.ts";
@@ -51,7 +51,7 @@ import { ProfilePart } from "../../../src/service/profiles/part.ts";
 import { BLANKET_PACKAGE_FOLDER, macStart } from "../../../src/service/unit/mac-chrome.ts";
 import type { SessionFiles } from "../../../src/service/unit/sessions.ts";
 import { DEFAULT_CONFIG, macChromeArgs } from "../../../src/service/unit/unit.ts";
-import { CASES, KEY, LIMIT_MS, PAGE_MS, START_MS, USE_TO_STOP_MS, pageServer, splitFrames, verdict, waitedOf, type CaseResult } from "./parts.ts";
+import { CASES, KEY, LIMIT_MS, PAGE_MS, START_MS, USE_TO_STOP_MS, otherExtensions, pageServer, splitFrames, verdict, waitedOf, type CaseResult } from "./parts.ts";
 
 const say = (text: string) => process.stdout.write(`close-wait-mac: ${text}\n`);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -144,7 +144,11 @@ async function makeTemplate(template: BlanketTemplate, binary: string, pkg: Shar
   mkdirSync(join(template.profile, "Default"), { recursive: true, mode: 0o700 });
   writeFileSync(join(template.profile, "Default", "Preferences"), JSON.stringify({ extensions: { ui: { developer_mode: true } } }), { mode: 0o600 });
   pkg.beforeStart("the check's template");
-  const args = [...macChromeArgs(template.profile, DEFAULT_CONFIG, 1280, 900, [], { quiet: true }), "--remote-debugging-pipe", "--enable-unsafe-extension-debugging"];
+  // The Mac Studio, 2026-12-21: with network and no proxy this template held another extension (`other`, which checkLoad
+  // refuses); the suspect is an extension that Chrome downloads into a new profile (its default apps, a machine-wide or
+  // policy list). The service's own set-up runs behind a proxy; here a closed port stands in for it, so no download comes.
+  const args = [...macChromeArgs(template.profile, DEFAULT_CONFIG, 1280, 900, [], { quiet: true }), "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+    "--disable-default-apps", "--proxy-server=socks5://127.0.0.1:9"];
   const chrome = spawn(binary, args, { cwd: dir, detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env });
   children.push(chrome);
   chrome.on("error", () => {});
@@ -183,7 +187,18 @@ async function makeTemplate(template: BlanketTemplate, binary: string, pkg: Shar
   }
   template.refresh();
   const load = checkLoad(template.profile, template.packageFolder);
-  return load.ok ? null : `the template's files do not hold the load as the service needs it (${load.why}${"reasons" in load && load.reasons ? `: ${load.reasons.join(",")}` : ""})`;
+  if (load.ok) return null;
+  const files = prefsOf(template.profile);
+  const others = load.why !== "other" ? "" : files.length < 2 ? ": a preference file is unreadable" : `: ${otherExtensions(files, RECEIVER_ID, COMPONENT_LOCATIONS).join("; ") || "none listed"}`;
+  return `the template's files do not hold the load as the service needs it (${load.why}${"reasons" in load && load.reasons ? `: ${load.reasons.join(",")}` : ""}${others})`;
+}
+
+function prefsOf(profile: string): unknown[] {
+  const out: unknown[] = [];
+  for (const name of ["Secure Preferences", "Preferences"]) {
+    try { out.push(JSON.parse(readFileSync(join(profile, "Default", name), "utf8"))); } catch {}
+  }
+  return out;
 }
 
 async function main(): Promise<number> {
