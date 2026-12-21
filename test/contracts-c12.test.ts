@@ -4874,11 +4874,12 @@ const STOP_CLOSE: { why: string; old: string; text: string }[] = [
     old: "So on Linux the service's stop takes at most 2 s + 7 s = 9 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 7 s = 15 s of the 20 s that launchd",
     text: "So on Linux the service's stop takes at most 2 s + 0.5 s + 7 s = 9.5 s of the 10 s that its unit gives it (`TimeoutStopSec=10`), and on the Mac at most 8 s + 2 s + 7 s = 17 s of the 20 s that launchd" },
 ];
-// The manager and agentwatch's lead, 2026-12-21: on a Mac the close makes Chrome write no cookies (a Mac Chrome keeps its
-// profile after its last window), so a stop that is not urgent waits for Chrome's commit timer, at most 30 s after a change.
+// The manager and agentwatch's lead, 2026-12-21 (aw-lead's explicit OK of this text, 2026-12-21): on a Mac the close makes
+// Chrome write no cookies (a Mac Chrome keeps its profile after its last window), so a stop that is not urgent waits for
+// Chrome's commit timer, at most 30 s after a change.
 const MAC_STOP_WAIT = {
   old: "may be lost. A fail-closed stop of one profile's Chrome stops only that Chrome.",
-  text: "may be lost. On a Mac, a stop of a profile's or a travel's Chrome by idle, cap, program or travel, and the shared profile's and the blanket Chrome's stop by use, also wait after the close until 31 s after the Chrome's last write that the service knows (its last use, or the end of a travel's import into it), at most 31 s: Chrome writes its cookies at most 30 s after a change, and a Mac Chrome keeps its profile after its last window; the service's own stop, a fail-closed stop, receiver_missing, the switch-off and the operator's stop do not wait, and each of them ends a wait that runs. A fail-closed stop of one profile's Chrome stops only that Chrome.",
+  text: "may be lost. On a Mac, a stop that is not urgent also waits after the close until 31 s after the Chrome's last write that the service knows (its last use, or the end of a travel's import into it), at most 31 s: Chrome writes its cookies at most 30 s after a change, and a Mac Chrome keeps its profile after its last window. The stops that wait are a profile's or a travel's stop by idle, cap, program or travel, and the shared profile's and the blanket Chrome's stop by use or for a restart (a new Chrome version or extension, a Chrome with no window); a stop just before the Chrome's folder goes (a program's removal, a travel's end) does not wait. The service's own stop, a fail-closed stop, receiver_missing, the switch-off and the operator's stop do not wait, and each of them ends a wait that runs. A fail-closed stop of one profile's Chrome stops only that Chrome.",
 };
 const macStopWaitNow = (t: string) => flat(t).replace(flat(MAC_STOP_WAIT.old), () => flat(MAC_STOP_WAIT.text));
 /** A text as STOP_CLOSE, then MAC_STOP_WAIT changed it. */
