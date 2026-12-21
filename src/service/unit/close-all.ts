@@ -50,9 +50,12 @@ export async function closeFirst(o: CloseFirst): Promise<boolean> {
     return true;
   };
   if (!o.alive()) return exited();
+  const box: { done: boolean; failed: string | null; opened: boolean } = { done: false, failed: null, opened: false };
   const closed = async () => {
-    if (o.alive()) { o.log(`${o.who}: its windows closed; its Chrome still runs after the settle time, so the stop signals it`); return false; }
-    o.log(`${o.who}: its windows closed, and its Chrome exited by itself`);
+    // C4: `opened` 1 when the Chrome had no window of the default context, so the receiver opened one to close.
+    const what = box.opened ? "its windows closed (it had none, so its extension opened one first)" : "its windows closed";
+    if (o.alive()) { o.log(`${o.who}: ${what}; its Chrome still runs after the settle time, so the stop signals it`); return false; }
+    o.log(`${o.who}: ${what}, and its Chrome exited by itself`);
     return exited();
   };
   const lost = (reason: string) => {
@@ -65,10 +68,9 @@ export async function closeFirst(o: CloseFirst): Promise<boolean> {
   if (!feature) return lost("its extension has no close_all");
   const last = o.clock() + (o.totalMs ?? CLOSE_ALL_WAIT_MS + CLOSE_SETTLE_MS);
   const waitMs = Math.max(1, Math.ceil(Math.min(CLOSE_ALL_WAIT_MS, last - o.clock())));
-  const box: { done: boolean; failed: string | null } = { done: false, failed: null };
   let sent: Promise<unknown>;
   try { sent = Promise.resolve(o.link!.request(CLOSE_ALL_OP, {}, waitMs)); } catch (e) { sent = Promise.reject(e); }
-  const req = sent.then(() => {}, (e) => { box.failed = why(e); }).finally(() => { box.done = true; });
+  const req = sent.then((a) => { box.opened = (a as { opened?: unknown } | null)?.opened === 1; }, (e) => { box.failed = why(e); }).finally(() => { box.done = true; });
   // On Linux a headed Chrome exits with its last window, often before the answer comes: its exit ends the wait.
   for (const end = o.clock() + waitMs; !box.done && o.alive() && o.clock() < end;) await Promise.race([req, o.sleep(POLL_MS)]);
   if (!o.alive()) return closed();

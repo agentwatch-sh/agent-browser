@@ -144,6 +144,16 @@ test("a profile's stop with the receiver's close_all: the close goes before any 
   } finally { r.w.close(); }
 });
 
+test("a Chrome with no window of the default context: the receiver's answer says it opened one first, and the log says so", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    const base = { alive: () => true, who: "profile acme.web", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: async () => ({ windows: 1, closed: 1, opened: 1 }) }).link }), false);
+    assert.deepEqual(w.logs, ["profile acme.web: its windows closed (it had none, so its extension opened one first); its Chrome still runs after the settle time, so the stop signals it"]);
+  } finally { w.close(); }
+});
+
 test("a profile's stop with close_all and a Chrome that stays alive (a Mac's, a headless one): SIGTERM after the settle time", async () => {
   const r = profileRig("acme.web", { closeLink: () => link });
   const order = r.order;
