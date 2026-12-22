@@ -1,11 +1,12 @@
-// The pure parts of the Mac close-wait check (test/live/close-wait-mac/parts.ts) on Linux: the SOCKS5 stand-in and its
-// page server, the pipe's frames, the parse of the service's wait line (from closeFirst itself) and each case's verdict.
+// The pure parts of the Mac close-wait check (test/live/close-wait-mac/parts.ts) on Linux: the CLI and the --state
+// folder's rule, the SOCKS5 stand-in and its page server, the parse of the service's wait line (from closeFirst itself),
+// each case's verdict and the line of a missing template.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, type Socket } from "node:net";
 import { closeFirst } from "../src/service/unit/close-all.ts";
-import { CASES, HOST, KEY, URGENT_MAX_MS, WAIT_MIN_MS, otherExtensions, pageServer, splitFrames, verdict, waitedOf } from "./live/close-wait-mac/parts.ts";
+import { CASES, HOST, KEY, MARK, URGENT_MAX_MS, USAGE, WAIT_MIN_MS, otherExtensions, pageServer, parseCli, stateRefusal, templateMissing, verdict, waitedOf } from "./live/close-wait-mac/parts.ts";
 
 /** One request through the stand-in, as Chrome sends it with --proxy-server=socks5://: the reply code and the answer. */
 async function viaSocks(port: number, host: string, request: string): Promise<{ code: number; answer: string }> {
@@ -66,11 +67,43 @@ test("the check's SOCKS5 stand-in serves only close-wait.test: the set page's co
   } finally { await srv.proxy.stop(); srv.close(); }
 });
 
-test("the CDP pipe's frames: JSON and a NUL, a part with no NUL kept for the next read", () => {
-  const a = splitFrames(Buffer.alloc(0), Buffer.from('{"id":1}\0{"id":2}\0{"id"'));
-  assert.deepEqual(a.frames, ['{"id":1}', '{"id":2}']);
-  const b = splitFrames(a.rest, Buffer.from(':3}\0'));
-  assert.deepEqual([b.frames, b.rest.length], [['{"id":3}'], 0]);
+test("the CLI: setup or run, then --state <dir> with ~ expanded and the path resolved; any other form is the usage", () => {
+  const home = "/example/u", cwd = "/example/u/src";
+  assert.deepEqual(parseCli(["setup", "--state", "~/cw"], home, cwd), { mode: "setup", state: "/example/u/cw" });
+  assert.deepEqual(parseCli(["run", "--state", "~"], home, cwd), { mode: "run", state: "/example/u" });
+  assert.deepEqual(parseCli(["run", "--state", "a/../cw/"], home, cwd), { mode: "run", state: "/example/u/src/cw" });
+  assert.deepEqual(parseCli(["run", "--state", "~x/cw"], home, cwd), { mode: "run", state: "/example/u/src/~x/cw" }, "only ~ and ~/ expand");
+  assert.deepEqual(parseCli(["run", "--state", "/tmp/s"], home, cwd), { mode: "run", state: "/tmp/s" });
+  for (const argv of [[], ["run"], ["setup", "--state"], ["run", "--state", ""], ["check", "--state", "/s"], ["run", "--state", "/s", "x"], ["--state", "/s", "run"], ["run", "--state=/s"], ["run", "-s", "/s"]]) {
+    assert.deepEqual(parseCli(argv, home, cwd), { refusal: USAGE }, JSON.stringify(argv));
+  }
+});
+
+test("the --state folder's rule: never in agentwatch's folders or Application Support (any case); new, empty or the check's own", () => {
+  const home = "/example/u", used = "--state must be a new or empty folder, or a folder that this check used before (its mark file)";
+  assert.equal(stateRefusal("/example/u/cw", home, null), null, "a new folder");
+  assert.equal(stateRefusal("/example/u/cw", home, { dir: true, entries: [], mark: false }), null, "an empty folder");
+  assert.equal(stateRefusal("/example/u/cw", home, { dir: true, entries: [MARK, "blanket-template", "agent-package-blanket"], mark: true }), null, "the check's own");
+  assert.equal(stateRefusal("/example/u/cw", home, { dir: true, entries: ["notes.txt"], mark: false }), used);
+  assert.equal(stateRefusal("/example/u/cw", home, { dir: false, entries: [], mark: false }), used, "a file or a link");
+  assert.equal(stateRefusal("/example/u/cw", home, { dir: false, entries: [], mark: true }), used, "a link to the check's own folder");
+  for (const [state, forbidden] of [
+    ["/example/u/.local/share/agentwatch-browser", "/example/u/.local/share/agentwatch-browser"],
+    ["/example/u/.config/agentwatch/cw", "/example/u/.config/agentwatch"],
+    ["/example/u/Library/Application Support/Google/Chrome", "/example/u/Library/Application Support"],
+    ["/example/u/library/application support/cw", "/example/u/Library/Application Support"],
+  ]) assert.equal(stateRefusal(state, home, null), `--state may not be in ${forbidden}`, state);
+  assert.equal(stateRefusal("/example/u/.config/agentwatch-cw", home, null), null, "a neighbour of a forbidden folder");
+  assert.equal(stateRefusal("/example/u/.config/agentwatch", home, { dir: true, entries: [MARK], mark: true }), "--state may not be in /example/u/.config/agentwatch", "a mark does not open a forbidden folder");
+});
+
+test("run's line with no template: checkLoad's why, the disable reasons, and for another extension each one", () => {
+  const tail = "; run 'setup --state /example/u/cw' with the operator at the Mac once";
+  assert.equal(templateMissing({ ok: false, why: "none" }, [], "/example/u/cw"), `template-missing: none${tail}`);
+  assert.equal(templateMissing({ ok: false, why: "off", reasons: [1, 8] }, [], "/example/u/cw"), `template-missing: off (disable reasons 1, 8)${tail}`);
+  assert.equal(templateMissing({ ok: false, why: "other" }, ["x (location 6, Docs)", "y (location none)"], "/example/u/cw"), `template-missing: other: other extensions x (location 6, Docs); y (location none)${tail}`);
+  assert.equal(templateMissing({ ok: false, why: "other" }, [], "/example/u/cw"), `template-missing: other: other extensions none listed${tail}`);
+  assert.equal(templateMissing({ ok: false, why: "dev" }, ["x (location 6)"], "/example/u/cw"), `template-missing: dev${tail}`, "the list only for other");
 });
 
 test("waitedOf reads the service's own wait line of closeFirst, for the check's key only", async () => {
