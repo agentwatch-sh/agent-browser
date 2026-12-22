@@ -6612,7 +6612,7 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "C11 part", why: "the card payment, item 41", text: "| A remote admission (check 1) | `stopped` | `Payments work only for sessions of this box.` |" },
   { file: "C11 part", why: "the card payment, the Linux rule's row", text: "| A Linux service (the Linux rule, before check 1) | `stopped` | `Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` |" },
   { file: "C11 part", why: "the card payment, item 42", text: "| Not ready (check 1) | `stopped` | the 503 body of the readiness, for example `The agent browser is not ready: its extension is not connected.` |" },
-  { file: "C11 part", why: "the card payment, item 43", text: "| The key `amount` (check 2) | `stopped` | `The amount must be a decimal number above 0 with at most two decimals.` |" },
+  { file: "C11 part", why: "the card payment, item 43", text: "| The key `amount` (check 2) | `stopped` | `The amount must be a decimal number above 0 with at most nine digits before the point and at most two after it.` |" },
   { file: "C11 part", why: "the card payment, item 44", text: "| The key `currency` (check 2) | `stopped` | `The currency must be a code of three capital letters.` |" },
   { file: "C11 part", why: "the card payment, item 45", text: "| The key `description` (check 2) | `stopped` | `The description must be a text of at most 500 characters.` |" },
   { file: "C11 part", why: "the card payment, item 46", text: "| The key `card`, `origin` or `button` (check 2) | `stopped` | `The <key> of the payment request is not valid.` |" },
