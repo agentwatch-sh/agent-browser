@@ -15,6 +15,7 @@ import { linkPeerCheck } from "../link/peer.ts";
 import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
 import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, isoOf, USE_RETRY_MS, useFailed } from "../unit/part.ts";
 import { WRITE_WAIT_STOPS, type StopWrites } from "../unit/close-all.ts";
+import { KILL_WAIT_MS, TERM_GRACE_MS } from "../unit/unit.ts";
 import { PUSH_RETRY_MS, SCOPES_ADDRESSES_TEXT } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
@@ -82,10 +83,27 @@ export const DISK_KEEP_EVERY_MS = 10 * 60_000;
  */
 export const DISK_KEEP_SHUTDOWN_MS = 2_000;
 /**
- * The Mac: launchd stops the service 20 s after its SIGTERM (its default ExitTimeOut; the job's plist sets none): this,
- * then a Chrome's close of at most 2 s (CLOSE_SHUTDOWN_MS_MAC) and its stop of at most 5 s + 2 s.
+ * The Mac: launchd stops the service 20 s after its SIGTERM (its default ExitTimeOut, when the job's plist sets none):
+ * this, then a Chrome's close of at most 2 s (CLOSE_SHUTDOWN_MS_MAC) and its stop of at most 5 s + 2 s. With
+ * --exit-timeout the plist's ExitTimeOut holds a wait for the last write after the close too (exitWaitMs).
  */
 export const DISK_KEEP_SHUTDOWN_MS_MAC = 8_000;
+/** C12, the stops on a Mac: with --exit-timeout the service's own stop ends at least this long before launchd's end. */
+export const EXIT_SPARE_MS = 3_000;
+/**
+ * C12, the stops on a Mac: with --exit-timeout, how long after `elapsedMs` of the service's own stop a wait for the last
+ * write may still end, so that a Chrome's 5 s + 2 s of signals end EXIT_SPARE_MS before the timeout; 0 when none may.
+ */
+export const exitWaitMs = (exitTimeoutS: number, elapsedMs: number): number =>
+  Math.max(0, exitTimeoutS * 1000 - EXIT_SPARE_MS - TERM_GRACE_MS - KILL_WAIT_MS - elapsedMs);
+/**
+ * Profiles.shutdown's option at the service's own stop, `elapsedMs` after its start: a bound only on a Mac with
+ * --exit-timeout and time left (exitWaitMs); Linux never waits there, as its unit gives the stop 10 s.
+ */
+export function shutdownWait(o: { darwin: boolean; exitTimeoutS: number | undefined; elapsedMs: number }): { waitMs?: number } {
+  const waitMs = o.darwin && o.exitTimeoutS !== undefined ? exitWaitMs(o.exitTimeoutS, o.elapsedMs) : 0;
+  return waitMs > 0 ? { waitMs } : {};
+}
 const DAY_S = 86_400;
 /** The end of a write at the wall time `ms`: the start of its UTC day + DISK_KEEP_END_DAYS days + DISK_KEEP_MARK_S. */
 export const keepEnd = (ms: number): number => Math.floor(ms / (DAY_S * 1000)) * DAY_S + DISK_KEEP_END_DAYS * DAY_S + DISK_KEEP_MARK_S;
@@ -411,6 +429,8 @@ export class ProfilePart {
   private lastItem: { hosts: string[]; sign_in: string } | null = null;
   /** The service's own stop: the writes ran (Profiles.writeBeforeStop). */
   private shutdownWritten = false;
+  /** C12, the stops on a Mac: the part clock's latest end of any wait, which the service's own stop with --exit-timeout sets. */
+  private waitUntil = Infinity;
 
   constructor(o: ProfilePartOptions) {
     this.o = o;
@@ -1157,13 +1177,13 @@ export class ProfilePart {
   /**
    * A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. `folderGoes`: the caller removes the folder
    * right after (a program's removal, a travel's end), so on a Mac the stop does not wait for the last write, and it ends
-   * a wait that runs (C12, the stops).
+   * a wait that runs (C12, the stops). The service's own stop waits only with a bound (shutdown's `waitMs`).
    */
   stopFor(why: ProfileStop, by: By | null = null, o: { folderGoes?: boolean } = {}): Promise<void> {
-    const waits = WRITE_WAIT_STOPS.has(why) && o.folderGoes !== true;
+    const waits = (WRITE_WAIT_STOPS.has(why) || (why === "shutdown" && Number.isFinite(this.waitUntil))) && o.folderGoes !== true;
     if (!waits) this.urgentStops++;
     const urgent = this.urgentStops, last = waits ? this.lastWriteAt() : null;
-    const writes: StopWrites = { last: () => last && { ago: this.clock() - last.at, what: last.what }, cut: () => this.urgentStops !== urgent };
+    const writes: StopWrites = { last: () => last && { ago: this.clock() - last.at, what: last.what }, cut: () => this.urgentStops !== urgent, ...(waits ? { until: () => this.waitUntil } : {}) };
     const quiet = this.quietRun;
     this.quietRun = false;
     this.stopsAsked++;
@@ -1187,8 +1207,12 @@ export class ProfilePart {
     }).catch((e) => this.o.log(`profile ${this.key}: the stop failed (${(e as Error).message})`));
   }
 
-  /** The service's stop: the Chrome stops (no event), and the link closes. */
-  async shutdown(): Promise<void> {
+  /**
+   * The service's stop: the Chrome stops (no event), and the link closes. `waitMs` (a Mac with --exit-timeout): every wait
+   * for the last write, also one that runs, ends at most this long after the call, and the stop itself waits too.
+   */
+  async shutdown(o: { waitMs?: number } = {}): Promise<void> {
+    if (o.waitMs !== undefined && o.waitMs > 0) this.waitUntil = Math.min(this.waitUntil, this.clock() + o.waitMs);
     await this.stopFor("shutdown");
     this.closed = true;
     if (this.resend !== null) { clearTimeout(this.resend); this.resend = null; }

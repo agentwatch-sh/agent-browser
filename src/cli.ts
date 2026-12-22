@@ -79,6 +79,8 @@ const SERVICE_FLAGS: Record<string, Flag> = {
   "test-provider-api": { type: "string" },
   // C13: agentwatch's install passes it only when the operator turns triggered jobs on for the box.
   "triggered-jobs": { type: "boolean" },
+  // C12, the stops on a Mac: launchd's ExitTimeOut of the service's job, which agentwatch's plist sets with it.
+  "exit-timeout": { type: "string" },
   // C12, the fake: `service --fake --travel` has the feature travel, its two roles and the test clock.
   travel: { type: "boolean" },
 };

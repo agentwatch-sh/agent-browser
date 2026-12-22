@@ -9,7 +9,7 @@ import { ProfileChrome, type ProfileChromeDeps } from "../src/service/profiles/c
 import type { ProfileChromeView } from "../src/service/profiles/part.ts";
 import { profilePaths } from "../src/service/profiles/key.ts";
 import { ReceiverError } from "../src/service/receiver.ts";
-import { CLOSE_ALL_FEATURE, CLOSE_ALL_OP, CLOSE_ALL_WAIT_MS, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS, closeFirst, WRITE_WAIT_MS, WRITE_WAIT_STOPS, type CloseLink, type LastWrite } from "../src/service/unit/close-all.ts";
+import { CLOSE_ALL_FEATURE, CLOSE_ALL_OP, CLOSE_ALL_WAIT_MS, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS, CLOSE_SHUTDOWN_MS_MAC, closeFirst, WRITE_WAIT_MS, WRITE_WAIT_STOPS, type CloseLink, type LastWrite } from "../src/service/unit/close-all.ts";
 import { ChromeUnit, DEFAULT_CONFIG } from "../src/service/unit/unit.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 
@@ -109,12 +109,16 @@ test("closeFirst: an exit before the answer ends the wait at once; an exit after
   } finally { w.close(); }
 });
 
-test("closeFirst: a request that fails (the link drops) or gets no answer in time falls back with one line; a rejection after the return is handled", async () => {
+test("closeFirst: a request that fails (refused, timeout) or gets no answer in time falls back at once with one line; a rejection after the return is handled", async () => {
   const w = new World();
   try {
     const order: string[] = [];
     const base = { alive: () => true, who: "blanket", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
-    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: () => Promise.reject(new ReceiverError("dropped", "the connection dropped")) }).link }), false);
+    for (const kind of ["refused", "timeout"] as const) {
+      const t = w.now;
+      assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: () => Promise.reject(new ReceiverError(kind, "no")) }).link }), false, kind);
+      assert.ok(w.now - t < 200, `${kind}: no settle time`);
+    }
     let reject: (e: Error) => void = () => {};
     const t0 = w.now;
     assert.equal(await closeFirst({ ...base, link: fakeLink(w, order, { answer: () => new Promise((_, r) => { reject = r; }) }).link }), false);
@@ -122,9 +126,59 @@ test("closeFirst: a request that fails (the link drops) or gets no answer in tim
     reject(new ReceiverError("timeout"));
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(w.logs, [
-      `blanket: its windows did not close before the stop (close_all failed: dropped); ${LOST}`,
+      `blanket: its windows did not close before the stop (close_all failed: refused); ${LOST}`,
+      `blanket: its windows did not close before the stop (close_all failed: timeout); ${LOST}`,
       `blanket: its windows did not close before the stop (no answer to close_all in ${CLOSE_ALL_WAIT_MS / 1000} s); ${LOST}`,
     ]);
+  } finally { w.close(); }
+});
+
+// C12, the stops: a request that fails `dropped` lost its link while it ran. The Chrome side can close the link as its
+// windows close, so the close may be under way: the stop waits for the Chrome's exit as after an answer.
+const DROPPED = "its link closed during the close (close_all failed: dropped)";
+const DROPPED_EXITED = `${DROPPED}, and its Chrome exited by itself`;
+const DROPPED_SIGNALS = `${DROPPED}; its Chrome still runs after the settle time, so the stop signals it, and ${LOST}`;
+
+test("closeFirst: a request that fails dropped (the link closed during the close) waits the settle time for the Chrome's exit, within totalMs, as after an answer: an exit needs no signal; a Chrome that still runs gets the signals, and the line says that the last seconds may be lost", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    let alive = true, exitAt = Infinity, dropAt = Infinity, helpersUntil = 0;
+    let drop: (e: Error) => void = () => {};
+    const sleep = async (ms: number) => { await w.sleep(ms); if (w.now >= dropAt) drop(new ReceiverError("dropped", "the connection dropped")); if (w.now >= exitAt) alive = false; };
+    const base = { alive: () => alive, helpers: () => w.now < helpersUntil, who: "profile a.b", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep };
+    const dropping = () => fakeLink(w, order, { answer: () => new Promise((_, r) => { drop = r; }) }).link;
+    // The drop 200 ms after the request, the Chrome's exit 300 ms later, its helpers 400 ms after that.
+    let t0 = w.now;
+    dropAt = t0 + 200; exitAt = t0 + 500; helpersUntil = t0 + 900;
+    assert.equal(await closeFirst({ ...base, link: dropping() }), true, "it exited: the caller sends no signal");
+    assert.ok(w.now - t0 >= 900 && w.now - t0 < 900 + 200, `the exit, then its helpers' end: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile a.b: ${DROPPED_EXITED}`]);
+    assert.deepEqual(lostLines(w), [], "an exit after the drop writes no line of a loss");
+    // A Chrome that still runs after the settle time (a Mac's): the signals follow, and the line says what may be lost.
+    alive = true; exitAt = Infinity; w.logs.length = 0;
+    t0 = w.now;
+    dropAt = t0 + 200;
+    assert.equal(await closeFirst({ ...base, link: dropping() }), false);
+    assert.ok(w.now - t0 >= 200 + CLOSE_SETTLE_MS && w.now - t0 < 200 + CLOSE_SETTLE_MS + 200, `the settle time after the drop: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile a.b: ${DROPPED_SIGNALS}`]);
+    assert.equal(lostLines(w).length, 1);
+    // The service's own stop: the request and the settle together stay inside totalMs (0.5 s on Linux, 2 s on a Mac).
+    for (const [totalMs, at] of [[CLOSE_SHUTDOWN_MS, 300], [CLOSE_SHUTDOWN_MS_MAC, 1_500]] as const) {
+      w.logs.length = 0;
+      t0 = w.now;
+      dropAt = t0 + at;
+      assert.equal(await closeFirst({ ...base, link: dropping(), totalMs }), false, `${totalMs}`);
+      assert.ok(w.now - t0 >= totalMs && w.now - t0 < totalMs + 100, `${totalMs}: the settle ends at totalMs (${w.now - t0})`);
+      assert.deepEqual(w.logs, [`profile a.b: ${DROPPED_SIGNALS}`], `${totalMs}`);
+    }
+    // A drop and an exit together: no signal, and the drop's line.
+    w.logs.length = 0;
+    t0 = w.now;
+    dropAt = exitAt = t0 + 100; helpersUntil = 0;
+    assert.equal(await closeFirst({ ...base, link: dropping() }), true);
+    assert.deepEqual(w.logs, [`profile a.b: ${DROPPED_EXITED}`]);
+    assert.deepEqual(order.length, 5, "one close_all for each stop");
   } finally { w.close(); }
 });
 
@@ -201,7 +255,7 @@ test("a profile's stop with no close_all in the hello, with no link, or with a c
   for (const [name, make] of [
     ["no feature", (w: World, order: string[]) => fakeLink(w, order, { features: ["scopes"] }).link],
     ["no link", () => null],
-    ["a close that fails", (w: World, order: string[]) => fakeLink(w, order, { answer: () => Promise.reject(new ReceiverError("dropped")) }).link],
+    ["a close that fails", (w: World, order: string[]) => fakeLink(w, order, { answer: () => Promise.reject(new ReceiverError("refused")) }).link],
   ] as const) {
     let link: CloseLink | null = null;
     const r = profileRig("acme.web", { closeLink: () => link });
@@ -349,6 +403,52 @@ test("closeFirst on a Mac: a Chrome that exits during the wait gets no signal; a
     assert.equal(w.logs.at(-1), "profile a.b: an urgent stop ended the wait; the stop signals its Chrome now");
     w.logs.length = 0;
     assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac }), false, "a cut that came before the close: no wait");
+    assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`]);
+  } finally { w.close(); }
+});
+
+// C12, the stops on a Mac: with --exit-timeout the service's own stop waits too, and `until` (on the stop's clock) ends
+// every wait in time for launchd's ExitTimeOut.
+const BOUND = (s: number, what = "its last use") => `the stop waits ${s} s before its signal, not until 31 s after ${what}: the service's stop must end before launchd's ExitTimeOut; on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`;
+const BOUND_ENDS = "the service's stop ended the wait at its bound, before launchd's ExitTimeOut; the stop signals its Chrome now";
+
+test("closeFirst on a Mac: with until (the service's own stop with --exit-timeout) the stop waits until 31 s after the write, or until `until` when that comes first; an until that is past at the close's end waits not; an until that comes during a wait ends it with one line", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    let bound = Infinity, boundAt = Infinity, boundMs = 0;
+    const sleep = async (ms: number) => { await w.sleep(ms); if (w.now >= boundAt) { boundAt = Infinity; bound = w.now + boundMs; } };
+    const base = { alive: () => true, who: "profile a.b", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep };
+    const mac = (why: string, ago: number) => ({ why, last: () => ({ ago, what: "its last use" }), cut: () => false, until: () => bound });
+    let t0 = w.now;
+    bound = t0 + 50_000;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: mac("shutdown", 5_000) }), false);
+    assert.ok(w.now - t0 >= WRITE_WAIT_MS - 5_000 && w.now - t0 < WRITE_WAIT_MS - 5_000 + 200, `about 26 s: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`, `profile a.b: ${WAITS(25)}`]);
+    w.logs.length = 0;
+    t0 = w.now;
+    bound = t0 + 10_000;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: mac("shutdown", 5_000) }), false);
+    assert.ok(w.now - t0 >= 10_000 && w.now - t0 < 10_000 + 200, `the bound: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`, `profile a.b: ${BOUND(9)}`]);
+    w.logs.length = 0;
+    t0 = w.now;
+    bound = t0 + 500;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: mac("shutdown", 5_000) }), false);
+    assert.ok(w.now - t0 < CLOSE_SETTLE_MS + 200, `the bound passed during the close: no wait (${w.now - t0})`);
+    assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`]);
+    // A stop by idle whose wait runs when the service's own stop sets the bound: the wait ends at the bound.
+    w.logs.length = 0;
+    t0 = w.now;
+    bound = Infinity; boundAt = t0 + 5_000; boundMs = 3_000;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: mac("idle", 0) }), false);
+    assert.ok(w.now - t0 >= 8_000 && w.now - t0 < 8_000 + 200, `the bound that came during the wait: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`, `profile a.b: ${WAITS(30)}`, `profile a.b: ${BOUND_ENDS}`]);
+    // An until that throws ends the wait: the stop must stay inside launchd's time.
+    w.logs.length = 0;
+    t0 = w.now;
+    assert.equal(await closeFirst({ ...base, link: fakeLink(w, order).link, mac: { ...mac("shutdown", 5_000), until: () => { throw new Error("x"); } } }), false);
+    assert.ok(w.now - t0 < CLOSE_SETTLE_MS + 200);
     assert.deepEqual(w.logs, [`profile a.b: ${SIGNALS}`]);
   } finally { w.close(); }
 });
