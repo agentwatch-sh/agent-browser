@@ -229,9 +229,10 @@ export class MacProfileChrome {
       if (c && this.alive(c)) {
         let link: CloseLink | null = null;
         try { link = this.d.closeLink?.() ?? null; } catch {}
+        // `w.until` is on the part's clock and closeFirst reads it on this.clock: both are performance.now() in the service.
         const exited = await closeFirst({ link, alive: () => this.alive(c), helpers: () => chromeOnProfile(this.d.procs, this.paths.profile),
           who: `profile ${this.key}`, log: this.d.log, clock: this.clock, sleep: this.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS_MAC } : {}),
-          mac: { why, last: w.last ?? (() => null), cut: w.cut ?? (() => false) }, ...(this.key === JOBS ? { noClose: JOBS_NO_CLOSE } : {}) });
+          mac: { why, last: w.last ?? (() => null), cut: w.cut ?? (() => false), ...(w.until ? { until: w.until } : {}) }, ...(this.key === JOBS ? { noClose: JOBS_NO_CLOSE } : {}) });
         stopped = exited || (await this.stopChild(c)) || !this.alive(c);
       }
     } finally { this.d.watcher.stop(); }

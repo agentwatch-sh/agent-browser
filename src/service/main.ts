@@ -39,6 +39,10 @@
 // the payment act's provider origins of this run, and `--test-provider-api <origin>` gives that test provider its API
 // origin on a second *.localhost host: never a real provider's origin, and never the shipped list (pay/providers.ts).
 //
+// The stops on a Mac (C12): `--exit-timeout <seconds>`, launchd's ExitTimeOut of the service's job, which agentwatch's
+// plist sets together with it. With it the service's own stop waits for each Mac Chrome's last write within that time;
+// without it nothing waits there. On Linux the unit's TimeoutStopSec bounds the stop, and the option changes nothing.
+//
 // Triggered jobs (C13, "The additions to C12"): `--triggered-jobs`, off by default; agentwatch's install passes it only
 // when the operator turns the feature on for the box. With `--fake`, C13's fake, whose jobs path listens on `--agent-door`.
 
@@ -69,7 +73,7 @@ import { macProtectedStart, nonDumpableStart, protectionReason, type MemoryProte
 import { readPower } from "./travel/mac-clock.ts";
 import { NoProfilesFolder, sizeLines } from "./travel/size.ts";
 
-export const SERVICE_USAGE = "usage: agent-browser service --agent-door ADDRESS --lists-folder FOLDER --state-folder FOLDER --tools-dir FOLDER [--control-door PATH] [--daemon-unit UNIT] [--daemon-command FILE] [--service-unit UNIT] [--gateway-label LABEL --gateway-command FILE] [--card-pay] [--triggered-jobs] [--test --test-display N [--test-mcp-port PORT [--test-mcp-remote-scope SCOPE]] [--test-merge-guard-host HOST.localhost] [--test-gateway-pid PID] [--test-provider-origin ORIGIN [--test-provider-api ORIGIN]]]"
+export const SERVICE_USAGE = "usage: agent-browser service --agent-door ADDRESS --lists-folder FOLDER --state-folder FOLDER --tools-dir FOLDER [--control-door PATH] [--daemon-unit UNIT] [--daemon-command FILE] [--service-unit UNIT] [--gateway-label LABEL --gateway-command FILE] [--exit-timeout SECONDS] [--card-pay] [--triggered-jobs] [--test --test-display N [--test-mcp-port PORT [--test-mcp-remote-scope SCOPE]] [--test-merge-guard-host HOST.localhost] [--test-gateway-pid PID] [--test-provider-origin ORIGIN [--test-provider-api ORIGIN]]]"
   + " | agent-browser service --hello [--fake] [--triggered-jobs] | agent-browser service --fake --control-door PATH [--agent-door ADDRESS] [--refuse] [--unprotected dumpable|signal] [--triggered-jobs] [--travel]"
   + " | agent-browser service stop --all --state-folder FOLDER | agent-browser service stop --blanket --state-folder FOLDER | agent-browser service travel-size --state-folder FOLDER"
   + " (agentwatch's unit starts it, not a person)";
@@ -209,6 +213,31 @@ export function gatewayOption(v: Values, test: boolean): { label: string | null;
   if (label !== undefined && file === undefined) throw new UsageError("--gateway-label goes with --gateway-command");
   if (file !== undefined && label === undefined) throw new UsageError("--gateway-command goes with --gateway-label (or, in --test, with --test-gateway-pid)");
   return label === undefined ? null : { label, commandFile: file!, testPid: null };
+}
+
+/** C12, the stops on a Mac: the largest `--exit-timeout`, an hour. */
+export const EXIT_TIMEOUT_MAX_S = 3600;
+
+/**
+ * `--exit-timeout <seconds>` (C12, the stops on a Mac): launchd's ExitTimeOut of the service's job, a whole number of
+ * seconds from 1 to EXIT_TIMEOUT_MAX_S, or null with no flag. launchd reads 0 as no limit, which the flag does not take.
+ */
+export function exitTimeoutOption(v: Values): number | null {
+  const x = v["exit-timeout"];
+  if (x === undefined) return null;
+  if (x === "") throw new UsageError("--exit-timeout is empty");
+  if (typeof x !== "string" || !/^[1-9][0-9]{0,3}$/.test(x) || Number(x) > EXIT_TIMEOUT_MAX_S) throw new UsageError(`--exit-timeout must be launchd's ExitTimeOut of the service's job: a whole number of seconds from 1 to ${EXIT_TIMEOUT_MAX_S}`);
+  return Number(x);
+}
+
+/** The log line of `--exit-timeout` on Linux. */
+export const EXIT_TIMEOUT_LINUX = "service: --exit-timeout changes nothing on Linux: the unit's TimeoutStopSec bounds the service's stop";
+
+/** startService's `exitTimeoutS` from `--exit-timeout`: the seconds on a Mac; on Linux null, with one log line. */
+export function exitTimeoutFor(v: Values, darwin: boolean, log: (line: string) => void): number | null {
+  const s = exitTimeoutOption(v);
+  if (s !== null && !darwin) { log(EXIT_TIMEOUT_LINUX); return null; }
+  return s;
 }
 
 /**
@@ -360,6 +389,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
   if (v.unprotected !== undefined && !UNPROTECTED.includes(v.unprotected as Unprotected)) throw new UsageError("--unprotected takes dumpable or signal");
   for (const k of ["test-display", "test-chrome-source", "test-mcp-port", "test-mcp-remote-scope", "test-gateway-pid", "test-provider-origin", "test-provider-api", "test-merge-guard-host"]) if (v[k] !== undefined && !test) throw new UsageError(`--${k} goes with --test`);
   if (fake && (v["gateway-label"] !== undefined || v["gateway-command"] !== undefined)) throw new UsageError("--gateway-label and --gateway-command do not go with --fake");
+  if (fake && v["exit-timeout"] !== undefined) throw new UsageError("--exit-timeout does not go with --fake");
   if (v["test-mcp-remote-scope"] !== undefined && v["test-mcp-port"] === undefined) throw new UsageError("--test-mcp-remote-scope goes with --test-mcp-port");
   if (test && fake) throw new UsageError("--test does not go with --fake");
   // The card payment (board ab-sta.7): Linux only, never the fake's.
@@ -435,6 +465,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
     : darwin ? { mainPid: launchdMainPid(gw.label!), commandFile: resolve(gw.commandFile) }
     : undefined;
   if (gw !== null && gateway === undefined) log("service: the agent door has no carrier: --gateway-label names a launchd job, and only the Mac has one (a Linux serving box comes later)");
+  const exitTimeout = exitTimeoutFor(v, darwin, log);
   let s;
   try {
     s = await startService({
@@ -442,6 +473,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
       daemonCommand: resolve(str("daemon-command") ?? defaultDaemonCommandFile()), log,
       // C12, who connects to a program's scope: the reserved rule by name reads the flags' units and labels.
       ...(str("service-unit") ? { serviceUnit: str("service-unit") } : {}), ...(str("gateway-label") ? { gatewayLabel: str("gateway-label") } : {}),
+      ...(exitTimeout !== null ? { exitTimeoutS: exitTimeout } : {}),
       // --test: the harness is the "daemon" (the service's parent), with its own expected command file.
       mainPid: test ? async () => process.ppid : undefined,
       lists: { listsFolder: resolve(listsFolder), stateFolder: paths.state },

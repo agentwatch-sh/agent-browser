@@ -10,10 +10,12 @@ import type { ReceiverPort } from "../receiver.ts";
 import { RECEIVER_ADDRESSES, type AllowlistLine } from "../lists/scopes.ts";
 import { Carrier } from "../link/carrier.ts";
 import { LinkReceiverPort, NativeLink, NOT_CONNECTED_TEXT, type LinkPeerCheck } from "../link/link.ts";
+import { versionAtLeast } from "../jobs/tabs.ts";
 import { linkPeerCheck } from "../link/peer.ts";
 import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
 import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, isoOf, USE_RETRY_MS, useFailed } from "../unit/part.ts";
 import { WRITE_WAIT_STOPS, type StopWrites } from "../unit/close-all.ts";
+import { KILL_WAIT_MS, TERM_GRACE_MS } from "../unit/unit.ts";
 import { PUSH_RETRY_MS, SCOPES_ADDRESSES_TEXT } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
@@ -30,6 +32,8 @@ export const RECEIVER_REPO_SCOPES = "repo_scopes";
 export const RECEIVER_TRAVEL_SCOPES = "travel_scopes";
 /** C12: each start waits up to 30 s for the receiver's hello on the profile's link. */
 export const PROFILE_HELLO_WAIT_MS = 30_000;
+/** Linux: how long a start waits for Chrome to unpack the pinned receiver after an older first hello (C12, the Chrome and its display). */
+export const PROFILE_RECEIVER_FOLDER_WAIT_MS = 10_000;
 /** The wait for the confirm of the set_scopes and the model's readiness after the hello. */
 export const PROFILE_READY_WAIT_MS = 30_000;
 /** set_scopes' wait for an ok (C4). */
@@ -79,10 +83,27 @@ export const DISK_KEEP_EVERY_MS = 10 * 60_000;
  */
 export const DISK_KEEP_SHUTDOWN_MS = 2_000;
 /**
- * The Mac: launchd stops the service 20 s after its SIGTERM (its default ExitTimeOut; the job's plist sets none): this,
- * then a Chrome's close of at most 2 s (CLOSE_SHUTDOWN_MS_MAC) and its stop of at most 5 s + 2 s.
+ * The Mac: launchd stops the service 20 s after its SIGTERM (its default ExitTimeOut, when the job's plist sets none):
+ * this, then a Chrome's close of at most 2 s (CLOSE_SHUTDOWN_MS_MAC) and its stop of at most 5 s + 2 s. With
+ * --exit-timeout the plist's ExitTimeOut holds a wait for the last write after the close too (exitWaitMs).
  */
 export const DISK_KEEP_SHUTDOWN_MS_MAC = 8_000;
+/** C12, the stops on a Mac: with --exit-timeout the service's own stop ends at least this long before launchd's end. */
+export const EXIT_SPARE_MS = 3_000;
+/**
+ * C12, the stops on a Mac: with --exit-timeout, how long after `elapsedMs` of the service's own stop a wait for the last
+ * write may still end, so that a Chrome's 5 s + 2 s of signals end EXIT_SPARE_MS before the timeout; 0 when none may.
+ */
+export const exitWaitMs = (exitTimeoutS: number, elapsedMs: number): number =>
+  Math.max(0, exitTimeoutS * 1000 - EXIT_SPARE_MS - TERM_GRACE_MS - KILL_WAIT_MS - elapsedMs);
+/**
+ * Profiles.shutdown's option at the service's own stop, `elapsedMs` after its start: a bound only on a Mac with
+ * --exit-timeout and time left (exitWaitMs); Linux never waits there, as its unit gives the stop 10 s.
+ */
+export function shutdownWait(o: { darwin: boolean; exitTimeoutS: number | undefined; elapsedMs: number }): { waitMs?: number } {
+  const waitMs = o.darwin && o.exitTimeoutS !== undefined ? exitWaitMs(o.exitTimeoutS, o.elapsedMs) : 0;
+  return waitMs > 0 ? { waitMs } : {};
+}
 const DAY_S = 86_400;
 /** The end of a write at the wall time `ms`: the start of its UTC day + DISK_KEEP_END_DAYS days + DISK_KEEP_MARK_S. */
 export const keepEnd = (ms: number): number => Math.floor(ms / (DAY_S * 1000)) * DAY_S + DISK_KEEP_END_DAYS * DAY_S + DISK_KEEP_MARK_S;
@@ -174,7 +195,7 @@ export type ProfileMacCalls = {
   afterReseat(): string | null;
 };
 /** `stop`'s StopWrites: the Mac's wait for the last write (mac-chrome.ts); the Linux Chrome takes none. */
-export type ProfileChromeView = Pick<ProfileChrome, "start" | "running" | "chromeId" | "display"> & { stop(why: string, w?: StopWrites): Promise<boolean> } & Partial<ProfileMacCalls>;
+export type ProfileChromeView = Pick<ProfileChrome, "start" | "running" | "chromeId" | "display"> & { stop(why: string, w?: StopWrites & { noClose?: string }): Promise<boolean> } & Partial<ProfileMacCalls>;
 
 /** What the service makes for a key (task 4's wiring): its Chrome, its link's port and listener, and its model. */
 export type ProfileKit = {
@@ -192,6 +213,11 @@ export type ProfileKit = {
   exclude?: () => readonly string[];
   /** The receiver feature that the profile's link needs for its scopes: RECEIVER_REPO_SCOPES by default (a travel's is RECEIVER_TRAVEL_SCOPES). */
   scopesFeature?: string;
+  /**
+   * Linux only: the receiver version of the current hello, the pinned version, and whether the profile's Extensions folder
+   * holds the pinned one. Chrome applies a receiver update only at its next start.
+   */
+  staleReceiver?: { version(): string | null; pinned: string; onDisk(): boolean };
   /**
    * The seed's read (C12, the seed: the copy reads the shared profile's cookies before the profile's own Chrome starts):
    * it runs at each start that starts the Chrome, right before that Chrome's start. A throw is logged, and the start goes
@@ -348,6 +374,7 @@ export class ProfilePart {
   private failTold = false;
   /** No set_scopes goes while the seed's place runs. */
   private holdScopes = false;
+  private holdStale = false;
   private useCount = 0;
   /** A start with no use (C12: the send is no use): the use count at its start, until release(). */
   private noUse: { mark: number; at: number } | null = null;
@@ -402,6 +429,8 @@ export class ProfilePart {
   private lastItem: { hosts: string[]; sign_in: string } | null = null;
   /** The service's own stop: the writes ran (Profiles.writeBeforeStop). */
   private shutdownWritten = false;
+  /** C12, the stops on a Mac: the part clock's latest end of any wait, which the service's own stop with --exit-timeout sets. */
+  private waitUntil = Infinity;
 
   constructor(o: ProfilePartOptions) {
     this.o = o;
@@ -478,7 +507,7 @@ export class ProfilePart {
 
   /** The current body on the current link; after its ok in time with no refused item, the model's line. */
   private async send(): Promise<void> {
-    if (this.closed || this.holdScopes || !this.o.port.isUp()) return;
+    if (this.closed || this.holdScopes || this.holdStale || !this.o.port.isUp()) return;
     if (!listShaped(this.key) && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) return;
     const hello = this.hello, body = this.body();
     this.confirmed = null;
@@ -700,6 +729,7 @@ export class ProfilePart {
     } finally {
       this.quietStart = false;
       this.holdScopes = false;
+      this.holdStale = false;
       this.first = false;
       if (this.startAbort === abort) this.startAbort = null;
     }
@@ -730,6 +760,7 @@ export class ProfilePart {
             if (!still()) return;
           }
         }
+        if (!ran && this.o.staleReceiver) this.holdStale = true;
         await chrome.start();
       });
     } catch (e) {
@@ -791,6 +822,41 @@ export class ProfilePart {
       await stopIt();
       return t;
     }
+    if (!ran && this.o.staleReceiver) {
+      const sr = this.o.staleReceiver;
+      const old = sr.version();
+      if (old !== null && !versionAtLeast(old, sr.pinned)) {
+        const end = this.clock() + PROFILE_RECEIVER_FOLDER_WAIT_MS;
+        while (still() && chrome.running() && !sr.onDisk() && this.clock() < end) await this.sleep(100);
+        if (!still()) return null;
+        if (chrome.running() && !sr.onDisk()) {
+          this.o.log(`profile ${this.key}: its receiver ${old} is older than the pinned ${sr.pinned} and Chrome has not unpacked the pinned one in ${PROFILE_RECEIVER_FOLDER_WAIT_MS / 1000} s; the start goes on with this Chrome`);
+        } else if (chrome.running()) {
+          this.o.log(`profile ${this.key}: its receiver ${old} is older than the pinned ${sr.pinned}; Chrome applies the new one at its next start, so it starts again before any use`);
+          try {
+            await this.serial(async () => { await chrome.stop("its receiver is older than the pinned one", { noClose: "the Chrome had no use yet; it starts again for the pinned receiver" }); try { this.o.link?.dropConnection(); } catch {} });
+            if (!still()) return null;
+            await this.serial(async () => { if (still()) await chrome.start(); });
+          } catch (e) {
+            if (!still()) return null;
+            const t = this.fail((e as Error).message);
+            await stopIt();
+            return t;
+          }
+          if (!still()) return null;
+          for (const end2 = this.clock() + helloMs; still() && chrome.running() && !this.o.port.isUp() && this.clock() < end2;) await this.sleep(50);
+          if (!still()) return null;
+          if (!this.o.port.isUp()) {
+            const t = this.fail(chrome.running() ? PROFILE_TEXT.noHello : PROFILE_TEXT.exited);
+            await stopIt();
+            return t;
+          }
+          const now = sr.version();
+          if (now !== null && !versionAtLeast(now, sr.pinned)) this.o.log(`profile ${this.key}: its receiver ${now} is still older than the pinned ${sr.pinned} after the second start; the start goes on with this Chrome`);
+        }
+      }
+    }
+    this.holdStale = false;
     if (!listShaped(this.key) && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) {
       const t = this.fail(PROFILE_TEXT.tooOld, PROFILE_NOT_READY.old);
       await stopIt();
@@ -1111,13 +1177,13 @@ export class ProfilePart {
   /**
    * A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. `folderGoes`: the caller removes the folder
    * right after (a program's removal, a travel's end), so on a Mac the stop does not wait for the last write, and it ends
-   * a wait that runs (C12, the stops).
+   * a wait that runs (C12, the stops). The service's own stop waits only with a bound (shutdown's `waitMs`).
    */
   stopFor(why: ProfileStop, by: By | null = null, o: { folderGoes?: boolean } = {}): Promise<void> {
-    const waits = WRITE_WAIT_STOPS.has(why) && o.folderGoes !== true;
+    const waits = (WRITE_WAIT_STOPS.has(why) || (why === "shutdown" && Number.isFinite(this.waitUntil))) && o.folderGoes !== true;
     if (!waits) this.urgentStops++;
     const urgent = this.urgentStops, last = waits ? this.lastWriteAt() : null;
-    const writes: StopWrites = { last: () => last && { ago: this.clock() - last.at, what: last.what }, cut: () => this.urgentStops !== urgent };
+    const writes: StopWrites = { last: () => last && { ago: this.clock() - last.at, what: last.what }, cut: () => this.urgentStops !== urgent, ...(waits ? { until: () => this.waitUntil } : {}) };
     const quiet = this.quietRun;
     this.quietRun = false;
     this.stopsAsked++;
@@ -1141,8 +1207,12 @@ export class ProfilePart {
     }).catch((e) => this.o.log(`profile ${this.key}: the stop failed (${(e as Error).message})`));
   }
 
-  /** The service's stop: the Chrome stops (no event), and the link closes. */
-  async shutdown(): Promise<void> {
+  /**
+   * The service's stop: the Chrome stops (no event), and the link closes. `waitMs` (a Mac with --exit-timeout): every wait
+   * for the last write, also one that runs, ends at most this long after the call, and the stop itself waits too.
+   */
+  async shutdown(o: { waitMs?: number } = {}): Promise<void> {
+    if (o.waitMs !== undefined && o.waitMs > 0) this.waitUntil = Math.min(this.waitUntil, this.clock() + o.waitMs);
     await this.stopFor("shutdown");
     this.closed = true;
     if (this.resend !== null) { clearTimeout(this.resend); this.resend = null; }

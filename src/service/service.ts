@@ -39,8 +39,8 @@ import { shimArgv, writeHostFiles } from "./link/manifest.ts";
 import { endOldHosts, loadPidfds, type Pidfds } from "./link/old-host.ts";
 import { linkPeerCheck } from "./link/peer.ts";
 import { PointerOps, xWorld } from "./link/pointer-ops.ts";
-import { agentPackageDiffers, pinnedLastFile, prepareAgentPackage } from "./package/crx.ts";
-import { AGENT_REPO_SCOPES, RECEIVER_ID } from "./package/pins.ts";
+import { agentPackageDiffers, pinnedLastFile, prepareAgentPackage, receiverUnpacked } from "./package/crx.ts";
+import { AGENT_REPO_SCOPES, AGENT_VERSION, RECEIVER_ID } from "./package/pins.ts";
 import { senderData, type SenderData } from "./package/sender.ts";
 import type { ServicePart } from "./part.ts";
 import { ViewPart } from "./view.ts";
@@ -97,7 +97,7 @@ import { offFields, receiverOff } from "./unit/access.ts";
 import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
 import { isProfileKey, isProgramKey, JOBS, listKey, profilePaths, type ProfilePaths } from "./profiles/key.ts";
-import { DISK_KEEP_SHUTDOWN_MS_MAC, FIRST_USE_TEXT, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
+import { DISK_KEEP_SHUTDOWN_MS_MAC, FIRST_USE_TEXT, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, shutdownWait, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
 import { keptChrome, SharedKeep, writesBeforeStop } from "./unit/shared-keep.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
@@ -649,6 +649,11 @@ export type ServiceOptions = {
   /** The service's own unit or launchd label (--service-unit), and the gateway's label (--gateway-label): C12's reserved rule by name. */
   serviceUnit?: string;
   gatewayLabel?: string;
+  /**
+   * C12, the stops on a Mac: launchd's ExitTimeOut of the service's job in seconds (--exit-timeout). With it the service's
+   * own stop waits for each Mac Chrome's last write within that time (profiles/part.ts, exitWaitMs); Linux ignores it.
+   */
+  exitTimeoutS?: number;
   /**
    * C12, the programs: tests only. `query`: rule 1's query in place of the service manager's; `ownPids`: the pids of
    * --daemon-unit and --service-unit in place of their queries; `linux`: the reads of a process's command in place of /proc.
@@ -1215,6 +1220,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         return {
           chrome, port: link.port, model: () => relayNow()?.profileModel(key) ?? null, exclude: () => names,
           link: { start: () => link.link.start(), stop: () => link.link.stop(), dropConnection: () => link.link.dropConnection() },
+          staleReceiver: { version: () => link.port.version(), pinned: AGENT_VERSION, onDisk: () => receiverUnpacked(paths.profile, AGENT_VERSION) },
           chromeFacts: () => ({ version: chrome.version(), update: unitPart.mover.updateState() }),
           firstStart: () => seeds.first(key),
           beforeStart: (signal) => seeds.read(key, seedHostsFor(key), signal),
@@ -2025,6 +2031,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     travel: { origin, part: travelPart, key: travelKey, carrier: travelCarrier, signIns: travelSignIns },
     profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
+      const begun = performance.now();
       state.stopParts();
       travelPay?.stop();
       travelSignIns.clearAll();
@@ -2036,7 +2043,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await writesBeforeStop(profiles, sharedKeep);
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
-      await profiles?.shutdown();
+      await profiles?.shutdown(shutdownWait({ darwin, exitTimeoutS: o.exitTimeoutS, elapsedMs: performance.now() - begun }));
       closeSessions();
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();

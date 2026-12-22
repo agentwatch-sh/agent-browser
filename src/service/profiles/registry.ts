@@ -314,13 +314,16 @@ export class Profiles {
     return this.writes;
   }
 
-  /** The service's stop: the writes first (writeBeforeStop), then every profile's Chrome stops with no event, and each link closes. */
-  async shutdown(): Promise<void> {
+  /**
+   * The service's stop: the writes first (writeBeforeStop), then every profile's Chrome stops with no event, and each link
+   * closes. `waitMs`: ProfilePart.shutdown's (a Mac with --exit-timeout).
+   */
+  async shutdown(o: { waitMs?: number } = {}): Promise<void> {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.writeBeforeStop();
-    await Promise.all([...this.parts.values()].map((p) => p.shutdown()));
+    await Promise.all([...this.parts.values()].map((p) => p.shutdown(o)));
   }
 
   /** The part of `key` when the service made one; no part is made. */

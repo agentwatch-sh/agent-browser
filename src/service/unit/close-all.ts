@@ -11,7 +11,10 @@ export const CLOSE_ALL_WAIT_MS = 3_000;
 export const CLOSE_SETTLE_MS = 1_000;
 /** C12: the service's own stop on Linux has 10 s (TimeoutStopSec=10): 2 s of writes, this, then 5 s + 2 s of signals. */
 export const CLOSE_SHUTDOWN_MS = 500;
-/** C12: on a Mac launchd gives the service's own stop 20 s (its default ExitTimeOut): 8 s of writes, this, then 5 s + 2 s. */
+/**
+ * C12: on a Mac launchd gives the service's own stop 20 s (its default ExitTimeOut): 8 s of writes, this, then 5 s + 2 s.
+ * With --exit-timeout the plist's ExitTimeOut holds a wait after this too (part.ts, exitWaitMs).
+ */
 export const CLOSE_SHUTDOWN_MS_MAC = 2_000;
 /** The helpers of a Chrome that exited by itself can outlive it for a moment. */
 export const CLOSE_HELPERS_MS = 2_000;
@@ -24,14 +27,19 @@ export const WRITE_WAIT_MS = 31_000;
  */
 export const WRITE_WAIT_STOPS: ReadonlySet<string> = new Set(["idle", "cap", "program", "travel", "move"]);
 const POLL_MS = 50;
+const DROPPED: ReceiverErrorKind = "dropped";
 
 /** The Chrome's last write that the service knows: `ago` ms before the read, and what it was in a log line's words. */
 export type LastWrite = { ago: number; what: string };
 
-/** A Mac's stop (C12, the stops): its reason, its Chrome's last write, read once as the stop begins, and the urgent stop's cut. */
-export type MacStopWait = { why: string; last: () => LastWrite | null; cut: () => boolean };
+/**
+ * A Mac's stop (C12, the stops): its reason, its Chrome's last write, read once as the stop begins, and the urgent stop's
+ * cut. `until`: the latest end of the wait on the stop's clock, read at each poll, since the service's own stop with
+ * --exit-timeout can set it while a wait runs; with it a stop of any reason waits (the service's own stop then waits).
+ */
+export type MacStopWait = { why: string; last: () => LastWrite | null; cut: () => boolean; until?: () => number };
 /** What a part gives its Chrome's stop for the wait on a Mac (MacStopWait); a Linux Chrome takes none. */
-export type StopWrites = { last?: () => LastWrite | null; cut?: () => boolean };
+export type StopWrites = { last?: () => LastWrite | null; cut?: () => boolean; until?: () => number };
 
 export type CloseLink = {
   connected(): boolean;
@@ -83,7 +91,7 @@ const helpersGone = async (o: CloseFirst): Promise<true> => {
 /** True: the Chrome exited by itself, and no signal may follow. It never throws, and leaves no unhandled promise. */
 export async function closeFirst(o: CloseFirst): Promise<boolean> {
   // Read as the stop begins: the close's own time counts in the wait.
-  const write = o.mac && WRITE_WAIT_STOPS.has(o.mac.why) ? lastWriteAt(o, o.mac) : null;
+  const write = o.mac && (WRITE_WAIT_STOPS.has(o.mac.why) || o.mac.until !== undefined) ? lastWriteAt(o, o.mac) : null;
   const exited = await (o.noClose === undefined ? closeOnly(o) : noClose(o, o.noClose));
   return exited || write === null ? exited : writeWait(o, o.mac!, write);
 }
@@ -103,14 +111,19 @@ function lastWriteAt(o: CloseFirst, m: MacStopWait): { at: number; what: string 
 
 /** True: the Chrome exited by itself during the wait, and no signal may follow. */
 async function writeWait(o: CloseFirst, m: MacStopWait, w: { at: number; what: string }): Promise<boolean> {
-  const end = w.at + WRITE_WAIT_MS, cut = () => { try { return m.cut(); } catch { return true; } };
-  if (o.clock() >= end || cut()) return false;
+  const full = w.at + WRITE_WAIT_MS, cut = () => { try { return m.cut(); } catch { return true; } };
+  const until = () => { try { return m.until?.() ?? Infinity; } catch { return -Infinity; } };
+  const end = () => Math.min(full, until());
+  if (o.clock() >= end() || cut()) return false;
+  const bound = end() < full, s = Math.ceil((end() - o.clock()) / 1000);
   // A Mac Chrome keeps its profile after its last window, so the close makes no teardown write its cookies; only its
   // commit timer does, at most 30 s after a change (Google Chrome 159 on macOS 27, measured 2026-12-21).
-  o.log(`${o.who}: the stop waits ${Math.ceil((end - o.clock()) / 1000)} s before its signal, until ${WRITE_WAIT_MS / 1000} s after ${w.what}: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`);
-  while (o.alive() && o.clock() < end && !cut()) await o.sleep(POLL_MS);
+  o.log(bound ? `${o.who}: the stop waits ${s} s before its signal, not until ${WRITE_WAIT_MS / 1000} s after ${w.what}: the service's stop must end before launchd's ExitTimeOut; on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`
+    : `${o.who}: the stop waits ${s} s before its signal, until ${WRITE_WAIT_MS / 1000} s after ${w.what}: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`);
+  while (o.alive() && o.clock() < end() && !cut()) await o.sleep(POLL_MS);
   if (!o.alive()) { o.log(`${o.who}: its Chrome exited by itself during the wait`); return helpersGone(o); }
-  if (o.clock() < end) o.log(`${o.who}: an urgent stop ended the wait; the stop signals its Chrome now`);
+  if (o.clock() < end()) o.log(`${o.who}: an urgent stop ended the wait; the stop signals its Chrome now`);
+  else if (!bound && end() < full) o.log(`${o.who}: the service's stop ended the wait at its bound, before launchd's ExitTimeOut; the stop signals its Chrome now`);
   return false;
 }
 
@@ -118,10 +131,14 @@ async function closeOnly(o: CloseFirst): Promise<boolean> {
   const exited = () => helpersGone(o);
   if (!o.alive()) return exited();
   const box: { done: boolean; failed: string | null; opened: boolean; short: string | null } = { done: false, failed: null, opened: false, short: null };
-  const lostLine = (reason: string) => o.log(`${o.who}: its windows did not close before the stop (${reason}); what its pages wrote in the last seconds (cookies, site data) may be lost`);
+  const LOST = "what its pages wrote in the last seconds (cookies, site data) may be lost";
+  const lostLine = (reason: string) => o.log(`${o.who}: its windows did not close before the stop (${reason}); ${LOST}`);
   const closed = async () => {
     const runs = o.alive();
-    if (box.short !== null) lostLine(box.short);
+    if (box.failed === DROPPED) {
+      const what = `its link closed during the close (close_all failed: ${DROPPED})`;
+      o.log(runs ? `${o.who}: ${what}; its Chrome still runs after the settle time, so the stop signals it, and ${LOST}` : `${o.who}: ${what}, and its Chrome exited by itself`);
+    } else if (box.short !== null) lostLine(box.short);
     else {
       // C4: `opened` 1 when the Chrome had no window of the default context, so the receiver opened one to close.
       const what = box.opened ? "its windows closed (it had none, so its extension opened one first)" : "its windows closed";
@@ -143,7 +160,8 @@ async function closeOnly(o: CloseFirst): Promise<boolean> {
   for (const end = o.clock() + waitMs; !box.done && o.alive() && o.clock() < end;) await Promise.race([req, o.sleep(POLL_MS)]);
   if (!o.alive()) return closed();
   if (!box.done) return lost(`no answer to close_all in ${waitMs / 1000} s`);
-  if (box.failed !== null) return lost(`close_all failed: ${box.failed}`);
+  // On a Mac the Chrome side closed the link during close_all at both measured travel stops (Chrome 159, 2026-12-22).
+  if (box.failed !== null && box.failed !== DROPPED) return lost(`close_all failed: ${box.failed}`);
   for (const end = Math.min(o.clock() + CLOSE_SETTLE_MS, last); o.alive() && o.clock() < end;) await o.sleep(POLL_MS);
   return closed();
 }
