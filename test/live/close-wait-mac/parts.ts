@@ -1,9 +1,10 @@
-// The pure parts of the Mac close-wait check (harness.ts): the check's page server behind a SOCKS5 stand-in of the
-// profile's address proxy, the CDP pipe's frames, and each case's verdict and line. They run on Linux in
-// test/close-wait-mac-harness.test.ts.
+// The pure parts of the Mac close-wait check (harness.ts): its CLI and the rule of its --state folder, the check's page
+// server behind a SOCKS5 stand-in of the profile's address proxy, the line of a missing template, and each case's
+// verdict and line. They run on Linux in test/close-wait-mac-harness.test.ts.
 
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { join, resolve } from "node:path";
 
 /** The pages' host: every request of the profile's Chrome goes to the stand-in, which serves only this name. */
 export const HOST = "close-wait.test";
@@ -21,6 +22,52 @@ export const PAGE_MS = 20_000;
 export const START_MS = 60_000;
 /** The whole run's limit; past it the cleanup runs and the exit is 1. */
 export const LIMIT_MS = 300_000;
+/** The set-up's limit past the template's own wait (SETUP_WAIT_MS): its open (30 s), its find (15 s), a poll and its stop. */
+export const SETUP_EXTRA_MS = 120_000;
+
+export const USAGE = "usage: node test/live/close-wait-mac/harness.ts setup --state <dir> | run --state <dir>";
+export const MARK = ".ab-close-wait-mac-check";
+export const LOCK = ".ab-close-wait-mac-check.lock";
+// As test/live/service-blanket-mac/check.ts, under the home folder.
+const FORBIDDEN: readonly (readonly string[])[] = [[".local", "share", "agentwatch-browser"], [".config", "agentwatch"], ["Library", "Application Support"]];
+export type Mode = "setup" | "run";
+
+/** `argv`: without node and the script. */
+export function parseCli(argv: readonly string[], home: string, cwd: string): { mode: Mode; state: string } | { refusal: string } {
+  const [mode, flag, dir] = argv;
+  if (argv.length !== 3 || (mode !== "setup" && mode !== "run") || flag !== "--state" || !dir) return { refusal: USAGE };
+  return { mode, state: resolve(cwd, dir.replace(/^~(?=\/|$)/, home)) };
+}
+
+/** `found`: null when nothing is at `state`; `dir` is lstat's, so a link is refused. */
+export function stateRefusal(state: string, home: string, found: { dir: boolean; entries: readonly string[]; mark: boolean } | null): string | null {
+  // The Mac's disk ignores case.
+  const s = state.toLowerCase();
+  for (const f of FORBIDDEN) {
+    const forbidden = join(home, ...f);
+    const low = forbidden.toLowerCase();
+    if (s === low || s.startsWith(`${low}/`)) return `--state may not be in ${forbidden}`;
+  }
+  if (found && (!found.dir || (!found.mark && found.entries.length > 0))) return "--state must be a new or empty folder, or a folder that this check used before (its mark file)";
+  return null;
+}
+
+/** `command`: ps's, which joins the arguments with spaces; `arg` must be a whole argument, not the start of one. */
+export function holdsArg(command: string, arg: string): boolean {
+  for (let i = command.indexOf(arg); i >= 0; i = command.indexOf(arg, i + 1)) {
+    const end = i + arg.length;
+    if ((i === 0 || command[i - 1] === " ") && (end === command.length || command[end] === " ")) return true;
+  }
+  return false;
+}
+
+/** `load`: checkLoad's (blanket/template.ts). `others`: null when a preference file is unreadable. */
+export function templateMissing(load: { ok: true } | { ok: false; why: string; reasons?: readonly number[] }, others: readonly string[] | null, state: string): string {
+  const why = load.ok ? "none" : load.why;
+  const reasons = !load.ok && load.reasons?.length ? ` (disable reasons ${load.reasons.join(", ")})` : "";
+  const other = why !== "other" ? "" : others === null ? ": a preference file is unreadable" : `: other extensions ${others.join("; ") || "none listed"}`;
+  return `template-missing: ${why}${reasons}${other}; run 'setup --state ${state}' with the operator at the Mac once`;
+}
 
 /** The cases in their order: the stop by idle waits; the operator's stop is urgent and does not. */
 export const CASES = [
@@ -172,15 +219,6 @@ export function pageServer(o: { log?: (line: string) => void } = {}) {
     report: async (c: string, ms = PAGE_MS): Promise<Report | null> => ((await until(() => reports.has(c), ms)) ? reports.get(c)! : null),
     close: () => { for (const s of sockets) s.destroy(); http.closeAllConnections(); http.close(); server?.close(); server = null; },
   };
-}
-
-/** Frames of Chrome's --remote-debugging-pipe: each message is JSON and a NUL; `rest` is the part with no NUL yet. */
-export function splitFrames(rest: Buffer, d: Buffer): { frames: string[]; rest: Buffer } {
-  let b = Buffer.concat([rest, d]);
-  if (b.length > 64 << 20) throw new Error("a frame over 64 MiB");
-  const frames: string[] = [];
-  for (let i = b.indexOf(0); i >= 0; i = b.indexOf(0)) { frames.push(b.subarray(0, i).toString("utf8")); b = b.subarray(i + 1); }
-  return { frames, rest: b };
 }
 
 /** The seconds of the wait in the service's line (close-all.ts), or null when no line says that the stop waits. */
