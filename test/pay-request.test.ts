@@ -47,6 +47,19 @@ test("PAY_TEXT is C11's table, word for word: each text of the code is a row's t
   assert.equal(AMOUNT.source.replaceAll("(?:", "("), (SERVICE_TOOLS.browser_pay.schema as any).properties.amount.pattern);
 });
 
+test("the allow list's amount pattern, its vectors' and wire.ts AMOUNT accept and refuse the same strings", () => {
+  const patterns: string[] = [(JSON.parse(readFileSync(new URL("../src/service/mcp/allow-list.json", import.meta.url), "utf8")) as any).service_tools.browser_pay.schema.properties.amount.pattern];
+  const walk = (v: any): void => { if (v && typeof v === "object") { if (typeof v.amount?.pattern === "string") patterns.push(v.amount.pattern); Object.values(v).forEach(walk); } };
+  walk(JSON.parse(readFileSync(new URL("../test/vectors/mcp-allow-list.json", import.meta.url), "utf8")));
+  assert.ok(patterns.length > 1);
+  const good = ["0.01", "12.50", "123456789", "999999999.99"], bad = ["0", "0.00", "1000000000", "1234567890.5", "1.234", "9".repeat(200000)];
+  for (const pattern of patterns) {
+    const re = new RegExp(pattern);
+    for (const a of good) assert.ok(re.test(a) && AMOUNT.test(a), a);
+    for (const a of bad) assert.ok(!re.test(a) && !AMOUNT.test(a), a.slice(0, 12));
+  }
+});
+
 test("the amount has at most nine digits before the point", () => {
   for (const ok of ["999999999.99", "123456789", "0.50", "12.5"]) assert.ok(AMOUNT.test(ok), ok);
   for (const bad of ["1000000000", "1234567890.5", "9".repeat(200000)]) assert.ok(!AMOUNT.test(bad), bad.slice(0, 12));
