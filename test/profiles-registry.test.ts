@@ -23,6 +23,7 @@ import { c2Cookie, cookieFor, type CdpCookie, type OwnTabChrome } from "../src/s
 import { cdpSessionCookie, COOKIES_KEEP_FEATURE, sessionCookieCalls, SESSION_COOKIES_FEATURE, type SessionCookiePort } from "../src/service/profiles/session-cookies.ts";
 import { PROGRAM_HOSTS_FILE, programHostsFile, type ProgramHostsFile } from "../src/service/profiles/program-hosts.ts";
 import { FakeJar } from "../src/service/travel/fake.ts";
+import type { StopWrites } from "../src/service/unit/close-all.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const settle = () => new Promise((r) => setImmediate(r));
@@ -79,7 +80,9 @@ class FakeChrome {
     this.runs = true;
     if (this.hello) { const f = this.hello; setImmediate(() => { if (this.runs) this.port.hello(f); }); }
   }
-  async stop(why: string) { this.calls.push(`stop ${why}`); if (this.stopGate) await this.stopGate; const ran = this.runs; this.runs = false; if (this.port.up) this.port.drop(); return ran; }
+  /** Each stop's bound of a wait (StopWrites' until, read at the stop), or null. */
+  readonly untils: (number | null)[] = [];
+  async stop(why: string, w: StopWrites = {}) { this.calls.push(`stop ${why}`); this.untils.push(w.until?.() ?? null); if (this.stopGate) await this.stopGate; const ran = this.runs; this.runs = false; if (this.port.up) this.port.drop(); return ran; }
   crash() { this.runs = false; this.port.drop(); }
 }
 
@@ -205,6 +208,24 @@ test("the stop by use stops one profile after idle_stop_minutes with no use, wit
     await r.reg.idleCheck();
     assert.equal(r.kit(B).chrome.runs, true);
   } finally { await r.done(); }
+});
+
+test("the service's own stop with --exit-timeout: shutdown({ waitMs }) gives each running profile's stop the bound of its wait, waitMs after the call on the part's clock; without it the stop has none", async () => {
+  const r = rig({ max: 3 });
+  try {
+    for (const k of [A, B]) { r.reg.of(k).push([{ scope: `${k.split(".")[0]}-1`, roots: [] }]); assert.equal(await r.reg.wake(k), null); }
+    const at = r.now();
+    await r.reg.shutdown({ waitMs: 12_000 });
+    assert.deepEqual([r.kit(A).chrome.calls.at(-1), r.kit(B).chrome.calls.at(-1)], ["stop shutdown", "stop shutdown"]);
+    assert.deepEqual([r.kit(A).chrome.untils.at(-1), r.kit(B).chrome.untils.at(-1)], [at + 12_000, at + 12_000]);
+  } finally { await r.done(); }
+  const n = rig();
+  try {
+    n.reg.of(A).push([{ scope: "acme-1", roots: [] }]);
+    assert.equal(await n.reg.wake(A), null);
+    await n.reg.shutdown();
+    assert.deepEqual([n.kit(A).chrome.calls.at(-1), n.kit(A).chrome.untils.at(-1)], ["stop shutdown", null]);
+  } finally { await n.done(); }
 });
 
 test("a use of a ready profile's Chrome that starts nothing (an agent's message through the agent door, an MCP tool call: no wake) moves the row's last_use to that use's time; a status read alone moves nothing; the stop by use counts from that use", async () => {

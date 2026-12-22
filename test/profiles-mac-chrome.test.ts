@@ -19,7 +19,7 @@ import { MacProfileChrome, MAC_PROFILE_FLAGS_TEXT, type MacProfileChromeDeps } f
 import { REPO_CHROME } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import { windowSwitched } from "../src/service/unit/unit.ts";
-import { PROFILE_TEXT, ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
+import { EXIT_SPARE_MS, exitWaitMs, PROFILE_TEXT, ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { BLANKET_PACKAGE_FOLDER, macVersionStop, type MacStart } from "../src/service/unit/mac-chrome.ts";
@@ -825,6 +825,125 @@ test("C12, the stops on a Mac: the service's own stop, a fail-closed stop, recei
       if (why !== "shutdown") await r.part.shutdown();
     } finally { r.done(); }
   }
+});
+
+// C12, the stops on a Mac: with --exit-timeout (the plist's ExitTimeOut) the service's own stop waits too; the service
+// gives each part the time from its stop to the latest end of a wait (exitWaitMs: 10 s before the timeout from the stop's
+// start, for the signals' 5 s + 2 s and EXIT_SPARE_MS).
+const BOUND_LINE = (who: string, s: number) => `profile ${who}: the stop waits ${s} s before its signal, not until 31 s after its last use: the service's stop must end before launchd's ExitTimeOut; on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`;
+
+test("C12, the stops on a Mac: exitWaitMs gives the time left for a wait at the service's own stop: the timeout less the signals' 7 s, EXIT_SPARE_MS and the stop's time so far, or 0", () => {
+  assert.equal(EXIT_SPARE_MS, 3_000);
+  assert.equal(exitWaitMs(60, 0), 50_000);
+  assert.equal(exitWaitMs(60, 8_000), 42_000, "after the writes' 8 s");
+  assert.equal(exitWaitMs(20, 0), 10_000);
+  assert.equal(exitWaitMs(10, 0), 0, "no time for a wait");
+  assert.equal(exitWaitMs(10, 4_000), 0, "never below 0");
+});
+
+test("C12, the stops on a Mac: with --exit-timeout 60 the service's own stop of a profile used 5 s ago waits after the close until 31 s after the use (about 26 s), then signals; the jobs profile's too, with no close_all; the end of a travel's import counts; without the option it signals within the close's bound", async () => {
+  const waitMs = exitWaitMs(60, 0);
+  const r = waitRig();
+  try {
+    await r.start();
+    r.part.used();
+    await r.w.sleep(5_000);
+    let t0 = r.w.now;
+    await r.part.shutdown({ waitMs });
+    assert.deepEqual(r.order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    assert.ok(r.at("SIGTERM") - t0 >= WRITE_WAIT_MS - 5_000 && r.at("SIGTERM") - t0 < WRITE_WAIT_MS - 5_000 + 200, `about 26 s: ${r.at("SIGTERM") - t0}`);
+    assert.ok(r.w.logs.includes(WAIT_LINE(25)), r.w.logs.filter((l) => l.includes("waits")).join("\n"));
+    assert.ok(r.w.logs.includes(`profile ${A}: the Chrome stopped (shutdown)`));
+  } finally { r.done(); }
+  const t = waitRig();
+  try {
+    await t.start({ quiet: true });
+    t.part.wrote();
+    await t.w.sleep(10_000);
+    const t0 = t.w.now;
+    await t.part.shutdown({ waitMs });
+    assert.ok(t.at("SIGTERM") - t0 >= WRITE_WAIT_MS - 10_000 && t.at("SIGTERM") - t0 < WRITE_WAIT_MS - 10_000 + 200, `about 21 s: ${t.at("SIGTERM") - t0}`);
+    assert.ok(t.w.logs.includes(WAIT_LINE(20, "the end of a travel's import into it")), t.w.logs.filter((l) => l.includes("waits")).join("\n"));
+  } finally { t.done(); }
+  const j = waitRig(JOBS);
+  try {
+    await j.start();
+    j.part.used();
+    await j.w.sleep(5_000);
+    const t0 = j.w.now;
+    await j.part.shutdown({ waitMs });
+    assert.deepEqual(j.order.map((x) => x.split(" at ")[0]), ["SIGTERM"], "no close_all");
+    assert.ok(j.at("SIGTERM") - t0 >= WRITE_WAIT_MS - 5_000 && j.at("SIGTERM") - t0 < WRITE_WAIT_MS - 5_000 + 200, `about 26 s: ${j.at("SIGTERM") - t0}`);
+    assert.ok(j.w.logs.includes(`profile ${JOBS}: the stop waits 26 s before its signal, until 31 s after its last use: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`), j.w.logs.filter((l) => l.includes("waits")).join("\n"));
+  } finally { j.done(); }
+  const n = waitRig();
+  try {
+    await n.start();
+    n.part.used();
+    await n.w.sleep(5_000);
+    const t0 = n.w.now;
+    await n.part.shutdown();
+    assert.ok(n.at("SIGTERM") - t0 < CLOSE_SHUTDOWN_MS_MAC + 200, `no option: no wait (${n.at("SIGTERM") - t0})`);
+    assert.ok(!n.w.logs.some((l) => l.includes("the stop waits")));
+  } finally { n.done(); }
+});
+
+test("C12, the stops on a Mac: with a short --exit-timeout the service's own stop's wait ends at its bound; with no time left after the close it waits not", async () => {
+  const r = waitRig();
+  try {
+    await r.start();
+    r.part.used();
+    await r.w.sleep(5_000);
+    let t0 = r.w.now;
+    await r.part.shutdown({ waitMs: exitWaitMs(20, 0) });
+    assert.deepEqual(r.order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM"]);
+    assert.ok(r.at("SIGTERM") - t0 >= 10_000 && r.at("SIGTERM") - t0 < 10_000 + 200, `the bound, 10 s before the timeout: ${r.at("SIGTERM") - t0}`);
+    assert.ok(r.w.logs.includes(BOUND_LINE(A, 9)), r.w.logs.filter((l) => l.includes("waits")).join("\n"));
+  } finally { r.done(); }
+  const q = waitRig();
+  try {
+    await q.start();
+    q.part.used();
+    await q.w.sleep(5_000);
+    const t0 = q.w.now;
+    await q.part.shutdown({ waitMs: exitWaitMs(20, 9_500) });
+    assert.ok(q.at("SIGTERM") - t0 < CLOSE_SHUTDOWN_MS_MAC + 200, `the bound passed during the close: no wait (${q.at("SIGTERM") - t0})`);
+    assert.ok(!q.w.logs.some((l) => l.includes("the stop waits")));
+  } finally { q.done(); }
+});
+
+test("C12, the stops on a Mac: with --exit-timeout the service's own stop that comes during an idle stop's wait does not end it at once: the wait ends at the stop's bound, then the signal", async () => {
+  const r = waitRig();
+  try {
+    await r.start();
+    r.part.used();
+    const t0 = r.w.now;
+    let shut: Promise<void> | null = null;
+    r.hook(t0 + 3_000, () => { shut = r.part.shutdown({ waitMs: 10_000 }); });
+    await r.part.stopFor("idle");
+    assert.ok(shut !== null, "the service's stop came during the wait");
+    assert.ok(r.at("SIGTERM") - t0 >= 13_000 && r.at("SIGTERM") - t0 < 13_000 + 200, `the bound ended the wait: ${r.at("SIGTERM") - t0}`);
+    assert.ok(r.w.logs.includes(`profile ${A}: the service's stop ended the wait at its bound, before launchd's ExitTimeOut; the stop signals its Chrome now`), r.w.logs.join("\n"));
+    assert.ok(!r.w.logs.includes(`profile ${A}: an urgent stop ended the wait; the stop signals its Chrome now`));
+    await shut;
+    assert.equal(r.chrome.running(), false);
+  } finally { r.done(); }
+});
+
+test("--exit-timeout SECONDS: launchd's ExitTimeOut of the service's job, a whole number from 1 to 3600; an empty or other value is a usage error; none gives null", async () => {
+  const { exitTimeoutOption, SERVICE_USAGE } = await import("../src/service/main.ts");
+  const { UsageError } = await import("../src/errors.ts");
+  assert.match(SERVICE_USAGE, / \[--exit-timeout SECONDS\] /);
+  assert.equal(exitTimeoutOption({}), null);
+  assert.equal(exitTimeoutOption({ "exit-timeout": "60" }), 60);
+  assert.equal(exitTimeoutOption({ "exit-timeout": "1" }), 1);
+  assert.equal(exitTimeoutOption({ "exit-timeout": "3600" }), 3600);
+  assert.throws(() => exitTimeoutOption({ "exit-timeout": "" }), (e: unknown) => e instanceof UsageError && /--exit-timeout is empty/.test((e as Error).message));
+  for (const bad of ["0", "-5", "1.5", "60s", "060", "3601", " 60", "0x3c"]) {
+    assert.throws(() => exitTimeoutOption({ "exit-timeout": bad }), (e: unknown) => e instanceof UsageError && /--exit-timeout must be launchd's ExitTimeOut of the service's job: a whole number of seconds from 1 to 3600/.test((e as Error).message), bad);
+  }
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.ok(cli.includes('"exit-timeout": { type: "string" }'), "the CLI takes the flag");
 });
 
 test("C12, the stops on a Mac: the end of a travel's import 10 s before the release of its quiet Chrome counts as the write; a quiet export (no write) waits not", async () => {

@@ -4881,8 +4881,28 @@ const MAC_STOP_WAIT = {
   old: "may be lost. A fail-closed stop of one profile's Chrome stops only that Chrome.",
   text: "may be lost. On a Mac, a stop that is not urgent also waits after the close until 31 s after the Chrome's last write that the service knows (its last use, or the end of a travel's import into it), at most 31 s: Chrome writes its cookies at most 30 s after a change, and a Mac Chrome keeps its profile after its last window. The stops that wait are a profile's or a travel's stop by idle, cap, program or travel, and the shared profile's and the blanket Chrome's stop by use or for a restart (a new Chrome version or extension, a Chrome with no window); a stop just before the Chrome's folder goes (a program's removal, a travel's end) does not wait. The service's own stop, a fail-closed stop, receiver_missing, the switch-off and the operator's stop do not wait, and each of them ends a wait that runs. A fail-closed stop of one profile's Chrome stops only that Chrome.",
 };
-const macStopWaitNow = (t: string) => flat(t).replace(flat(MAC_STOP_WAIT.old), () => flat(MAC_STOP_WAIT.text));
-/** A text as STOP_CLOSE, then MAC_STOP_WAIT changed it. */
+// The manager's decision of 2026-12-22 (aw-lead OKs this text before the merge): a close whose link closes while it runs
+// is a close under way (the Chrome side closed the link at both measured stops of a travel's Chrome on a Mac), and with
+// --exit-timeout (the plist's ExitTimeOut) the service's own stop on a Mac waits for the last write too.
+const OWN_STOP: { why: string; old: string; text: string }[] = [
+  { why: "the stops: a close whose link closes while it runs",
+    old: "With no link, no feature or a failed request it signals at once, as before;",
+    text: "A request that fails because the link's connection closed while it ran (the Chrome side can close it as the windows close) counts as a close under way: the stop waits for the Chrome's exit as after an answer, within the same bounds, and signals only a Chrome that still runs; its log says that the link closed during the close, and, when the stop signals the Chrome, that what the Chrome's pages wrote in the last seconds may be lost. With no link, no feature or another failed request it signals at once, as before;" },
+  { why: "the stops on a Mac: the service's own stop waits with --exit-timeout",
+    old: "The service's own stop, a fail-closed stop, receiver_missing, the switch-off and the operator's stop do not wait, and each of them ends a wait that runs.",
+    text: "The service's own stop waits too, but only with the option `--exit-timeout <seconds>` of agent-browser's command, which agentwatch's plist gives with the same value as its launchd `ExitTimeOut` (a whole number from 1 to 3600; an empty or other value is a usage error, and the service does not start). Then each Mac Chrome that it stops waits as a stop that is not urgent does (a profile's, also the `jobs` profile's, and a travel's; the shared profile's Chrome stays running), and each wait, also one that runs, ends at the latest 10 s before that time, counted from the start of the service's stop (5 s + 2 s for the signals, and 3 s to spare). The profiles stop together, so the longest wait bounds the stop. Without the option, or when that time has passed, the service's own stop does not wait; on Linux the option changes nothing, and the service logs that in one line. A fail-closed stop, receiver_missing, the switch-off and the operator's stop do not wait, and each of them, and the service's own stop when it does not wait, ends a wait that runs." },
+  { why: "the shutdown budget: the default ExitTimeOut only without the plist's",
+    old: "(launchd's default `ExitTimeOut`: the job's plist sets none)",
+    text: "(launchd's default `ExitTimeOut`, when the job's plist sets none)" },
+  { why: "the shutdown budget: the plist's ExitTimeOut with --exit-timeout",
+    old: "and in the one-profile way only the blanket Chrome stops after the writes (the shared profile's Chrome stays).",
+    text: "and in the one-profile way only the blanket Chrome stops after the writes (the shared profile's Chrome stays). With `--exit-timeout` (the stops, above) launchd gives the plist's `ExitTimeOut` in place of the 20 s; the waits for the last write come after the close and end at the latest 10 s before it, counted from the start of the service's stop, so the stops of the Chromes end at least 3 s before it." },
+];
+/** A text as OWN_STOP changed it; a text that holds a new text already stays as it is. */
+const ownStopNow = (t: string) => OWN_STOP.reduce((x, e) => (x.includes(flat(e.text)) ? x : x.replace(flat(e.old), () => flat(e.text))), flat(t));
+/** A text as MAC_STOP_WAIT, then OWN_STOP changed it. */
+const macStopWaitNow = (t: string) => ownStopNow(flat(t).replace(flat(MAC_STOP_WAIT.old), () => flat(MAC_STOP_WAIT.text)));
+/** A text as STOP_CLOSE, then MAC_STOP_WAIT and OWN_STOP changed it. */
 const stopCloseNow = (t: string) => macStopWaitNow(STOP_CLOSE.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 
 test("C12's stops: the close of every window before a stop's signal, its bounds and its fallback, exactly; the old texts are gone; the values are the code's; no board ID", async () => {
@@ -4903,11 +4923,30 @@ test("C12's stops: the close of every window before a stop's signal, its bounds 
 
 test("C12's stops on a Mac: a stop that is not urgent waits after the close until 31 s after the Chrome's last known write, at most 31 s; the urgent stops do not wait and end a wait; the old text is gone; the values are the code's; no board ID", async () => {
   const c = await import("../src/service/unit/close-all.ts");
-  assert.ok(says(C12, MAC_STOP_WAIT.text), "the new text");
+  assert.ok(says(C12, ownStopNow(MAC_STOP_WAIT.text)), "the new text, as OWN_STOP changed it");
   assert.ok(!says(C12, MAC_STOP_WAIT.old), "the old text is gone");
   assert.equal(c.WRITE_WAIT_MS, 31_000, "the 31 s");
   assert.deepEqual([...c.WRITE_WAIT_STOPS].sort(), ["cap", "idle", "move", "program", "travel"], "idle, cap, program and travel; the shared profile's and the blanket Chrome's stop by use is idle, and their restart is move");
   assert.doesNotMatch(JSON.stringify(MAC_STOP_WAIT), BOARD_ID);
+});
+
+test("C12's stops: a close whose link closes while it runs is a close under way; on a Mac the service's own stop waits for the last write with --exit-timeout, 10 s before that time at the latest; each text exactly, the replaced texts gone, the values the code's; no board ID", async () => {
+  const part = await import("../src/service/profiles/part.ts");
+  const unit = await import("../src/service/unit/unit.ts");
+  const main = await import("../src/service/main.ts");
+  const p = REPO_PART();
+  for (const e of OWN_STOP) {
+    assert.ok(says(p, e.text), `${e.why}: the new text`);
+    if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.why}: the old text is gone`);
+  }
+  assert.equal(part.EXIT_SPARE_MS + unit.TERM_GRACE_MS + unit.KILL_WAIT_MS, 10_000, "10 s before that time: 5 s + 2 s for the signals, and 3 s to spare");
+  assert.equal(part.exitWaitMs(60, 8_000), 42_000, "counted from the start of the service's stop");
+  assert.equal(main.EXIT_TIMEOUT_MAX_S, 3600, "a whole number from 1 to 3600");
+  for (const v of ["", "0", "3601", "6.5"]) assert.throws(() => main.exitTimeoutOption({ "exit-timeout": v }), v);
+  assert.deepEqual([main.exitTimeoutOption({ "exit-timeout": "1" }), main.exitTimeoutOption({ "exit-timeout": "3600" })], [1, 3600]);
+  const svc = read("src/service/service.ts");
+  assert.ok(svc.includes("const waitMs = darwin && o.exitTimeoutS !== undefined ? exitWaitMs(o.exitTimeoutS, performance.now() - begun) : 0;\n      await profiles?.shutdown(waitMs > 0 ? { waitMs } : {});"), "the service gives the profiles' stops the time left, on a Mac only");
+  assert.doesNotMatch(JSON.stringify(OWN_STOP), BOARD_ID);
 });
 
 test("C12's stops on a Mac: the service's stop before a program's folder goes and the serving box's stop before a travel's folder goes do not wait; the program's end and the way back keep the wait", () => {
