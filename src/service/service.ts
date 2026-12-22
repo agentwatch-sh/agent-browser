@@ -39,8 +39,8 @@ import { shimArgv, writeHostFiles } from "./link/manifest.ts";
 import { endOldHosts, loadPidfds, type Pidfds } from "./link/old-host.ts";
 import { linkPeerCheck } from "./link/peer.ts";
 import { PointerOps, xWorld } from "./link/pointer-ops.ts";
-import { agentPackageDiffers, pinnedLastFile, prepareAgentPackage } from "./package/crx.ts";
-import { AGENT_REPO_SCOPES, RECEIVER_ID } from "./package/pins.ts";
+import { agentPackageDiffers, pinnedLastFile, prepareAgentPackage, receiverUnpacked } from "./package/crx.ts";
+import { AGENT_REPO_SCOPES, AGENT_VERSION, RECEIVER_ID } from "./package/pins.ts";
 import { senderData, type SenderData } from "./package/sender.ts";
 import type { ServicePart } from "./part.ts";
 import { ViewPart } from "./view.ts";
@@ -1215,6 +1215,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         return {
           chrome, port: link.port, model: () => relayNow()?.profileModel(key) ?? null, exclude: () => names,
           link: { start: () => link.link.start(), stop: () => link.link.stop(), dropConnection: () => link.link.dropConnection() },
+          staleReceiver: { version: () => link.port.version(), pinned: AGENT_VERSION, onDisk: () => receiverUnpacked(paths.profile, AGENT_VERSION) },
           chromeFacts: () => ({ version: chrome.version(), update: unitPart.mover.updateState() }),
           firstStart: () => seeds.first(key),
           beforeStart: (signal) => seeds.read(key, seedHostsFor(key), signal),
