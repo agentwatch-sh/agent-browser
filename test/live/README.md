@@ -1413,11 +1413,13 @@ address proxy that serves only close-wait.test. Case `idle`: a cookie and a loca
 later that must wait about 30 s, and the next start must read both. Case `stop`: the same with the operator's stop,
 which must not wait (its cookie is expected lost). One line per case; exit 0 when both pass.
 
-`--state` takes a new or empty folder (made with mode 0700), or a folder that holds the check's own mark file from an
-earlier use, and never a folder in `~/.local/share/agentwatch-browser`, `~/.config/agentwatch` or
-`~/Library/Application Support`. It holds only the template and the package, and it stays after each run until the
-manager deletes it. Each command stops each process whose arguments hold the template's profile path or (`run`) its
-temp folder's path, and removes the temp folder, never the `--state` folder. On another system it exits 2.
+`--state` takes a new or empty folder, or a folder that holds the check's own mark file from an earlier use, and never
+a folder in `~/.local/share/agentwatch-browser`, `~/.config/agentwatch` or `~/Library/Application Support`. Each use
+sets its mode to 0700. It holds only the template and the package, and it stays after each run. Delete it when the
+checks end. A lock file in it (the pid of the command that uses it) keeps a second command off the folder: a second
+command exits 2 while the first one runs. At its end, `run` stops each process whose arguments hold its temp folder's
+path, and `setup` each one whose arguments hold the template's `--user-data-dir=<profile>` as a whole argument. Each
+command removes its temp folder (never the `--state` folder) and its own lock. On another system it exits 2.
 `test/close-wait-mac-harness.test.ts` (in `npm test`) tests the pure parts.
 
 ## The Mac helper tab probe

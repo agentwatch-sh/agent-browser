@@ -21,9 +21,11 @@
 // profile, the host files), the link socket and the run folder are in a new temp folder (mode 0700); it uses no
 // operator profile, no state of the box's agent browser and nothing in ~/.config/agentwatch/.
 //
-// --state <dir>: a new or empty folder (made with mode 0700), or one that holds this check's mark file (written at its
-// first use); never in ~/.local/share/agentwatch-browser, ~/.config/agentwatch or ~/Library/Application Support. It
-// holds only the template and the package, and it stays after each run. Delete it when the checks end.
+// --state <dir>: a new or empty folder, or one that holds this check's mark file (written at its first use); never in
+// ~/.local/share/agentwatch-browser, ~/.config/agentwatch or ~/Library/Application Support. Each use sets its mode to
+// 0700. It holds only the template and the package, and it stays after each run. Delete it when the checks end. Its
+// lock file (the pid of the command that uses it) keeps a second command off the folder while the first runs: a `run`
+// during an operator's `setup` would read a template that is being made.
 //
 // The page is the check's own: the profile's Chrome reaches the network only through a SOCKS5 stand-in of its address
 // proxy (parts.ts), which serves close-wait.test and refuses every other name. A page opens in the profile's Chrome by
@@ -34,22 +36,24 @@
 //   case stop: the same with the operator's stop, which is urgent: no wait; the cookie is expected lost.
 //
 // `run` prints one line per case and a last line, ok or FAIL. Exit: 0 when every case passed (setup: the template is
-// ready); 1 on a failed case, an error, the time limit or a process left; 2 for a refusal (not the Mac, the usage, the
-// --state folder, node:ffi, the peer reader's self test); 3 for template-missing (setup: the set-up failed). A finally
-// stops each process whose arguments hold the temp folder's path or the template's profile path (SIGTERM, SIGKILL after
-// 5 s), checks that none is left, and removes the temp folder, never the --state folder. The opened page window can
-// come to the front: the run is for an unattended Mac.
+// ready); 1 on a failed case, an error (in `run`, a missing Google Chrome among them), the time limit or a process
+// left; 2 for a refusal (not the Mac, the usage, the --state folder or its lock, node:ffi, the peer reader's self test);
+// 3 for template-missing (setup: the set-up failed, a missing Google Chrome among them). A finally stops each process
+// of the command (SIGTERM, SIGKILL after 5 s): in `run`, each whose arguments hold the temp folder's path; in `setup`,
+// each whose arguments hold the template's --user-data-dir=<profile> as a whole argument. It checks that none is left,
+// removes the temp folder (never the --state folder) and its own lock. The opened page window can come to the front:
+// the run is for an unattended Mac.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parsePs } from "../../../src/agent.ts";
 import { selfTest } from "../../../src/relay/peer.ts";
 import { SharedPackageFolder } from "../../../src/service/blanket/package-folder.ts";
 import { AddressProxy } from "../../../src/service/blanket/proxy.ts";
-import { BlanketTemplate, checkLoad, COMPONENT_LOCATIONS, SETUP_WAIT_MS, TEMPLATE_TEXT } from "../../../src/service/blanket/template.ts";
+import { BlanketTemplate, checkLoad, COMPONENT_LOCATIONS, SETUP_REASON, SETUP_WAIT_MS, TEMPLATE_TEXT } from "../../../src/service/blanket/template.ts";
 import { BIN } from "../../../src/service/link/manifest.ts";
 import { loadMacLib, MacProcs } from "../../../src/service/mac.ts";
 import { agentPackageDiffers } from "../../../src/service/package/crx.ts";
@@ -59,7 +63,7 @@ import { ProfilePart } from "../../../src/service/profiles/part.ts";
 import { BLANKET_PACKAGE_FOLDER, macStart } from "../../../src/service/unit/mac-chrome.ts";
 import type { SessionFiles } from "../../../src/service/unit/sessions.ts";
 import { DEFAULT_CONFIG, macChromeArgs, signalGroup } from "../../../src/service/unit/unit.ts";
-import { CASES, KEY, LIMIT_MS, MARK, PAGE_MS, SETUP_EXTRA_MS, START_MS, USE_TO_STOP_MS, otherExtensions, pageServer, parseCli, stateRefusal, templateMissing, verdict, waitedOf, type CaseResult } from "./parts.ts";
+import { CASES, KEY, LIMIT_MS, LOCK, MARK, PAGE_MS, SETUP_EXTRA_MS, START_MS, USE_TO_STOP_MS, holdsArg, otherExtensions, pageServer, parseCli, stateRefusal, templateMissing, verdict, waitedOf, type CaseResult } from "./parts.ts";
 
 const say = (text: string) => process.stdout.write(`close-wait-mac: ${text}\n`);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -87,12 +91,39 @@ function stateFolder(state: string): string {
     // A link in a parent can lead into a folder that the rule refuses.
     const again = real === state ? null : stateRefusal(real, home, null);
     if (again) refuse(again);
+    chmodSync(real, 0o700);
     if (!existsSync(join(real, MARK))) writeFileSync(join(real, MARK), "the state folder of test/live/close-wait-mac/harness.ts\n", { mode: 0o600 });
+    lockFolder(join(real, LOCK));
     return real;
   } catch (e) { refuse(`--state ${state} cannot be used (${(e as NodeJS.ErrnoException).code ?? String((e as Error)?.message ?? e).slice(0, 200)})`); }
 }
 
+let lockPath: string | null = null;
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+};
+
+function lockFolder(path: string): void {
+  for (let tries = 0; tries < 3; tries++) {
+    try { writeFileSync(path, `${process.pid}\n`, { flag: "wx", mode: 0o600 }); lockPath = path; return; }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+    let pid = NaN;
+    try { pid = Number(readFileSync(path, "utf8").trim()); } catch {}
+    if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && alive(pid)) refuse(`another run of the check uses the folder ${dirname(path)} (pid ${pid}); when none runs, delete ${path}`);
+    try { unlinkSync(path); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  }
+  refuse(`the lock of --state ${dirname(path)} could not be taken`);
+}
+
+function unlock(): void {
+  const path = lockPath;
+  lockPath = null;
+  if (!path) return;
+  try { if (readFileSync(path, "utf8").trim() === String(process.pid)) unlinkSync(path); } catch {}
+}
+
 const fixed = stateFolder(cli.state);
+process.on("exit", unlock);
 const logs: string[] = [];
 const log = (line: string) => { logs.push(line); process.stderr.write(`  service: ${line}\n`); };
 const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME ?? "" };
@@ -104,11 +135,12 @@ const server = pageServer({ log });
 let cleaning: Promise<number> | null = null;
 
 function ours(): number[] {
-  const marks = [template?.profile, dir].filter((m): m is string => !!m);
-  if (marks.length === 0) return [];
+  const t = template, d = dir;
+  const mine = mode === "run" ? (d ? (c: string) => c.includes(d) : null) : (t ? (c: string) => holdsArg(c, `--user-data-dir=${t.profile}`) : null);
+  if (!mine) return [];
   let out = "";
   try { out = execFileSync("/bin/ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8", timeout: 5_000 }); } catch { return []; }
-  return parsePs(out).filter((r) => r.pid !== process.pid && marks.some((m) => r.command.includes(m))).map((r) => r.pid);
+  return parsePs(out).filter((r) => r.pid !== process.pid && mine(r.command)).map((r) => r.pid);
 }
 
 function cleanup(): Promise<number> {
@@ -128,6 +160,7 @@ function cleanup(): Promise<number> {
     const left = ours();
     say(left.length ? `left: ${left.length} process(es) of this check still run (pids ${left.join(", ")})${dir ? "; the temp folder stays" : ""}` : "left: no process of this check runs");
     if (left.length === 0 && dir) rmSync(dir, { recursive: true, force: true });
+    unlock();
     return left.length;
   })();
 }
@@ -149,7 +182,9 @@ const SETUP_FAILED = "blanket: the set-up of the blanket template did not finish
 
 async function setup(t: BlanketTemplate, version: () => string): Promise<number> {
   if (t.refresh()) { say("the template is ready; nothing to do"); return 0; }
-  say(`Google Chrome ${version()}; the set-up of the agent template opens one Chrome window on this Mac's screen`);
+  let v: string;
+  try { v = version(); } catch (e) { say(`the set-up failed: ${SETUP_REASON.start(String((e as Error)?.message ?? e))}`); return 3; }
+  say(`Google Chrome ${v}; the set-up of the agent template opens one Chrome window on this Mac's screen`);
   t.setup(async () => {});
   say(TEMPLATE_TEXT.settingUp(t.packageFolder));
   await t.running();
@@ -176,7 +211,8 @@ async function main(): Promise<number> {
   if (mode === "setup") return setup(t, () => mac.app("", t.profile).version);
 
   if (!t.refresh()) {
-    say(templateMissing(checkLoad(t.profile, t.packageFolder), otherExtensions(prefsOf(t.profile), RECEIVER_ID, COMPONENT_LOCATIONS), fixed));
+    const files = prefsOf(t.profile);
+    say(templateMissing(checkLoad(t.profile, t.packageFolder), files.length < 2 ? null : otherExtensions(files, RECEIVER_ID, COMPONENT_LOCATIONS), fixed));
     return 3;
   }
   const app = mac.app("", t.profile);

@@ -27,6 +27,7 @@ export const SETUP_EXTRA_MS = 120_000;
 
 export const USAGE = "usage: node test/live/close-wait-mac/harness.ts setup --state <dir> | run --state <dir>";
 export const MARK = ".ab-close-wait-mac-check";
+export const LOCK = ".ab-close-wait-mac-check.lock";
 // As test/live/service-blanket-mac/check.ts, under the home folder.
 const FORBIDDEN: readonly (readonly string[])[] = [[".local", "share", "agentwatch-browser"], [".config", "agentwatch"], ["Library", "Application Support"]];
 export type Mode = "setup" | "run";
@@ -51,11 +52,20 @@ export function stateRefusal(state: string, home: string, found: { dir: boolean;
   return null;
 }
 
-/** `load`: checkLoad's (blanket/template.ts). */
-export function templateMissing(load: { ok: true } | { ok: false; why: string; reasons?: readonly number[] }, others: readonly string[], state: string): string {
+/** `command`: ps's, which joins the arguments with spaces; `arg` must be a whole argument, not the start of one. */
+export function holdsArg(command: string, arg: string): boolean {
+  for (let i = command.indexOf(arg); i >= 0; i = command.indexOf(arg, i + 1)) {
+    const end = i + arg.length;
+    if ((i === 0 || command[i - 1] === " ") && (end === command.length || command[end] === " ")) return true;
+  }
+  return false;
+}
+
+/** `load`: checkLoad's (blanket/template.ts). `others`: null when a preference file is unreadable. */
+export function templateMissing(load: { ok: true } | { ok: false; why: string; reasons?: readonly number[] }, others: readonly string[] | null, state: string): string {
   const why = load.ok ? "none" : load.why;
   const reasons = !load.ok && load.reasons?.length ? ` (disable reasons ${load.reasons.join(", ")})` : "";
-  const other = why === "other" ? `: other extensions ${others.join("; ") || "none listed"}` : "";
+  const other = why !== "other" ? "" : others === null ? ": a preference file is unreadable" : `: other extensions ${others.join("; ") || "none listed"}`;
   return `template-missing: ${why}${reasons}${other}; run 'setup --state ${state}' with the operator at the Mac once`;
 }
 
