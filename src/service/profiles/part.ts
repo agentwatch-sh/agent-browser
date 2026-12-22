@@ -177,7 +177,7 @@ export type ProfileMacCalls = {
   afterReseat(): string | null;
 };
 /** `stop`'s StopWrites: the Mac's wait for the last write (mac-chrome.ts); the Linux Chrome takes none. */
-export type ProfileChromeView = Pick<ProfileChrome, "start" | "running" | "chromeId" | "display"> & { stop(why: string, w?: StopWrites): Promise<boolean> } & Partial<ProfileMacCalls>;
+export type ProfileChromeView = Pick<ProfileChrome, "start" | "running" | "chromeId" | "display"> & { stop(why: string, w?: StopWrites & { noClose?: string }): Promise<boolean> } & Partial<ProfileMacCalls>;
 
 /** What the service makes for a key (task 4's wiring): its Chrome, its link's port and listener, and its model. */
 export type ProfileKit = {
@@ -356,7 +356,6 @@ export class ProfilePart {
   private failTold = false;
   /** No set_scopes goes while the seed's place runs. */
   private holdScopes = false;
-  /** Linux: no set_scopes goes before the start has read the first hello's receiver version (staleReceiver). */
   private holdStale = false;
   private useCount = 0;
   /** A start with no use (C12: the send is no use): the use count at its start, until release(). */
@@ -815,7 +814,7 @@ export class ProfilePart {
         } else if (chrome.running()) {
           this.o.log(`profile ${this.key}: its receiver ${old} is older than the pinned ${sr.pinned}; Chrome applies the new one at its next start, so it starts again before any use`);
           try {
-            await this.serial(async () => { await chrome.stop("its receiver is older than the pinned one"); try { this.o.link?.dropConnection(); } catch {} });
+            await this.serial(async () => { await chrome.stop("its receiver is older than the pinned one", { noClose: "the Chrome had no use yet; it starts again for the pinned receiver" }); try { this.o.link?.dropConnection(); } catch {} });
             if (!still()) return null;
             await this.serial(async () => { if (still()) await chrome.start(); });
           } catch (e) {
