@@ -255,14 +255,14 @@ export class ProfileChrome {
   }
 
   /** The folder stays. True when a Chrome ran. */
-  async stop(why: string): Promise<boolean> {
+  async stop(why: string, w?: { noClose?: string }): Promise<boolean> {
     const c = this.child;
     this.child = null;
     this.unwatch();
     let stopped = false;
     if (c && this.alive(c)) {
       const exited = await closeFirst({ link: this.closeLink(), alive: () => this.alive(c), helpers: () => chromeOnProfile(this.d.procs, this.paths.profile),
-        who: `profile ${this.key}`, log: this.d.log, clock: this.s.clock, sleep: this.s.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS } : {}) });
+        who: `profile ${this.key}`, log: this.d.log, clock: this.s.clock, sleep: this.s.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS } : {}), ...(w?.noClose !== undefined ? { noClose: w.noClose } : {}) });
       stopped = exited || (await stopProc(this.s, c, [this.marker])) || !this.alive(c);
     }
     stopped = (await this.stopOthers()) || stopped;

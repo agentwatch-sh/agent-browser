@@ -601,3 +601,20 @@ test("C13's O25: a start whose stop of another Chrome on the profile jobs fails 
     assert.deepEqual([busy(), removed()], [3, 2]);
   } finally { files.close(); w.close(); }
 });
+
+test("a stop with noClose sends no close_all and logs no loss line; the same stop without it logs why its windows did not close", async () => {
+  const { w, mk } = rig();
+  try {
+    const link = { connected: () => true, features: () => new Set<string>(), request: async () => ({}) };
+    const a = mk("acme.web", { closeLink: () => link });
+    await a.chrome.start();
+    w.logs.length = 0;
+    assert.equal(await a.chrome.stop("idle", { noClose: "the Chrome had no use yet; it starts again for the pinned receiver" }), true);
+    assert.ok(w.logs.includes("profile acme.web: the stop sends no close_all: the Chrome had no use yet; it starts again for the pinned receiver"), w.logs.join("\n"));
+    assert.equal(w.logs.some((l) => l.includes("may be lost")), false);
+    await a.chrome.start();
+    w.logs.length = 0;
+    await a.chrome.stop("idle");
+    assert.ok(w.logs.some((l) => l.includes("may be lost")), w.logs.join("\n"));
+  } finally { w.close(); }
+});

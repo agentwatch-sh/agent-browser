@@ -6,7 +6,7 @@
 // (extensions/<receiver ID>.json, mode 0644 in a 0755 folder), so Chrome installs the agent package at its start.
 
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 import type { ChromeCopy } from "../unit/google-chrome.ts";
@@ -211,6 +211,14 @@ export function stageCrx(info: CrxInfo, tools: string): string {
   const folder = join(tools, "agent-crx");
   plainDir(folder, 0o700);
   return writeAtomic(folder, `${info.version}-${digest.slice(0, 12)}.crx`, data, 0o600);
+}
+
+/** Whether a profile's Extensions folder holds the unpacked receiver `version` (Chrome unpacks an update there and applies it at its next start). */
+export function receiverUnpacked(profile: string, version: string, id: string = RECEIVER_ID): boolean {
+  const dir = join(profile, "Default", "Extensions", id);
+  try {
+    return readdirSync(dir).some((n) => n.startsWith(`${version}_`) && existsSync(join(dir, n, "manifest.json")));
+  } catch { return false; }
 }
 
 /** Where the external extensions file of `copy` goes: extensions/<receiver ID>.json next to the copy's binary (after links). */
