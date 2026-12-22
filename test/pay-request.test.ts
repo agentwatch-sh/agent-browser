@@ -47,6 +47,11 @@ test("PAY_TEXT is C11's table, word for word: each text of the code is a row's t
   assert.equal(AMOUNT.source.replaceAll("(?:", "("), (SERVICE_TOOLS.browser_pay.schema as any).properties.amount.pattern);
 });
 
+test("the amount has at most nine digits before the point", () => {
+  for (const ok of ["999999999.99", "123456789", "0.50", "12.5"]) assert.ok(AMOUNT.test(ok), ok);
+  for (const bad of ["1000000000", "1234567890.5", "9".repeat(200000)]) assert.ok(!AMOUNT.test(bad), bad.slice(0, 12));
+});
+
 // ---------------------------------------------------------------- checks 1 to 7, in order
 
 test("C11's checks 1 to 7 in their order, each with its text; a refusal starts no request, sends no event and is not kept", async () => {
@@ -69,7 +74,7 @@ test("C11's checks 1 to 7 in their order, each with its text; a refusal starts n
     assert.equal(await stop({ ...PAY, card: "Not A Name!" }), "The card of the payment request is not valid.");
     assert.equal(await stop({ ...PAY, origin: "https://shop.example.com/checkout" }), "The origin of the payment request is not valid.");
     assert.equal(await stop({ ...PAY, origin: "http://shop.example.com" }), "The origin of the payment request is not valid.");
-    for (const amount of ["0", "0.00", "-1", "1.234", "1,00", "", 12, "01.00"]) assert.equal(await stop({ ...PAY, amount }), PAY_TEXT.amount, String(amount));
+    for (const amount of ["0", "0.00", "-1", "1.234", "1,00", "", 12, "01.00", "1000000000", "1234567890.5", "9".repeat(200000)]) assert.equal(await stop({ ...PAY, amount }), PAY_TEXT.amount, String(amount));
     for (const currency of ["usd", "US", "USDT", 1]) assert.equal(await stop({ ...PAY, currency }), PAY_TEXT.currency, String(currency));
     assert.equal(await stop({ ...PAY, description: "x".repeat(501) }), PAY_TEXT.description);
     assert.equal(await stop({ ...PAY, description: undefined }), PAY_TEXT.description);
