@@ -93,6 +93,14 @@ export const EXIT_SPARE_MS = 3_000;
  */
 export const exitWaitMs = (exitTimeoutS: number, elapsedMs: number): number =>
   Math.max(0, exitTimeoutS * 1000 - EXIT_SPARE_MS - TERM_GRACE_MS - KILL_WAIT_MS - elapsedMs);
+/**
+ * Profiles.shutdown's option at the service's own stop, `elapsedMs` after its start: a bound only on a Mac with
+ * --exit-timeout and time left (exitWaitMs); Linux never waits there, as its unit gives the stop 10 s.
+ */
+export function shutdownWait(o: { darwin: boolean; exitTimeoutS: number | undefined; elapsedMs: number }): { waitMs?: number } {
+  const waitMs = o.darwin && o.exitTimeoutS !== undefined ? exitWaitMs(o.exitTimeoutS, o.elapsedMs) : 0;
+  return waitMs > 0 ? { waitMs } : {};
+}
 const DAY_S = 86_400;
 /** The end of a write at the wall time `ms`: the start of its UTC day + DISK_KEEP_END_DAYS days + DISK_KEEP_MARK_S. */
 export const keepEnd = (ms: number): number => Math.floor(ms / (DAY_S * 1000)) * DAY_S + DISK_KEEP_END_DAYS * DAY_S + DISK_KEEP_MARK_S;

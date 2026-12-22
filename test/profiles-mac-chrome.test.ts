@@ -8,6 +8,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { CHROME_STABLE_BIN } from "../src/agent.ts";
 import type { BlanketProxy } from "../src/service/blanket/chrome.ts";
 import { SharedPackageFolder } from "../src/service/blanket/package-folder.ts";
@@ -19,7 +21,7 @@ import { MacProfileChrome, MAC_PROFILE_FLAGS_TEXT, type MacProfileChromeDeps } f
 import { REPO_CHROME } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import { windowSwitched } from "../src/service/unit/unit.ts";
-import { EXIT_SPARE_MS, exitWaitMs, PROFILE_TEXT, ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
+import { EXIT_SPARE_MS, exitWaitMs, PROFILE_TEXT, shutdownWait, ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { BLANKET_PACKAGE_FOLDER, macVersionStop, type MacStart } from "../src/service/unit/mac-chrome.ts";
@@ -29,6 +31,9 @@ import { BlanketPart, SETUP_FEATURE } from "../src/service/blanket/part.ts";
 import { ChromeUnit } from "../src/service/unit/unit.ts";
 import { CLOSE_ALL_FEATURE, CLOSE_SETTLE_MS, CLOSE_SHUTDOWN_MS_MAC, WRITE_WAIT_MS } from "../src/service/unit/close-all.ts";
 import { BlanketChrome, blanketPaths } from "../src/service/blanket/chrome.ts";
+import { Profiles } from "../src/service/profiles/registry.ts";
+import { travelPaths } from "../src/service/travel/serving.ts";
+import { isTravelKey } from "../src/service/control.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -106,7 +111,7 @@ function rig(o: { argv?: (args: string[]) => string[]; none?: () => boolean; rea
   });
   const ticks = new Map<string, unknown[]>(), proxies = new Map<string, FakeProxy>(), hostFiles: string[] = [];
   const mk = (key: string, over: Partial<MacProfileChromeDeps> = {}) => {
-    const paths = profilePaths(w.paths.state, key, LINK), proxy = new FakeProxy(), tk: unknown[] = [];
+    const paths = isTravelKey(key) ? travelPaths(w.paths.state, key, LINK) : profilePaths(w.paths.state, key, LINK), proxy = new FakeProxy(), tk: unknown[] = [];
     ticks.set(key, tk); proxies.set(key, proxy);
     let last: number | null = null;
     const chrome = new MacProfileChrome({
@@ -841,6 +846,62 @@ test("C12, the stops on a Mac: exitWaitMs gives the time left for a wait at the 
   assert.equal(exitWaitMs(10, 4_000), 0, "never below 0");
 });
 
+test("C12, the stops on a Mac: the service's wiring of the bound (shutdownWait): on a Mac with --exit-timeout each bound ends at least 10 s before the timeout from the stop's start; on Linux with it, and on a Mac without it, no bound; service.ts reads the stop's start first and gives the bound after the writes and the blanket Chrome's end", () => {
+  for (const elapsedMs of [0, 3_000, 8_000, 15_000, 49_999, 50_000, 70_000]) {
+    const mac = shutdownWait({ darwin: true, exitTimeoutS: 60, elapsedMs });
+    assert.ok(mac.waitMs === undefined || elapsedMs + mac.waitMs <= 60_000 - 10_000, `${elapsedMs}: the bound ends 10 s before the timeout or earlier`);
+    assert.deepEqual(mac, elapsedMs < 50_000 ? { waitMs: 50_000 - elapsedMs } : {}, `${elapsedMs}`);
+    assert.deepEqual(shutdownWait({ darwin: false, exitTimeoutS: 60, elapsedMs }), {}, `Linux, ${elapsedMs}: no bound`);
+    assert.deepEqual(shutdownWait({ darwin: true, exitTimeoutS: undefined, elapsedMs }), {}, `no option, ${elapsedMs}: no bound`);
+  }
+  assert.deepEqual(shutdownWait({ darwin: true, exitTimeoutS: 10, elapsedMs: 0 }), {}, "a timeout with no time for a wait");
+  const svc = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  const body = svc.slice(svc.indexOf("stop: () => stopping ??= (async () => {"));
+  const at = (s: string) => { const i = body.indexOf(s); assert.ok(i >= 0, s); return i; };
+  const begun = at("const begun = performance.now();"), parts = at("state.stopParts();"), writes = at("await writesBeforeStop(profiles, sharedKeep);"), blanket = at("await blanketPart?.shutdown();");
+  const bound = at("await profiles?.shutdown(shutdownWait({ darwin, exitTimeoutS: o.exitTimeoutS, elapsedMs: performance.now() - begun }));");
+  assert.ok(begun < parts && parts < writes && writes < blanket && blanket < bound, "the stop's start first; the bound after the writes and the blanket Chrome's end");
+  assert.equal(body.split("profiles?.shutdown(").length - 1, 1, "one shutdown of the profiles at the stop");
+});
+
+test("C12, the stops on a Mac: a travel's Chrome at the service's own stop (Profiles.shutdown with a bound): a fresh import makes it wait after the close until 31 s after the import, and its link closes only after its stop", async () => {
+  const r = rig();
+  const T = "t-0123456789abcdef";
+  const order: string[] = [];
+  let held = 0;
+  const port = new FakePort();
+  const close = { connected: () => true, features: () => new Set(["scopes", CLOSE_ALL_FEATURE]), request: async (op: string) => { order.push(`${op} at ${r.w.now}`); return { windows: 1, closed: 1 }; } };
+  const reg = new Profiles({
+    log: (l) => r.w.logs.push(l), clock: () => r.w.now, wall: () => r.w.now, sleep: (ms) => r.w.sleep(ms), helloWaitMs: 2_000, readyWaitMs: 2_000,
+    idle: { ms: () => 600_000, everyMs: 3_600_000 }, use: () => ({ inUse: false, quietFor: Infinity }),
+    make: (key) => {
+      const m = r.mk(key, {
+        closeLink: () => close,
+        kill: (p, sig) => { const mine = Math.abs(p) === held; if (mine) order.push(`${sig} at ${r.w.now}`); r.w.kill(p, sig); if (mine) port.drop(); },
+        open: async (b, a) => { const code = await r.f.mac.open(b, a); setImmediate(() => port.hello()); return code; },
+      });
+      const link = { start: async () => {}, stop: async () => { order.push(`link stop at ${r.w.now}`); }, dropConnection: () => { order.push(`link drop at ${r.w.now}`); } };
+      return { chrome: m.chrome, port, link, model: () => ({ notReady: () => (port.up && port.lines.length ? null : "not ready"), named: () => true }) };
+    },
+  });
+  try {
+    const travel = reg.travelChromes(() => null);
+    assert.equal(await travel.wake(T, { quiet: true }), null);
+    held = travel.pid(T)!;
+    assert.ok(held > 0);
+    travel.wrote(T);
+    await r.w.sleep(5_000);
+    const t0 = r.w.now;
+    await reg.shutdown(shutdownWait({ darwin: true, exitTimeoutS: 60, elapsedMs: 0 }));
+    assert.deepEqual(order.map((x) => x.split(" at ")[0]), ["close_all", "SIGTERM", "link drop", "link stop"], "the close, the wait and the signal, then the link");
+    const at = (name: string) => Number(order.find((x) => x.startsWith(name))!.split(" at ")[1]);
+    assert.ok(at("SIGTERM") - t0 >= WRITE_WAIT_MS - 5_000 && at("SIGTERM") - t0 < WRITE_WAIT_MS - 5_000 + 200, `about 26 s: ${at("SIGTERM") - t0}`);
+    assert.ok(at("link stop") >= at("SIGTERM"), "the link closes after the stop");
+    assert.ok(r.w.logs.includes(`profile ${T}: the stop waits 25 s before its signal, until 31 s after the end of a travel's import into it: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`), r.w.logs.filter((l) => l.includes("waits")).join("\n"));
+    assert.ok(r.w.logs.includes(`profile ${T}: the Chrome stopped (shutdown)`));
+  } finally { await reg.shutdown(); r.done(); }
+});
+
 test("C12, the stops on a Mac: with --exit-timeout 60 the service's own stop of a profile used 5 s ago waits after the close until 31 s after the use (about 26 s), then signals; the jobs profile's too, with no close_all; the end of a travel's import counts; without the option it signals within the close's bound", async () => {
   const waitMs = exitWaitMs(60, 0);
   const r = waitRig();
@@ -930,7 +991,7 @@ test("C12, the stops on a Mac: with --exit-timeout the service's own stop that c
   } finally { r.done(); }
 });
 
-test("--exit-timeout SECONDS: launchd's ExitTimeOut of the service's job, a whole number from 1 to 3600; an empty or other value is a usage error; none gives null", async () => {
+test("--exit-timeout SECONDS: launchd's ExitTimeOut of the service's job, a whole number from 1 to 3600; an empty or other value is a usage error; none gives null; on Linux startService gets none, with one log line; with --fake it is a usage error", async () => {
   const { exitTimeoutOption, SERVICE_USAGE } = await import("../src/service/main.ts");
   const { UsageError } = await import("../src/errors.ts");
   assert.match(SERVICE_USAGE, / \[--exit-timeout SECONDS\] /);
@@ -944,6 +1005,25 @@ test("--exit-timeout SECONDS: launchd's ExitTimeOut of the service's job, a whol
   }
   const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
   assert.ok(cli.includes('"exit-timeout": { type: "string" }'), "the CLI takes the flag");
+  // On Linux the option gives startService nothing, with one log line; on a Mac its seconds, with no line.
+  const { exitTimeoutFor, EXIT_TIMEOUT_LINUX } = await import("../src/service/main.ts");
+  const logs: string[] = [];
+  assert.equal(exitTimeoutFor({ "exit-timeout": "60" }, false, (l) => logs.push(l)), null);
+  assert.deepEqual(logs, [EXIT_TIMEOUT_LINUX]);
+  assert.equal(EXIT_TIMEOUT_LINUX, "service: --exit-timeout changes nothing on Linux: the unit's TimeoutStopSec bounds the service's stop");
+  logs.length = 0;
+  assert.equal(exitTimeoutFor({ "exit-timeout": "60" }, true, (l) => logs.push(l)), 60);
+  assert.equal(exitTimeoutFor({}, false, (l) => logs.push(l)), null);
+  assert.deepEqual(logs, [], "no line on a Mac, and none without the option");
+  const main = readFileSync(new URL("../src/service/main.ts", import.meta.url), "utf8");
+  assert.ok(main.includes("const exitTimeout = exitTimeoutFor(v, darwin, log);") && main.includes("...(exitTimeout !== null ? { exitTimeoutS: exitTimeout } : {}),"), "serviceMain gives startService exitTimeoutFor's value");
+  // With --fake: a usage error (exit 2), and no fake starts.
+  const run = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+    execFile(process.execPath, [fileURLToPath(new URL("../bin/agent-browser.js", import.meta.url)), "service", "--fake", "--exit-timeout", "60", "--control-door", "/x/c.sock"], { timeout: 30_000 },
+      (e, _out, stderr) => resolve({ code: e ? (e as { code?: number }).code ?? 1 : 0, stderr }));
+  });
+  assert.equal(run.code, 2, run.stderr);
+  assert.match(run.stderr, /--exit-timeout does not go with --fake/);
 });
 
 test("C12, the stops on a Mac: the end of a travel's import 10 s before the release of its quiet Chrome counts as the write; a quiet export (no write) waits not", async () => {

@@ -230,6 +230,16 @@ export function exitTimeoutOption(v: Values): number | null {
   return Number(x);
 }
 
+/** The log line of `--exit-timeout` on Linux. */
+export const EXIT_TIMEOUT_LINUX = "service: --exit-timeout changes nothing on Linux: the unit's TimeoutStopSec bounds the service's stop";
+
+/** startService's `exitTimeoutS` from `--exit-timeout`: the seconds on a Mac; on Linux null, with one log line. */
+export function exitTimeoutFor(v: Values, darwin: boolean, log: (line: string) => void): number | null {
+  const s = exitTimeoutOption(v);
+  if (s !== null && !darwin) { log(EXIT_TIMEOUT_LINUX); return null; }
+  return s;
+}
+
 /**
  * `--test-merge-guard-host` (board ab-v16.99; C11, the merge guard): a stand-in of GitHub for the live check, beside GitHub's
  * own hosts. Only a normalized host under .localhost (a loopback name in Chrome), never a real host, so a test page can
@@ -455,8 +465,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
     : darwin ? { mainPid: launchdMainPid(gw.label!), commandFile: resolve(gw.commandFile) }
     : undefined;
   if (gw !== null && gateway === undefined) log("service: the agent door has no carrier: --gateway-label names a launchd job, and only the Mac has one (a Linux serving box comes later)");
-  const exitTimeout = exitTimeoutOption(v);
-  if (exitTimeout !== null && !darwin) log("service: --exit-timeout changes nothing on Linux: the unit's TimeoutStopSec bounds the service's stop");
+  const exitTimeout = exitTimeoutFor(v, darwin, log);
   let s;
   try {
     s = await startService({
@@ -464,7 +473,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
       daemonCommand: resolve(str("daemon-command") ?? defaultDaemonCommandFile()), log,
       // C12, who connects to a program's scope: the reserved rule by name reads the flags' units and labels.
       ...(str("service-unit") ? { serviceUnit: str("service-unit") } : {}), ...(str("gateway-label") ? { gatewayLabel: str("gateway-label") } : {}),
-      ...(exitTimeout !== null && darwin ? { exitTimeoutS: exitTimeout } : {}),
+      ...(exitTimeout !== null ? { exitTimeoutS: exitTimeout } : {}),
       // --test: the harness is the "daemon" (the service's parent), with its own expected command file.
       mainPid: test ? async () => process.ppid : undefined,
       lists: { listsFolder: resolve(listsFolder), stateFolder: paths.state },

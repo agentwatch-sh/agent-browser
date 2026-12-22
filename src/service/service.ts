@@ -97,7 +97,7 @@ import { offFields, receiverOff } from "./unit/access.ts";
 import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
 import { isProfileKey, isProgramKey, JOBS, listKey, profilePaths, type ProfilePaths } from "./profiles/key.ts";
-import { DISK_KEEP_SHUTDOWN_MS_MAC, exitWaitMs, FIRST_USE_TEXT, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
+import { DISK_KEEP_SHUTDOWN_MS_MAC, FIRST_USE_TEXT, PROFILE_SESSION_READ_MS_MAC, PROFILE_SESSION_SET_MS_MAC, profileLink, shutdownWait, type ProfileKit, type ProfileLink } from "./profiles/part.ts";
 import { keptChrome, SharedKeep, writesBeforeStop } from "./unit/shared-keep.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
@@ -2042,8 +2042,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await writesBeforeStop(profiles, sharedKeep);
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
-      const waitMs = darwin && o.exitTimeoutS !== undefined ? exitWaitMs(o.exitTimeoutS, performance.now() - begun) : 0;
-      await profiles?.shutdown(waitMs > 0 ? { waitMs } : {});
+      await profiles?.shutdown(shutdownWait({ darwin, exitTimeoutS: o.exitTimeoutS, elapsedMs: performance.now() - begun }));
       closeSessions();
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
