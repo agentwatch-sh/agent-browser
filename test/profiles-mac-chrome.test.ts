@@ -780,6 +780,36 @@ test("C12, the stops on a Mac: an idle stop of a profile used 5 s ago waits afte
   } finally { r.done(); }
 });
 
+test("C12, the stops: on a Mac the jobs profile's stop sends no close_all and logs why once; its idle stop still waits until 31 s after a use 5 s before, and its urgent stop signals at once", async () => {
+  const r = waitRig(JOBS);
+  const NO_CLOSE = `profile ${JOBS}: the stop sends no close_all: on a Mac the jobs Chrome has no window but its private job windows, so the close would first open one in the Dock, and a Mac Chrome writes nothing at its last window's close`;
+  try {
+    await r.start();
+    r.part.used();
+    const usedAt = r.w.now;
+    await r.w.sleep(5_000);
+    const t0 = r.w.now;
+    await r.part.stopFor("idle");
+    assert.deepEqual(r.order.map((x) => x.split(" at ")[0]), ["SIGTERM"], "no close_all");
+    assert.ok(r.at("SIGTERM") - t0 >= WRITE_WAIT_MS - 5_000 && r.at("SIGTERM") - t0 < WRITE_WAIT_MS - 5_000 + 200, `about 26 s: ${r.at("SIGTERM") - t0}`);
+    assert.ok(r.at("SIGTERM") - usedAt >= WRITE_WAIT_MS, "the signal comes 31 s after the use or later");
+    assert.equal(r.w.logs.filter((l) => l === NO_CLOSE).length, 1, r.w.logs.join("\n"));
+    assert.ok(r.w.logs.includes(`profile ${JOBS}: the stop waits 26 s before its signal, until 31 s after its last use: on a Mac, Chrome writes its cookies at most 30 s after a change, not at the close`), r.w.logs.filter((l) => l.includes("waits")).join("\n"));
+    assert.ok(r.w.logs.includes(`profile ${JOBS}: the Chrome stopped (idle)`));
+    r.order.length = 0;
+    r.w.logs.length = 0;
+    await r.start();
+    r.part.used();
+    await r.w.sleep(1_000);
+    const t1 = r.w.now;
+    await r.part.shutdown();
+    assert.deepEqual(r.order.map((x) => x.split(" at ")[0]), ["SIGTERM"], "no close_all");
+    assert.ok(r.at("SIGTERM") - t1 < 200, `the signal at once: ${r.at("SIGTERM") - t1}`);
+    assert.equal(r.w.logs.filter((l) => l === NO_CLOSE).length, 1, r.w.logs.join("\n"));
+    assert.ok(!r.w.logs.some((l) => l.includes("the stop waits") || l.includes(": its windows")), r.w.logs.join("\n"));
+  } finally { r.done(); }
+});
+
 test("C12, the stops on a Mac: the service's own stop, a fail-closed stop, receiver_missing, the operator's stop, off and the switch wait not, also after a use 1 s ago", async () => {
   for (const why of ["shutdown", "failed_closed", "receiver_missing", "stop", "off", "switch"] as const) {
     const r = waitRig();

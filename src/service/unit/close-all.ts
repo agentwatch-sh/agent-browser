@@ -55,6 +55,8 @@ export type CloseFirst = {
    * after that write, at most WRITE_WAIT_MS in all, and an urgent stop's `cut` ends the wait. Linux passes none.
    */
   mac?: MacStopWait;
+  /** C12, the stops: the stop sends no close_all, for this reason in a log line's words; a Mac's wait still runs. */
+  noClose?: string;
 };
 
 const why = (e: unknown): string => {
@@ -82,8 +84,13 @@ const helpersGone = async (o: CloseFirst): Promise<true> => {
 export async function closeFirst(o: CloseFirst): Promise<boolean> {
   // Read as the stop begins: the close's own time counts in the wait.
   const write = o.mac && WRITE_WAIT_STOPS.has(o.mac.why) ? lastWriteAt(o, o.mac) : null;
-  const exited = await closeOnly(o);
+  const exited = await (o.noClose === undefined ? closeOnly(o) : noClose(o, o.noClose));
   return exited || write === null ? exited : writeWait(o, o.mac!, write);
+}
+
+async function noClose(o: CloseFirst, reason: string): Promise<boolean> {
+  o.log(`${o.who}: the stop sends no close_all: ${reason}`);
+  return o.alive() ? false : helpersGone(o);
 }
 
 /** The last write's time on the stop's clock, or null: no write known, or one WRITE_WAIT_MS or more ago. */

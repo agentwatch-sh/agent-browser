@@ -353,6 +353,59 @@ test("closeFirst on a Mac: a Chrome that exits during the wait gets no signal; a
   } finally { w.close(); }
 });
 
+// C12, the stops: on a Mac the jobs profile's Chrome gets no close_all (its stop passes noClose with the reason).
+const NO_CLOSE = "the stop sends no close_all: its Chrome has no window to close";
+
+test("closeFirst with noClose: no close_all goes and one line says why; a Chrome that runs gives false at once, one that is not alive gives true after its helpers' wait", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    let alive = true, helpersUntil = 0;
+    const base = { link: fakeLink(w, order).link, alive: () => alive, helpers: () => w.now < helpersUntil, who: "profile jobs", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: (ms: number) => w.sleep(ms), noClose: "its Chrome has no window to close" };
+    let t0 = w.now;
+    assert.equal(await closeFirst(base), false);
+    assert.deepEqual(order, [], "no close_all goes");
+    assert.deepEqual(w.logs, [`profile jobs: ${NO_CLOSE}`]);
+    assert.equal(w.now, t0, "no settle time");
+    w.logs.length = 0;
+    alive = false;
+    helpersUntil = w.now + 500;
+    t0 = w.now;
+    assert.equal(await closeFirst(base), true, "a Chrome that is not alive: no signal may follow");
+    assert.ok(w.now - t0 >= 500 && w.now - t0 < 500 + 200, `the helpers' wait: ${w.now - t0}`);
+    assert.deepEqual([order, w.logs], [[], [`profile jobs: ${NO_CLOSE}`]]);
+  } finally { w.close(); }
+});
+
+test("closeFirst with noClose on a Mac: a stop by idle with a write 5 s ago still waits until 31 s after it (about 26 s, with no close's time) and its cut ends the wait; an urgent reason waits not", async () => {
+  const w = new World();
+  try {
+    const order: string[] = [];
+    let cut = false, cutAt = Infinity;
+    const base = { link: fakeLink(w, order).link, alive: () => true, who: "profile jobs", log: (l: string) => w.logs.push(l), clock: () => w.now, sleep: async (ms: number) => { await w.sleep(ms); if (w.now >= cutAt) cut = true; }, noClose: "its Chrome has no window to close" };
+    const mac = (why: string) => ({ why, last: () => ({ ago: 5_000, what: "its last use" }), cut: () => cut });
+    let t0 = w.now;
+    assert.equal(await closeFirst({ ...base, mac: mac("idle") }), false);
+    assert.ok(w.now - t0 >= WRITE_WAIT_MS - 5_000 && w.now - t0 < WRITE_WAIT_MS - 5_000 + 200, `about 26 s: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile jobs: ${NO_CLOSE}`, `profile jobs: ${WAITS(26)}`]);
+    w.logs.length = 0;
+    t0 = w.now;
+    cutAt = t0 + 3_000;
+    assert.equal(await closeFirst({ ...base, mac: mac("cap") }), false);
+    assert.ok(w.now - t0 >= 3_000 && w.now - t0 < 3_000 + 200, `the cut ended the wait: ${w.now - t0}`);
+    assert.deepEqual(w.logs, [`profile jobs: ${NO_CLOSE}`, `profile jobs: ${WAITS(26)}`, "profile jobs: an urgent stop ended the wait; the stop signals its Chrome now"]);
+    cut = false; cutAt = Infinity;
+    for (const why of ["shutdown", "stop", "receiver_missing"]) {
+      w.logs.length = 0;
+      t0 = w.now;
+      assert.equal(await closeFirst({ ...base, mac: mac(why) }), false, why);
+      assert.equal(w.now, t0, `${why}: no wait`);
+      assert.deepEqual(w.logs, [`profile jobs: ${NO_CLOSE}`], why);
+    }
+    assert.deepEqual(order, [], "no close_all goes");
+  } finally { w.close(); }
+});
+
 test("Linux: a profile's, the unit's and the blanket Chrome's stop by idle with a write 5 s ago signal after the close's settle time, as before", async () => {
   const last = () => ({ ago: 5_000, what: "its last use" });
   const r = profileRig("acme.web", { closeLink: () => link });

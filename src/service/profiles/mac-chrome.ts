@@ -28,6 +28,8 @@ export const MAC_PROFILE_FLAGS_TEXT = "the repo's Chrome did not get its address
 
 const POLL_MS = 50;
 const NOT_ON_MAC = "the agent browser is not on the Mac";
+/** C12, the stops: the receiver's close_all (0.3.33, agent/close-all.js) first opens a window in a Chrome with no normal window of the default context. */
+const JOBS_NO_CLOSE = "on a Mac the jobs Chrome has no window but its private job windows, so the close would first open one in the Dock, and a Mac Chrome writes nothing at its last window's close";
 
 type ProcsDeps = MacProcReads & Pick<Procs, "uid" | "allPids" | "mine">;
 
@@ -229,7 +231,7 @@ export class MacProfileChrome {
         try { link = this.d.closeLink?.() ?? null; } catch {}
         const exited = await closeFirst({ link, alive: () => this.alive(c), helpers: () => chromeOnProfile(this.d.procs, this.paths.profile),
           who: `profile ${this.key}`, log: this.d.log, clock: this.clock, sleep: this.sleep, ...(why === "shutdown" ? { totalMs: CLOSE_SHUTDOWN_MS_MAC } : {}),
-          mac: { why, last: w.last ?? (() => null), cut: w.cut ?? (() => false) } });
+          mac: { why, last: w.last ?? (() => null), cut: w.cut ?? (() => false) }, ...(this.key === JOBS ? { noClose: JOBS_NO_CLOSE } : {}) });
         stopped = exited || (await this.stopChild(c)) || !this.alive(c);
       }
     } finally { this.d.watcher.stop(); }
