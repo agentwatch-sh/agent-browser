@@ -12,7 +12,7 @@ export const PAY_TEXT = {
   bankStep: "The card's bank asked for a second step. The payment's result is unknown: check the merchant's account before you buy by hand.",
   unknown: "The payment's result is unknown. Do not pay again: check the merchant's mail or account.",
   remote: "Payments work only for sessions of this box.",
-  amount: "The amount must be a decimal number above 0 with at most two decimals.",
+  amount: "The amount must be a decimal number above 0 with at most nine digits before the point and at most two after it.",
   currency: "The currency must be a code of three capital letters.",
   description: "The description must be a text of at most 500 characters.",
   key: (key: "card" | "origin" | "button") => `The ${key} of the payment request is not valid.`,

@@ -6581,7 +6581,7 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "C11 part", why: "the card payment, item 10", text: "The keys." },
   { file: "C11 part", why: "the card payment, item 11", text: "`card` is the name of a stored card: it matches C11's scope pattern, as the name of a stored sign-in does." },
   { file: "C11 part", why: "the card payment, item 12", text: "`origin` is the merchant's origin as the WHATWG URL parser gives it: `https:`, or `http:` with a loopback host for tests (C12's rule of a sign-in's `origin`)." },
-  { file: "C11 part", why: "the card payment, item 13", text: "`amount` is a decimal string above 0 with at most two decimals, for example `12.50`. `currency` is a code of three capital letters, for example `USD`." },
+  { file: "C11 part", why: "the card payment, item 13", text: "`amount` is a decimal string above 0 with at most nine digits before the point and at most two after it (so at most `999999999.99`), for example `12.50`. `currency` is a code of three capital letters, for example `USD`." },
   { file: "C11 part", why: "the card payment, item 14", text: "`description` is the agent's own text of the purchase, at most 500 characters. The Browser pane shows it as the agent's words." },
   { file: "C11 part", why: "the card payment, item 15", text: "`button` is a hint of the pay button's text, at most 100 characters (a first value)." },
   { file: "C11 part", why: "the card payment, item 16", text: "The checks before the request, in this order. The first check that fails gives its text (what the agent sees, below), and no request starts." },
@@ -6612,7 +6612,7 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "C11 part", why: "the card payment, item 41", text: "| A remote admission (check 1) | `stopped` | `Payments work only for sessions of this box.` |" },
   { file: "C11 part", why: "the card payment, the Linux rule's row", text: "| A Linux service (the Linux rule, before check 1) | `stopped` | `Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` |" },
   { file: "C11 part", why: "the card payment, item 42", text: "| Not ready (check 1) | `stopped` | the 503 body of the readiness, for example `The agent browser is not ready: its extension is not connected.` |" },
-  { file: "C11 part", why: "the card payment, item 43", text: "| The key `amount` (check 2) | `stopped` | `The amount must be a decimal number above 0 with at most two decimals.` |" },
+  { file: "C11 part", why: "the card payment, item 43", text: "| The key `amount` (check 2) | `stopped` | `The amount must be a decimal number above 0 with at most nine digits before the point and at most two after it.` |" },
   { file: "C11 part", why: "the card payment, item 44", text: "| The key `currency` (check 2) | `stopped` | `The currency must be a code of three capital letters.` |" },
   { file: "C11 part", why: "the card payment, item 45", text: "| The key `description` (check 2) | `stopped` | `The description must be a text of at most 500 characters.` |" },
   { file: "C11 part", why: "the card payment, item 46", text: "| The key `card`, `origin` or `button` (check 2) | `stopped` | `The <key> of the payment request is not valid.` |" },
@@ -6909,6 +6909,8 @@ test("board goal ab-sta: the allow list holds browser_pay (six keys, the first f
   // review-224: the schema refuses zero, as the key's rule says ("above 0").
   for (const a of ["12.505", "-1", "1,00", "01.00", "", "0", "0.0", "0.00", "00"]) assert.ok(!amount.test(a), a);
   for (const a of ["0.01", "0.10", "10", "10.0"]) assert.ok(amount.test(a), a);
+  for (const a of ["999999999.99", "123456789"]) assert.ok(amount.test(a), a);
+  for (const a of ["1000000000", "1234567890.5", "9".repeat(200000)]) assert.ok(!amount.test(a), a.slice(0, 12));
   assert.ok(currency.test("USD") && !currency.test("usd") && !currency.test("US"));
   assert.equal(props.description.maxLength, 500);
   assert.equal(props.button.maxLength, 100);

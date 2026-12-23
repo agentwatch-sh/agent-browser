@@ -176,8 +176,8 @@
       },
       "amount": {
        "type": "string",
-       "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-       "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+       "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+       "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
       },
       "currency": {
        "type": "string",
@@ -541,8 +541,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -838,8 +838,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -1151,8 +1151,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -1446,8 +1446,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -1744,8 +1744,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -2043,8 +2043,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -2338,8 +2338,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -2636,8 +2636,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -2933,8 +2933,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -3317,8 +3317,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -3620,8 +3620,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",
@@ -3927,8 +3927,8 @@
         },
         "amount": {
          "type": "string",
-         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$",
-         "description": "The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"
+         "pattern": "^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?$",
+         "description": "The total to pay: a decimal number above 0 with at most nine digits before the point and at most two after it, for example 12.50"
         },
         "currency": {
          "type": "string",

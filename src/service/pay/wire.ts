@@ -19,8 +19,8 @@ export const PAY_BODY: Readonly<Record<PayKind, readonly string[]>> = {
 export const PAY_REFUSED = "pay_refused";
 export const PAY_REASONS = ["lease", "no_pay_key", "session_gone", "locked", "no_card", "card_unopened", "busy"] as const;
 
-/** The key `amount` (C11): a decimal string above 0 with at most two decimals (the allow list's pattern). */
-export const AMOUNT = /^(?!0+(?:\.0{1,2})?$)(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?$/;
+/** The key `amount` (C11): a decimal string above 0 with at most nine digits before the point and two decimals (the allow list's pattern). */
+export const AMOUNT = /^(?!0+(?:\.0{1,2})?$)(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?$/;
 export const CURRENCY = /^[A-Z]{3}$/;
 export const SEALED_CHARS = 4096;
 const STATES: readonly string[] = ["paid", "declined", "unknown", "stopped"];

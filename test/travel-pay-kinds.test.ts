@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkRequest, travelBodyFits, travelEventFits, TRAVEL_BODY, type Answer, type DaemonPeer, type Req } from "../src/service/control.ts";
 import { Stage1a } from "../src/service/service.ts";
-import { isPayKind, PAY_BODY } from "../src/service/pay/wire.ts";
+import { isPayKind, orderShapeFits, PAY_BODY, payFieldFits } from "../src/service/pay/wire.ts";
 import { TravelCarrier } from "../src/service/travel/carrier.ts";
 import { TravelKey } from "../src/service/travel/key.ts";
 import { TravelPart, type TravelRole } from "../src/service/travel/part.ts";
@@ -42,10 +42,15 @@ test("the kinds' fields are C12's: exactly the body of each kind, in the shape s
   assert.equal(isPayKind("start"), false);
 });
 
+test("the amount of a pay_ask and the total of its order hold at most nine digits before the point", () => {
+  for (const amount of ["999999999.99", "123456789"]) assert.ok(payFieldFits("amount", amount) && orderShapeFits({ ...ORDER, total: amount }), amount);
+  for (const amount of ["1000000000", "1234567890.5", "9".repeat(200000)]) assert.ok(!payFieldFits("amount", amount) && !orderShapeFits({ ...ORDER, total: amount }), amount.slice(0, 12));
+});
+
 test("each field breaks its rule: the request is 16 lowercase hex digits, the card and the scope match the scope pattern, the origin is an origin, the amount and the currency have C11's form, the description has at most 500 characters, the order is a bounded order, sealed is canonical base64 of at most 4096 characters, state and code and value and at and alert have their forms", () => {
   const bad: [string, Record<string, unknown>][] = [
     ["pay_ask", { request: "00FF00ff00ff00ff" }], ["pay_ask", { request: "00ff00ff00ff00f" }], ["pay_ask", { scope: "box/session" }], ["pay_ask", { scope: "" }], ["pay_ask", { card: "no such/name" }],
-    ["pay_ask", { origin: "https://shop.example.com/checkout" }], ["pay_ask", { origin: "http://shop.example.com" }], ["pay_ask", { amount: "0.00" }], ["pay_ask", { amount: "5.001" }], ["pay_ask", { currency: "usd" }],
+    ["pay_ask", { origin: "https://shop.example.com/checkout" }], ["pay_ask", { origin: "http://shop.example.com" }], ["pay_ask", { amount: "0.00" }], ["pay_ask", { amount: "5.001" }], ["pay_ask", { amount: "1000000000" }], ["pay_ask", { amount: "1234567890.5" }], ["pay_ask", { amount: "9".repeat(200000) }], ["pay_ask", { currency: "usd" }],
     ["pay_ask", { description: "x".repeat(501) }], ["pay_ask", { description: 5 }],
     ["pay_ask", { order: { ...ORDER, extra: 1 } }], ["pay_ask", { order: { total: "51.00", currency: "USD" } }], ["pay_ask", { order: { ...ORDER, lines: Array(51).fill("a") } }],
     ["pay_ask", { order: { ...ORDER, lines: ["x".repeat(201)] } }], ["pay_ask", { order: { ...ORDER, total: "free" } }], ["pay_ask", { order: { ...ORDER, delivery: {} } }], ["pay_ask", { order: { ...ORDER, delivery: { phone: "1" } } }],
